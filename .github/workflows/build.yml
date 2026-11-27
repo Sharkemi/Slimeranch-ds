@@ -14,7 +14,11 @@ jobs:
 
       - name: Preparar proyecto
         run: |
-          dkp-pacman -Sy --noconfirm nds-dev nds-examples
+          # Registrar de nuevo la llave de devkitPro (arregla "signature is invalid")
+          dkp-pacman-key --recv-keys BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com || true
+          dkp-pacman-key --lsign-key BC26F752D25B92CE272E0F44F7FD5492264BB9D0 || true
+          # Si aun asi falla la sincronizacion, seguir con lo que trae el contenedor
+          dkp-pacman -Sy --noconfirm nds-dev nds-examples || echo "Aviso: no se pudo sincronizar, uso lo que ya trae el contenedor"
           mkdir -p source
           if [ -f main.c ]; then mv main.c source/main.c; fi
           MK=$(find /opt/devkitpro/examples -path '*templates/arm9/Makefile' | head -n 1)
