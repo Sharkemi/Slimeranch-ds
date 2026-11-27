@@ -21,6 +21,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* Las versiones nuevas de libnds ya no traen el tipo f32 (punto fijo 20.12) */
+#ifndef F32_DEFINIDO
+#define F32_DEFINIDO
+typedef int f32;
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Constantes                                                          */
 /* ------------------------------------------------------------------ */
@@ -335,7 +341,7 @@ static void drawTree(f32 x, f32 z)
     drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);
     drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20, 6);
     drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24, 8);
-    glPopMatrix();
+    glPopMatrix(1);
 }
 
 static void drawShadow(f32 x, f32 z, v16 s)
@@ -347,7 +353,7 @@ static void drawShadow(f32 x, f32 z, v16 s)
     glVertex3v16(-s, 0, -s); glVertex3v16(s, 0, -s);
     glVertex3v16(s, 0, s);   glVertex3v16(-s, 0, s);
     glEnd();
-    glPopMatrix();
+    glPopMatrix(1);
 }
 
 static void drawEye(v16 cx)
@@ -424,7 +430,7 @@ static void drawSlime(const Slime *s)
     glRotateYi(s->heading & 0x7FFF);
     glScalef32(sx, sy, sx);
     drawSlimeBody(slimeCol[s->type][0], slimeCol[s->type][1], slimeCol[s->type][2]);
-    glPopMatrix();
+    glPopMatrix(1);
 }
 
 static void drawPlayer(f32 x, f32 z, int face)
@@ -442,27 +448,27 @@ static void drawPlayer(f32 x, f32 z, int face)
     glPushMatrix();
     glTranslatef32(0, floattof32(0.50), 0);
     drawBox(floattov16(0.33), floattov16(0.55), floattov16(0.22), 6, 14, 28);
-    glPopMatrix();
+    glPopMatrix(1);
 
     /* cabeza */
     glPushMatrix();
     glTranslatef32(0, floattof32(1.05), 0);
     drawBox(floattov16(0.24), floattov16(0.40), floattov16(0.24), 28, 22, 16);
-    glPopMatrix();
+    glPopMatrix(1);
 
     /* tanque en la espalda */
     glPushMatrix();
     glTranslatef32(0, floattof32(0.55), floattof32(0.32));
     drawBox(floattov16(0.18), floattov16(0.50), floattov16(0.12), 24, 26, 28);
-    glPopMatrix();
+    glPopMatrix(1);
 
     /* boquilla de la aspiradora */
     glPushMatrix();
     glTranslatef32(0, floattof32(0.60), floattof32(-0.45));
     drawBox(floattov16(0.08), floattov16(0.16), floattov16(0.30), 12, 12, 14);
-    glPopMatrix();
+    glPopMatrix(1);
 
-    glPopMatrix();
+    glPopMatrix(1);
 }
 
 static void drawGround(void)
@@ -479,7 +485,7 @@ static void drawGround(void)
             glVertex3v16(-s, 0, -s); glVertex3v16(s, 0, -s);
             glVertex3v16(s, 0, s);   glVertex3v16(-s, 0, s);
             glEnd();
-            glPopMatrix();
+            glPopMatrix(1);
         }
     }
 }
