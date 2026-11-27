@@ -1,19 +1,21 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (etapas 1 a 4)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (etapas 1 a 4, version 3)
  *
- *  Etapa 1: terreno, camara, movimiento
- *  Etapa 2: slimes que saltan y deambulan
+ *  Etapa 1: terreno, camara, movimiento, salto
+ *  Etapa 2: slimes que saltan, rebotan y se empujan entre ellos
  *  Etapa 3: aspiradora (cono de succion)
- *  Etapa 4: mochila tactil de 5 slots + disparar lo almacenado
+ *  Etapa 4: mochila tactil de 4 slots + disparar lo almacenado
  *
  * Controles:
  *   D-pad    mover (arriba/abajo = adelante/atras, izq/der = lado)
  *   Y / A    girar izquierda / derecha
  *   X / B    mirar arriba / abajo
+ *   L        saltar
  *   R        aspirar (mantener)
- *   L        disparar el slot elegido (mantener = rafaga)
- *   Tocar un slot en la pantalla inferior = elegirlo
- *   START    pasar al siguiente slot (por si no hay stylus a la mano)
+ *   Pantalla tactil:
+ *       tocar un slot            = elegirlo
+ *       tocar fuera de los slots = disparar el slot elegido (mantener = rafaga)
+ *   START    pasar al siguiente slot (alternativa a tocar)
  *
  * Pantalla superior: juego en 3D. Pantalla inferior: mochila.
  *
@@ -42,7 +44,7 @@ typedef int f32;
 #define MAX_SLIMES    24
 #define MAX_ALIVE     11                    /* limite de apariciones naturales */
 #define NUM_TREES     18
-#define NUM_SLOTS     5
+#define NUM_SLOTS     4
 #define STACK_MAX     20
 #define NUM_TYPES     3
 
@@ -50,29 +52,44 @@ typedef int f32;
 #define PLAYER_SPEED  floattof32(0.12)
 #define PLAYER_R      floattof32(0.35)
 #define SLIME_R       floattof32(0.45)
+#define SLIME_H       floattof32(0.7)       /* alto para choques entre slimes */
 #define TREE_R        floattof32(0.7)
 #define EYE_H         floattof32(1.25)      /* altura de los ojos */
 
 #define GRAVITY       floattof32(-0.02)
+#define JUMP_VY       floattof32(0.23)      /* impulso del salto del jugador */
 #define HOP_VY        floattof32(0.20)
 #define HOP_SPEED     floattof32(0.07)
 
 #define VAC_RANGE     I2F(5)
 #define VAC_CONE      floattof32(0.6)       /* coseno del semi-angulo (~53 grados) */
 #define VAC_PULL      floattof32(0.14)
-#define VAC_CAPTURE   floattof32(1.1)
+#define VAC_CAPTURE   floattof32(1.5)       /* a esta distancia se captura */
+#define BUMP_SPEED    floattof32(0.17)      /* rebote contra ti con la mochila llena */
+#define BUMP_VY       floattof32(0.16)
+#define BUMP_IGNORE   28                    /* cuadros que el slime ignora la aspiradora */
 
-#define FIRE_SPEED    floattof32(0.32)      /* velocidad horizontal del disparo */
-#define FIRE_VY       floattof32(0.10)      /* impulso hacia arriba */
+#define FIRE_SPEED    floattof32(0.38)      /* velocidad del disparo */
+#define FIRE_LIFT     floattof32(0.04)      /* empujoncito extra hacia arriba */
 #define FIRE_COOLDOWN 12                    /* cuadros entre disparos */
 
-#define CAM_TURN      260
-#define CAM_PITCH     90
-#define PITCH_LIM     ANG(40)
+#define BOUNCE_MIN    floattof32(0.07)      /* por debajo de esto ya no rebota */
+#define BOUNCE_DAMP   floattof32(0.5)       /* fraccion de velocidad vertical que conserva */
+#define BOUNCE_HDAMP  floattof32(0.75)      /* fraccion de velocidad horizontal que conserva */
+#define NUDGE_SPEED   floattof32(0.08)      /* empujon a un slime quieto */
+#define NUDGE_VY      floattof32(0.12)
 
-/* Zona tactil: cada slot ocupa 16 px de alto, empezando en y = 40 */
+#define CAM_TURN      260
+#define CAM_PITCH     140                   /* mirar arriba/abajo (antes 90) */
+#define PITCH_LIM     ANG(55)
+
+/* Zona tactil de los slots: cada uno ocupa 16 px de alto, desde y = 40 */
 #define TOUCH_Y0      40
 #define TOUCH_H       16
+
+/* Marco del boton de disparo en la pantalla inferior (30 caracteres) */
+#define BOX_LINE      "+----------------------------+"
+#define BOX_TEXT      "|   TOCA AQUI PARA DISPARAR  |"
 
 /* ------------------------------------------------------------------ */
 /* Datos                                                               */
@@ -87,6 +104,8 @@ typedef struct {
     int timer;
     int sucked;
     int wob;
+    int thrown;      /* disparado o rebotado: rebota al caer */
+    int ignoreVac;   /* cuadros que ignora la aspiradora */
 } Slime;
 
 typedef struct {
@@ -161,10 +180,22 @@ static void initTrees(void)
     }
 }
 
+/* Salto del jugador: py = altura sobre el suelo, pvy = velocidad vertical */
+static void stepJump(f32 *py, f32 *pvy, int wantJump)
+{
+    if (wantJump && *py == 0 && *pvy == 0) *pvy = JUMP_VY;
+    if (*py > 0 || *pvy != 0) {
+        *pvy += GRAVITY;
+        *py  += *pvy;
+        if (*py <= 0) { *py = 0; *pvy = 0; }
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Mochila                                                             */
 /* ------------------------------------------------------------------ */
 
+/* Slot donde cabe un slime de este tipo, o -1 si la mochila no tiene lugar */
 static int findSlot(int type)
 {
     int i;
@@ -199,10 +230,13 @@ static void drawHud(void)
         else
             iprintf("\x1b[%d;1H%c[%d] ----", row, (i == selSlot) ? '>' : ' ', i + 1);
     }
-    iprintf("\x1b[17;2HD-pad: mover");
-    iprintf("\x1b[18;2HY/A: girar  X/B: mirar");
-    iprintf("\x1b[19;2HR: aspirar  L: disparar");
-    iprintf("\x1b[20;2HSTART: siguiente slot");
+    iprintf("\x1b[14;1H%s", BOX_LINE);
+    iprintf("\x1b[15;1H%s", BOX_TEXT);
+    iprintf("\x1b[16;1H%s", BOX_LINE);
+    iprintf("\x1b[18;2HD-pad: mover   L: saltar");
+    iprintf("\x1b[19;2HY/A: girar   X/B: mirar");
+    iprintf("\x1b[20;2HR: aspirar");
+    iprintf("\x1b[21;2HSTART: siguiente slot");
 }
 
 /* ------------------------------------------------------------------ */
@@ -228,14 +262,71 @@ static void spawnSlime(Slime *s, f32 avoidX, f32 avoidZ)
     s->timer = 30 + rand() % 90;
     s->sucked = 0;
     s->wob = rand() & 0x7FFF;
+    s->thrown = 0;
+    s->ignoreVac = 0;
+}
+
+/* Los slimes que se tocan se separan; si uno viene volando, empuja al otro */
+static void collideSlimes(void)
+{
+    int i, j;
+    const f32 minD = SLIME_R * 2;
+
+    for (i = 0; i < MAX_SLIMES - 1; i++) {
+        Slime *a = &slimes[i];
+        if (!a->active || a->sucked) continue;
+
+        for (j = i + 1; j < MAX_SLIMES; j++) {
+            Slime *b = &slimes[j];
+            f32 dx, dz, dy, d2, d, nx, nz, half;
+
+            if (!b->active || b->sucked) continue;
+
+            dy = a->y - b->y;
+            if (dy < 0) dy = -dy;
+            if (dy > SLIME_H) continue;
+
+            dx = b->x - a->x;
+            dz = b->z - a->z;
+            d2 = mulf32(dx, dx) + mulf32(dz, dz);
+            if (d2 >= mulf32(minD, minD)) continue;
+
+            if (d2 < 16) {               /* justo encimados: elegir una direccion */
+                d = 0; nx = 4096; nz = 0;
+            } else {
+                d = sqrtf32(d2);
+                nx = divf32(dx, d);
+                nz = divf32(dz, d);
+            }
+
+            /* separarlos */
+            half = (minD - d) >> 1;
+            a->x -= mulf32(nx, half);  a->z -= mulf32(nz, half);
+            b->x += mulf32(nx, half);  b->z += mulf32(nz, half);
+
+            /* el que viene volando empuja al que esta quieto en el suelo */
+            if (a->thrown && !b->thrown && b->y == 0 && b->vy == 0) {
+                b->vx = mulf32(nx, NUDGE_SPEED);
+                b->vz = mulf32(nz, NUDGE_SPEED);
+                b->vy = NUDGE_VY;
+            } else if (b->thrown && !a->thrown && a->y == 0 && a->vy == 0) {
+                a->vx = mulf32(-nx, NUDGE_SPEED);
+                a->vz = mulf32(-nz, NUDGE_SPEED);
+                a->vy = NUDGE_VY;
+            }
+        }
+    }
 }
 
 static void updateSlimes(void)
 {
     int i;
+
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
         if (!s->active) continue;
+
+        if (s->ignoreVac > 0) s->ignoreVac--;
 
         if (s->y > 0 || s->vy != 0) {
             /* en el aire */
@@ -245,9 +336,17 @@ static void updateSlimes(void)
             s->z  += s->vz;
             if (s->y <= 0) {
                 s->y = 0;
-                s->vy = 0;
-                s->vx = s->vz = 0;
-                s->timer = 40 + rand() % 120;
+                if (s->thrown && s->vy < -BOUNCE_MIN) {
+                    /* rebote: conserva parte de la velocidad */
+                    s->vy = mulf32(-s->vy, BOUNCE_DAMP);
+                    s->vx = mulf32(s->vx, BOUNCE_HDAMP);
+                    s->vz = mulf32(s->vz, BOUNCE_HDAMP);
+                } else {
+                    s->vy = 0;
+                    s->vx = s->vz = 0;
+                    s->thrown = 0;
+                    s->timer = 40 + rand() % 120;
+                }
             }
         } else if (!s->sucked) {
             /* en el suelo: esperar y saltar */
@@ -258,6 +357,13 @@ static void updateSlimes(void)
                 s->vy = HOP_VY;
             }
         }
+    }
+
+    collideSlimes();
+
+    for (i = 0; i < MAX_SLIMES; i++) {
+        Slime *s = &slimes[i];
+        if (!s->active) continue;
 
         /* limites y arboles */
         if (s->x >  WORLD_LIM || s->x < -WORLD_LIM ||
@@ -284,9 +390,7 @@ static void vacuum(f32 px, f32 pz, int face)
         f32 dx, dz, d2, d;
         int slot;
 
-        if (!s->active) continue;
-        slot = findSlot(s->type);
-        if (slot < 0) continue;          /* mochila llena para este tipo */
+        if (!s->active || s->ignoreVac > 0) continue;
 
         dx = s->x - px;
         dz = s->z - pz;
@@ -299,10 +403,22 @@ static void vacuum(f32 px, f32 pz, int face)
             continue;                    /* fuera del cono */
 
         if (d < VAC_CAPTURE) {
-            if (slots[slot].count == 0) slots[slot].type = s->type;
-            slots[slot].count++;
-            s->active = 0;
-            hudDirty = 1;
+            slot = findSlot(s->type);    /* -1 = mochila llena para este tipo */
+            if (slot >= 0) {
+                /* cabe: se guarda en la mochila */
+                if (slots[slot].count == 0) slots[slot].type = s->type;
+                slots[slot].count++;
+                s->active = 0;
+                hudDirty = 1;
+            } else if (d > 0) {
+                /* no cabe: choca contigo y sale rebotando */
+                s->vx = mulf32(divf32(dx, d), BUMP_SPEED);
+                s->vz = mulf32(divf32(dz, d), BUMP_SPEED);
+                s->vy = BUMP_VY;
+                s->thrown = 1;
+                s->sucked = 0;
+                s->ignoreVac = BUMP_IGNORE;
+            }
             continue;
         }
 
@@ -311,15 +427,21 @@ static void vacuum(f32 px, f32 pz, int face)
         s->z -= mulf32(divf32(dz, d), VAC_PULL);
         s->y += (floattof32(0.7) - s->y) >> 3;
         s->vx = s->vy = s->vz = 0;
+        s->thrown = 0;
         s->sucked = 1;
     }
 }
 
-/* Dispara un slime del slot elegido hacia donde miras. Devuelve 1 si disparo. */
-static int fireSlime(f32 px, f32 pz, int yaw)
+/*
+ * Dispara un slime del slot elegido hacia donde apuntas (yaw = giro,
+ * pitch = inclinacion; pitch positivo = mirando hacia abajo).
+ * py = altura del jugador sobre el suelo. Devuelve 1 si disparo.
+ */
+static int fireSlime(f32 px, f32 py, f32 pz, int yaw, int pitch)
 {
     int i;
     Slot *sl = &slots[selSlot];
+    f32 horiz = mulf32(FIRE_SPEED, cosLerp(pitch));
 
     if (sl->count <= 0) return 0;
 
@@ -332,13 +454,15 @@ static int fireSlime(f32 px, f32 pz, int yaw)
         s->heading = yaw & 0x7FFF;
         s->x  = px - mulf32(sinLerp(yaw), floattof32(0.6));
         s->z  = pz - mulf32(cosLerp(yaw), floattof32(0.6));
-        s->y  = floattof32(1.0);
-        s->vx = mulf32(-sinLerp(yaw), FIRE_SPEED);
-        s->vz = mulf32(-cosLerp(yaw), FIRE_SPEED);
-        s->vy = FIRE_VY;
+        s->y  = py + floattof32(1.0);
+        s->vx = mulf32(-sinLerp(yaw), horiz);
+        s->vz = mulf32(-cosLerp(yaw), horiz);
+        s->vy = mulf32(-sinLerp(pitch), FIRE_SPEED) + FIRE_LIFT;
         s->timer  = 60;
         s->sucked = 0;
         s->wob    = rand() & 0x7FFF;
+        s->thrown = 1;
+        s->ignoreVac = 0;
 
         sl->count--;
         hudDirty = 1;
@@ -573,9 +697,11 @@ static int countAlive(void)
 int main(void)
 {
     f32 px = 0, pz = 0;
+    f32 py = 0, pvy = 0;                   /* altura y velocidad vertical (salto) */
     int yaw = 0, pitch = ANG(10);          /* pitch positivo = mirar hacia abajo */
     int spawnTimer = 240;
     int fireTimer = 0;
+    int touchFrames = 0;
     int i;
 
     srand(20261126);
@@ -620,21 +746,6 @@ int main(void)
         if (pitch >  PITCH_LIM) pitch =  PITCH_LIM;
         if (pitch < -PITCH_LIM) pitch = -PITCH_LIM;
 
-        /* ---- mochila: elegir slot (tactil o START) ---- */
-        if (held & KEY_TOUCH) {
-            int idx;
-            touchRead(&touch);
-            idx = slotAtY(touch.py);
-            if (idx >= 0 && idx != selSlot) {
-                selSlot = idx;
-                hudDirty = 1;
-            }
-        }
-        if (down & KEY_START) {
-            selSlot = (selSlot + 1) % NUM_SLOTS;
-            hudDirty = 1;
-        }
-
         /* ---- jugador ---- */
         u = ((held & KEY_UP) ? 1 : 0)    - ((held & KEY_DOWN) ? 1 : 0);
         r = ((held & KEY_RIGHT) ? 1 : 0) - ((held & KEY_LEFT) ? 1 : 0);
@@ -647,11 +758,27 @@ int main(void)
         }
         clampWorld(&px, &pz);
         pushOutTrees(&px, &pz, PLAYER_R);
+        stepJump(&py, &pvy, (held & KEY_L) != 0);
 
-        /* ---- disparo ---- */
+        /* ---- pantalla tactil: elegir slot o disparar ---- */
         if (fireTimer > 0) fireTimer--;
-        if ((held & KEY_L) && fireTimer == 0) {
-            if (fireSlime(px, pz, yaw)) fireTimer = FIRE_COOLDOWN;
+        if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
+
+        /* se ignora el primer cuadro del toque: suele traer una lectura imprecisa */
+        if (touchFrames >= 2) {
+            touchRead(&touch);
+            if (touch.px != 0 || touch.py != 0) {
+                int idx = slotAtY(touch.py);
+                if (idx >= 0) {
+                    if (idx != selSlot) { selSlot = idx; hudDirty = 1; }
+                } else if (fireTimer == 0) {
+                    if (fireSlime(px, py, pz, yaw, pitch)) fireTimer = FIRE_COOLDOWN;
+                }
+            }
+        }
+        if (down & KEY_START) {
+            selSlot = (selSlot + 1) % NUM_SLOTS;
+            hudDirty = 1;
         }
 
         /* ---- slimes y aspiradora ---- */
@@ -682,7 +809,7 @@ int main(void)
         glLoadIdentity();
         glRotateXi(pitch & 0x7FFF);
         glRotateYi((-yaw) & 0x7FFF);
-        glTranslatef32(-px, -EYE_H, -pz);
+        glTranslatef32(-px, -(EYE_H + py), -pz);
 
         drawGround();
         for (i = 0; i < NUM_TREES; i++) drawTree(treeX[i], treeZ[i]);
