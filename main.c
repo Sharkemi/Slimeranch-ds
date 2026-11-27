@@ -1,10 +1,13 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 6)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 7)
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
  *    - el mundo se "carga" y "descarga" por trozos alrededor de ti
- *    - rancho grande con cerca, puerta, mercado, casa y 4 parcelas
+ *    - el rancho es una cuenca cerrada con UNA sola puerta al norte
+ *  Rancho: mercado, casa y 6 parcelas. Cada parcela tiene un boton:
+ *    SELECT cerca del boton abre el menu de construccion (pantalla tactil):
+ *    Corral (slimes), Huerto (cultivos) o Silo.
  *  Slimes con saciedad (hambre 0-100%), cultivos y comida silvestre
  *
  * Controles:
@@ -17,6 +20,7 @@
  *       tocar un slot            = elegirlo
  *       tocar fuera de los slots = disparar el slot elegido (mantener = rafaga)
  *   START    pasar al siguiente slot (alternativa a tocar)
+ *   SELECT   activar el boton de una parcela (cerca de ella) / cerrar el menu
  *
  * Reglas:
  *   Un slime solo come si su hambre llega al 33%. Cada comida baja 33%.
@@ -54,8 +58,11 @@ typedef int f32;
 #define MAX_ITEMS     32                    /* comida y plorts sueltos en el mundo */
 #define MAX_WILD      8                     /* slimes silvestres a la vez */
 #define MAX_OBJS      200                   /* arboles y rocas cargados */
-#define MAX_PLANTS    24                    /* 4 parcelas + plantas silvestres */
-#define NUM_PLOTS     4
+#define NUM_PLOTS     6                     /* parcelas del rancho */
+#define SPOTS_PER     4                     /* lugares de siembra de un huerto */
+#define NUM_SPOTS     (NUM_PLOTS * SPOTS_PER)
+#define FIRST_WILD    NUM_SPOTS             /* de aqui en adelante: plantas silvestres */
+#define MAX_PLANTS    (NUM_SPOTS + 20)
 #define NUM_SLOTS     4
 #define STACK_MAX     20
 #define NUM_TYPES     3                     /* tipos de slime (y de plort) */
@@ -99,7 +106,19 @@ typedef int f32;
 #define SELL_R        floattof32(1.5)
 #define SELL_Y0       floattof32(0.4)
 #define SELL_Y1       floattof32(2.6)
-#define PLOT_HALF     floattof32(1.4)
+#define SPOT_HALF     floattof32(1.3)       /* medio ancho de un lugar de siembra */
+#define SPOT_OFF      floattof32(2.4)
+#define PAD_HALF      5                     /* la parcela mide 10 x 10 */
+#define BTN_DZ        floattof32(5.8)       /* el boton esta al norte de la parcela */
+#define BTN_R         floattof32(3.5)       /* distancia para poder activarlo */
+
+/* Parcelas: que hay construido */
+#define PLOT_EMPTY    0
+#define PLOT_CORRAL   1
+#define PLOT_GARDEN   2
+#define PLOT_SILO     3
+#define NUM_BUILDS    3
+#define START_MONEY   250
 
 /* Cultivos */
 #define GROW_PLOT     1200                  /* cuadros que tarda en crecer una parcela */
@@ -268,7 +287,7 @@ static int   harvestCd = 0;
 static int   chunkCX = 9999, chunkCZ = 9999;
 
 /* Dinero y mercado */
-static int   money = 0;
+static int   money = START_MONEY;
 static const int basePrice[NUM_TYPES] = { 10, 14, 18 };
 static int   price[NUM_TYPES] = { 10, 14, 18 };
 static int   lastSale = 0, lastSaleType = 0, saleMsgTimer = 0, saleFlash = 0;
@@ -295,8 +314,22 @@ static const int slimeCol[NUM_TYPES][3] = {
 static const int slimeDiet[NUM_TYPES] = { 3, 1, 2 };   /* Rosa: todo, Azul: Baya, Naranja: Raiz */
 static const int slimeFav[NUM_TYPES]  = { 0, 0, 1 };   /* comida favorita (da 2 plorts) */
 
-static const int plotX[NUM_PLOTS] = { -16, -10, -16, -10 };
-static const int plotZ[NUM_PLOTS] = {  68,  68,  74,  74 };
+/* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
+static const int plotCX[NUM_PLOTS] = { -14, 0, 14, -14, 0, 14 };
+static const int plotCZ[NUM_PLOTS] = {  58, 58, 58,  72, 72, 72 };
+static int plotType[NUM_PLOTS];
+static int menuPlot = -1, menuSel = 0, nearPlot = -1;
+static const char *noteText = "";
+static int noteTimer = 0;
+
+static const char *plotName[4] = { "Libre", "Corral", "Huerto", "Silo" };
+static const char *buildName[NUM_BUILDS] = { "Corral", "Huerto", "Silo" };
+static const int   buildCost[NUM_BUILDS] = { 250, 200, 150 };
+static const char *buildDesc[NUM_BUILDS] = {
+    "Cerca para tus slimes.",
+    "4 lugares para cultivar.",
+    "Almacen (funcion pronto)."
+};
 
 /* Hexagono unitario para la base del slime */
 static const v16 HX[6] = {
@@ -348,6 +381,29 @@ static int clampi(int v, int lo, int hi)
 }
 
 static int maxi(int a, int b) { return (a > b) ? a : b; }
+static int mini(int a, int b) { return (a < b) ? a : b; }
+
+/* Distancia (cuadrada, tipo Chebyshev) de un punto a un rectangulo */
+static int rectD(int x, int z, int x0, int x1, int z0, int z1)
+{
+    int dx = maxi(maxi(x0 - x, x - x1), 0);
+    int dz = maxi(maxi(z0 - z, z - z1), 0);
+    return maxi(dx, dz);
+}
+
+/*
+ * Cuanto "dentro de la montana" esta un punto (0 = terreno libre).
+ * Solo es libre la pradera central (z <= 6), el pasillo y el rancho:
+ * todo lo demas, incluido el anillo exterior, es montana.
+ */
+static int mountDist(int x, int z)
+{
+    int dPlay = maxi(abs(x) - PLAY_X, abs(z - PLAY_ZC) - PLAY_ZH);
+    int dOpen = rectD(x, z, -1000, 1000, -1000, 6);
+    int dPass = rectD(x, z, -7, 7, 6, 36);
+    int dRanch = rectD(x, z, -(RANCH_HX + 3), RANCH_HX + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
+    return maxi(dPlay, mini(dOpen, mini(dPass, dRanch)));
+}
 
 /* Altura del terreno en (x, z). Es la misma malla de triangulos que se dibuja. */
 static f32 terrainY(f32 x, f32 z)
@@ -400,16 +456,15 @@ static void initTerrain(void)
             int oz = abs(z - 56) - 24;
             int dr = maxi(0, maxi(ox, oz));
             int w  = clampi((dr - 4) * 4096 / 10, 0, 4096);   /* plano dentro y cerca del rancho */
-            int mx = abs(x) - PLAY_X;
-            int mz = abs(z - PLAY_ZC) - PLAY_ZH;
-            int d  = maxi(mx, mz);
+            int d  = mountDist(x, z);
 
             h = mulf32(h, w);
             if (d > 0) {                                      /* anillo de montanas */
-                f32 m = d * d * 328;
+                /* parabola suave al pie y luego pendiente fija (maximo 5.6 de alto por celda) */
+                f32 m = (d <= 8) ? d * d * 328 : 8 * 8 * 328 + (d - 8) * 5734;
                 int dc = (d > 10) ? 10 : d;
                 if (m > I2F(28)) m = I2F(28);
-                m += mulf32(n3 - 2048, dc * 1024);
+                m += mulf32(n3 - 2048, dc * 512);
                 if (m < 0) m = 0;
                 h += m;
             }
@@ -442,9 +497,9 @@ static void initTerrain(void)
             t = clampi(((dh - floattof32(0.8)) * 32) / floattof32(1.2), 0, 32);
             if (h > I2F(5)) t = maxi(t, clampi(((h - I2F(5)) * 32) / I2F(5), 0, 32));
             rr = 13 + (hv & 3);
-            r += ((rr - r) * t) >> 5;
+            r += ((rr + 3 - r) * t) >> 5;                 /* roca algo calida */
             g += ((rr - g) * t) >> 5;
-            b += ((rr + 1 - b) * t) >> 5;
+            b += ((rr - 2 - b) * t) >> 5;
 
             /* nieve en las cumbres */
             if (h > I2F(17)) {
@@ -510,12 +565,15 @@ static void pushOutRect(f32 *x, f32 *z, f32 radius, f32 x0, f32 x1, f32 z0, f32 
     else             *z = ez1;
 }
 
+#define OB_PLAYER 1     /* el jugador: nada de cercas se le pasa */
+#define OB_WALKER 2     /* slime que camina (no volando): lo frenan los corrales */
+
 /*
- * Choques con arboles, rocas, arbustos, edificios y la cerca del rancho.
- * yrel = altura sobre el suelo: la cerca es baja y lo que vuela alto la pasa.
- * El jugador (isPlayer) nunca la pasa.
+ * Choques con arboles, rocas, arbustos, edificios, silos y cercas.
+ * yrel = altura sobre el suelo: la cerca del rancho es baja y lo que vuela alto la pasa.
+ * Los corrales solo detienen a quien camina: lo que se dispara pasa por encima.
  */
-static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int isPlayer)
+static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 {
     int i;
     const f32 hx = I2F(RANCH_HX);
@@ -526,14 +584,33 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int isPlayer)
     for (i = 0; i < numObjs; i++)
         pushOutCircle(x, z, objs[i].x, objs[i].z, objs[i].r, radius);
 
-    for (i = NUM_PLOTS; i < MAX_PLANTS; i++)
+    for (i = FIRST_WILD; i < MAX_PLANTS; i++)
         if (plants[i].active && plants[i].food == 0)
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
     pushOutCircle(x, z, HOUSE_X, HOUSE_Z, HOUSE_R, radius);
 
-    if (isPlayer || yrel < FENCE_H) {
+    for (i = 0; i < NUM_PLOTS; i++) {
+        f32 cx, cz, h;
+        if (plotType[i] == PLOT_EMPTY || plotType[i] == PLOT_GARDEN) continue;
+        cx = I2F(plotCX[i]);
+        cz = I2F(plotCZ[i]);
+        if (*x < cx - I2F(PAD_HALF + 2) || *x > cx + I2F(PAD_HALF + 2) ||
+            *z < cz - I2F(PAD_HALF + 2) || *z > cz + I2F(PAD_HALF + 2)) continue;
+
+        if (plotType[i] == PLOT_SILO) {
+            pushOutCircle(x, z, cx, cz, floattof32(1.9), radius);
+        } else if (flags) {                          /* corral: cerca en los 4 lados */
+            h = I2F(PAD_HALF);
+            pushOutRect(x, z, radius, cx - h - FENCE_T, cx - h + FENCE_T, cz - h - FENCE_T, cz + h + FENCE_T);
+            pushOutRect(x, z, radius, cx + h - FENCE_T, cx + h + FENCE_T, cz - h - FENCE_T, cz + h + FENCE_T);
+            pushOutRect(x, z, radius, cx - h, cx + h, cz - h - FENCE_T, cz - h + FENCE_T);
+            pushOutRect(x, z, radius, cx - h, cx + h, cz + h - FENCE_T, cz + h + FENCE_T);
+        }
+    }
+
+    if ((flags & OB_PLAYER) || yrel < FENCE_H) {
         pushOutRect(x, z, radius, -hx - FENCE_T, -hx + FENCE_T, z0 - FENCE_T, z1 + FENCE_T);
         pushOutRect(x, z, radius,  hx - FENCE_T,  hx + FENCE_T, z0 - FENCE_T, z1 + FENCE_T);
         pushOutRect(x, z, radius, -hx, -gap, z0 - FENCE_T, z0 + FENCE_T);
@@ -676,7 +753,7 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
         else if (terrainY(*px, *pz + dz) - g0 <= MAX_CLIMB)      { *pz += dz; }
     }
     clampWorld(px, pz);
-    pushOutObstacles(px, pz, PLAYER_R, 0, 1);
+    pushOutObstacles(px, pz, PLAYER_R, 0, OB_PLAYER);
     gy = terrainY(*px, *pz);
 
     if (jump && *grounded) { *pvy = JUMP_VY; *grounded = 0; }
@@ -705,7 +782,7 @@ static int tooClose(f32 x, f32 z, f32 minD)
         if (dx > minD || dx < -minD || dz > minD || dz < -minD) continue;
         return 1;
     }
-    for (i = NUM_PLOTS; i < MAX_PLANTS; i++) {
+    for (i = FIRST_WILD; i < MAX_PLANTS; i++) {
         f32 dx, dz;
         if (!plants[i].active) continue;
         dx = x - plants[i].x;
@@ -719,7 +796,7 @@ static int tooClose(f32 x, f32 z, f32 minD)
 static int addPlant(f32 x, f32 z, f32 gy, int food)
 {
     int i;
-    for (i = NUM_PLOTS; i < MAX_PLANTS; i++) {
+    for (i = FIRST_WILD; i < MAX_PLANTS; i++) {
         Plant *p = &plants[i];
         if (p->active) continue;
         p->active = 1;
@@ -740,7 +817,7 @@ static void rebuildChunks(int cx, int cz)
     int a, b, k, i;
 
     numObjs = 0;
-    for (i = NUM_PLOTS; i < MAX_PLANTS; i++) plants[i].active = 0;
+    for (i = FIRST_WILD; i < MAX_PLANTS; i++) plants[i].active = 0;
 
     for (b = cz - CHUNK_R; b <= cz + CHUNK_R; b++) {
         for (a = cx - CHUNK_R; a <= cx + CHUNK_R; a++) {
@@ -752,8 +829,10 @@ static void rebuildChunks(int cx, int cz)
             int cx0 = a * 16 + 8, cz0 = b * 16 + 8;
             int total;
 
-            /* cerca de las montanas: mas rocas y nada de arboles */
-            if (maxi(abs(cx0) - PLAY_X, abs(cz0 - PLAY_ZC) - PLAY_ZH) > -10) {
+            /* trozos que tocan las montanas: mas rocas y nada de arboles */
+            if (mountDist(cx0 - 8, cz0 - 8) > 0 || mountDist(cx0 + 8, cz0 - 8) > 0 ||
+                mountDist(cx0 - 8, cz0 + 8) > 0 || mountDist(cx0 + 8, cz0 + 8) > 0 ||
+                mountDist(cx0, cz0) > 0) {
                 nTree = 0;
                 nRock += 3;
                 nBush = 0;
@@ -772,7 +851,7 @@ static void rebuildChunks(int cx, int cz)
 
                 if (x > I2F(100) || x < -I2F(100) || z > I2F(100) || z < -I2F(100)) continue;
                 if (inRanchM(x, z, 3)) continue;
-                if (x > I2F(-6) && x < I2F(6) && z > I2F(14) && z < I2F(36)) continue;   /* camino a la puerta */
+                if (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) continue;   /* pasillo a la puerta */
 
                 gy = terrainY(x, z);
                 if (!isRock) {
@@ -797,23 +876,58 @@ static void rebuildChunks(int cx, int cz)
     }
 }
 
-/* Parcelas del rancho: siempre existen, vacias al empezar */
+/* Parcelas del rancho: al empezar todas estan libres */
 static void initPlots(void)
 {
     int i;
     for (i = 0; i < MAX_PLANTS; i++) plants[i].active = 0;
-    for (i = 0; i < NUM_PLOTS; i++) {
-        Plant *p = &plants[i];
+    for (i = 0; i < NUM_PLOTS; i++) plotType[i] = PLOT_EMPTY;
+    menuPlot = -1;
+    nearPlot = -1;
+}
+
+/* Un huerto trae 4 lugares de siembra */
+static void activateGarden(int plot)
+{
+    int q;
+    for (q = 0; q < SPOTS_PER; q++) {
+        Plant *p = &plants[plot * SPOTS_PER + q];
         p->active = 1;
-        p->x = I2F(plotX[i]);
-        p->z = I2F(plotZ[i]);
+        p->x = I2F(plotCX[plot]) + ((q & 1) ? SPOT_OFF : -SPOT_OFF);
+        p->z = I2F(plotCZ[plot]) + ((q & 2) ? SPOT_OFF : -SPOT_OFF);
         p->gy = 0;
         p->food = 0;
         p->stage = 0;
         p->count = 0;
         p->timer = 0;
-        p->plot = i;
+        p->plot = plot;
     }
+}
+
+/* Compra una construccion (build = 0 corral, 1 huerto, 2 silo). 0 = listo, 1 = falta dinero, 2 = ocupada */
+static int tryBuy(int plot, int build)
+{
+    if (plot < 0 || plot >= NUM_PLOTS || plotType[plot] != PLOT_EMPTY) return 2;
+    if (money < buildCost[build]) return 1;
+    money -= buildCost[build];
+    plotType[plot] = PLOT_CORRAL + build;
+    if (plotType[plot] == PLOT_GARDEN) activateGarden(plot);
+    hudDirty = 1;
+    return 0;
+}
+
+/* Parcela cuyo boton esta a tu alcance (o -1) */
+static int plotButtonNear(f32 px, f32 pz)
+{
+    int i, best = -1;
+    f32 bd = mulf32(BTN_R, BTN_R);
+    for (i = 0; i < NUM_PLOTS; i++) {
+        f32 dx = px - I2F(plotCX[i]);
+        f32 dz = pz - (I2F(plotCZ[i]) - BTN_DZ);
+        f32 d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 < bd) { bd = d2; best = i; }
+    }
+    return best;
 }
 
 /* Crecimiento y rebrote */
@@ -889,6 +1003,26 @@ static void drawHud(int region)
 {
     int i, row;
     consoleClear();
+
+    if (menuPlot >= 0) {                                 /* menu de construccion */
+        iprintf("\x1b[1;4HPARCELA LIBRE");
+        iprintf("\x1b[2;2HDinero: $%d", money);
+        iprintf("\x1b[4;2HQue quieres construir?");
+        for (i = 0; i < NUM_BUILDS; i++) {
+            row = 6 + i * 2;
+            iprintf("\x1b[%d;1H%c%-8s $%d", row, (i == menuSel) ? '>' : ' ', buildName[i], buildCost[i]);
+        }
+        iprintf("\x1b[12;2HPronto: Gallinero, Incinerador,");
+        iprintf("\x1b[13;2HEstanque");
+        iprintf("\x1b[14;1H%s", BOX_LINE);
+        iprintf("\x1b[15;1H%s", "|   TOCA AQUI PARA COMPRAR   |");
+        iprintf("\x1b[16;1H%s", BOX_LINE);
+        iprintf("\x1b[18;2H%s", buildDesc[menuSel]);
+        iprintf("\x1b[20;2HSELECT: cerrar el menu");
+        if (noteTimer > 0) iprintf("\x1b[22;2H%s", noteText);
+        return;
+    }
+
     iprintf("\x1b[1;4HSLIME RANCH DS");
     iprintf("\x1b[2;2H%-8s Dinero: $%d", regionName[region], money);
     iprintf("\x1b[3;2HSlimes con hambre: %d", countHungry());
@@ -906,11 +1040,18 @@ static void drawHud(int region)
     iprintf("\x1b[16;1H%s", BOX_LINE);
     iprintf("\x1b[18;2HD-pad: mover   L: saltar");
     iprintf("\x1b[19;2HY/A: girar   X/B: mirar");
-    iprintf("\x1b[20;2HR: aspirar");
-    iprintf("\x1b[21;2HSTART: siguiente slot");
-    if (region == 1)
+    iprintf("\x1b[20;2HR: aspirar   START: slot");
+    if (nearPlot >= 0) {
+        if (plotType[nearPlot] == PLOT_EMPTY)
+            iprintf("\x1b[21;2HSELECT: construir aqui");
+        else
+            iprintf("\x1b[21;2HParcela: %s", plotName[plotType[nearPlot]]);
+    } else if (region == 1) {
         iprintf("\x1b[22;2HMercado: Ro$%d Az$%d Na$%d", price[0], price[1], price[2]);
-    if (saleMsgTimer > 0)
+    }
+    if (noteTimer > 0)
+        iprintf("\x1b[23;2H%s", noteText);
+    else if (saleMsgTimer > 0)
         iprintf("\x1b[23;2HVendiste %s: +$%d", itemName[ITEM_PLORT0 + lastSaleType], lastSale);
 }
 
@@ -1039,19 +1180,19 @@ static void collideItems(void)
     }
 }
 
-/* Una Baya o Raiz que toca una parcela vacia queda plantada */
+/* Una Baya o Raiz que toca un lugar de siembra vacio de un huerto queda plantada */
 static void tryPlant(Item *it)
 {
     int p;
     if (!IS_FOOD(it->kind) || it->sucked || it->y > 0) return;
 
-    for (p = 0; p < NUM_PLOTS; p++) {
+    for (p = 0; p < NUM_SPOTS; p++) {
         Plant *pl = &plants[p];
         f32 dx, dz;
-        if (pl->stage != 0) continue;
+        if (!pl->active || pl->stage != 0) continue;
         dx = it->x - pl->x;
         dz = it->z - pl->z;
-        if (dx > PLOT_HALF || dx < -PLOT_HALF || dz > PLOT_HALF || dz < -PLOT_HALF) continue;
+        if (dx > SPOT_HALF || dx < -SPOT_HALF || dz > SPOT_HALF || dz < -SPOT_HALF) continue;
 
         pl->food = it->kind - ITEM_FOOD0;
         pl->stage = 1;
@@ -1354,7 +1495,7 @@ static void updateSlimes(void)
             clampWorld(&s->x, &s->z);
             s->heading = (s->heading + ANG(180)) & 0x7FFF;
         }
-        pushOutObstacles(&s->x, &s->z, SLIME_R, s->y, 0);
+        pushOutObstacles(&s->x, &s->z, SLIME_R, s->y, s->thrown ? 0 : OB_WALKER);
     }
 }
 
@@ -1602,6 +1743,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 
             initSlime(s, sl->item - ITEM_SLIME0, x, z);
             s->heading = yaw & 0x7FFF;
+            s->hunger = 0;                     /* sale sin hambre: no se puede farmear guardando slimes */
             s->y = y;
             s->vx = vx; s->vy = vy; s->vz = vz;
             s->timer  = 60;
@@ -1741,30 +1883,86 @@ static void drawPyramid(v16 hw, v16 y0, v16 y1, int r, int g, int b)
     glEnd();
 }
 
+/* Copa de dos conos (arriba y abajo), como un diamante */
+static void drawBlob(v16 hw, v16 y0, v16 ym, v16 y1, int r, int g, int b)
+{
+    drawPyramid(hw, ym, y1, r, g, b);
+    drawPyramid(hw, ym, y0, SH(r, 80), SH(g, 80), SH(b, 80));
+}
+
+/* Cuatro tipos de arbol segun o->var: pino, pino alto, redondo y arbolito chaparro */
 static void drawTree(const Obj *o)
 {
-    int sc = 3700 + (o->var & 0x3FF);                     /* tamano 0.9 .. 1.15 */
+    int type = (o->var >> 10) & 3;
+    int sc = 3500 + (o->var & 0x3FF) * 2;                 /* tamano 0.85 .. 1.35 */
+    int tint = (o->var >> 2) & 3;
 
     glPushMatrix();
     glTranslatef32(o->x, o->gy, o->z);
+    glRotateYi((o->var * 53) & 0x7FFF);
     glScalef32(sc, sc, sc);
-    drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);
-    drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20, 6);
-    drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24, 8);
+    if (type == 0) {                                      /* pino de dos pisos */
+        drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);
+        drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20 + tint, 6);
+        drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24 + tint, 8);
+    } else if (type == 1) {                               /* pino alto y delgado */
+        drawBox(floattov16(0.16), floattov16(1.0), floattov16(0.16), 15, 9, 4);
+        drawPyramid(floattov16(0.7),  floattov16(0.8), floattov16(2.8), 4, 15 + tint, 8);
+        drawPyramid(floattov16(0.5),  floattov16(2.2), floattov16(4.4), 5, 18 + tint, 9);
+    } else if (type == 2) {                               /* arbol redondo */
+        drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);
+        drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10 + tint, 25, 5);
+    } else {                                              /* arbolito chaparro */
+        drawBox(floattov16(0.2), floattov16(0.8), floattov16(0.2), 19, 12, 5);
+        drawBlob(floattov16(1.1), floattov16(0.6), floattov16(1.3), floattov16(2.0), 14 + tint, 25, 6);
+    }
     glPopMatrix(1);
 }
 
+/* Roca irregular de 6 lados: cada una sale distinta segun o->var */
 static void drawRock(const Obj *o)
 {
     int sc = 3300 + ((o->var >> 3) & 0x7FF);              /* tamano 0.8 .. 1.3 */
     int gr = 12 + (o->var & 3);
+    unsigned q = hash2(o->var, 5, 77);
+    v16 bx[6], bz[6], sx[6], sz[6], sy[6];
+    v16 ax, az, ay;
+    int i, j, yscale = 2800 + (int)((q >> 28) & 7) * 300;  /* mas chata o mas alta */
+
+    for (i = 0; i < 6; i++) {
+        int ang = i * ANG(60) + (int)((q >> (i * 3)) & 7) * 220 - 700;
+        int rad = 3000 + (int)((q >> (i * 4 + 2)) & 15) * 160;           /* 0.73 .. 1.1 */
+        bx[i] = (v16)mulf32(cosLerp(ang), rad);
+        bz[i] = (v16)mulf32(sinLerp(ang), rad);
+        sx[i] = (v16)((bx[i] * (2600 + (int)((q >> (i * 2 + 5)) & 3) * 300)) >> 12);
+        sz[i] = (v16)((bz[i] * (2600 + (int)((q >> (i * 2 + 5)) & 3) * 300)) >> 12);
+        sy[i] = (v16)(1800 + (int)((q >> (i * 3 + 1)) & 7) * 330);        /* hombros a distinta altura */
+    }
+    ax = (v16)(((int)((q >> 3) & 15) - 8) * 60);
+    az = (v16)(((int)((q >> 9) & 15) - 8) * 60);
+    ay = (v16)(3900 + (int)((q >> 13) & 7) * 380);
 
     glPushMatrix();
     glTranslatef32(o->x, o->gy - floattof32(0.1), o->z);
     glRotateYi((o->var * 37) & 0x7FFF);
-    glScalef32(sc, sc, sc);
-    drawBox(floattov16(0.85), floattov16(0.55), floattov16(0.65), gr, gr, gr + 1);
-    drawPyramid(floattov16(0.6), floattov16(0.55), floattov16(1.1), gr + 2, gr + 2, gr + 3);
+    glScalef32(sc, mulf32(sc, yscale), sc);
+
+    glBegin(GL_QUADS);
+    for (i = 0; i < 6; i++) {
+        j = (i + 1) % 6;
+        setColor(gr - (i & 1) * 2, gr - (i & 1) * 2, gr + 1 - (i & 1) * 2);
+        glVertex3v16(bx[i], 0, bz[i]); glVertex3v16(bx[j], 0, bz[j]);
+        glVertex3v16(sx[j], sy[j], sz[j]); glVertex3v16(sx[i], sy[i], sz[i]);
+    }
+    glEnd();
+    glBegin(GL_TRIANGLES);
+    for (i = 0; i < 6; i++) {
+        j = (i + 1) % 6;
+        setColor(gr + 3 + (i % 3), gr + 3 + (i % 3), gr + 4 + (i % 3));
+        glVertex3v16(sx[i], sy[i], sz[i]); glVertex3v16(sx[j], sy[j], sz[j]);
+        glVertex3v16(ax, ay, az);
+    }
+    glEnd();
     glPopMatrix(1);
 }
 
@@ -1984,7 +2182,7 @@ static void drawTerrain(void)
     for (b = 0; b < 16; b++) {
         for (a = 0; a < 16; a++) {
             int i = i0 + a, j = j0 + b;
-            f32 wx, wz, h00, d10, d01, d11;
+            f32 wx, wz, base, d00, d10, d01, d11;
             unsigned short c00, c10, c01, c11;
 
             if (i < 0 || j < 0 || i >= GRID_N - 1 || j >= GRID_N - 1) continue;
@@ -1993,20 +2191,26 @@ static void drawTerrain(void)
             wz = I2F((j - GRID_OFF) * CELL);
             if (culled(wx + I2F(2), wz + I2F(2), 3)) continue;
 
-            h00 = latH[j * GRID_N + i];
-            d10 = latH[j * GRID_N + i + 1] - h00;
-            d01 = latH[(j + 1) * GRID_N + i] - h00;
-            d11 = latH[(j + 1) * GRID_N + i + 1] - h00;
+            /* alturas relativas al promedio de la celda, para no pasar del limite de +-8 */
+            d00 = latH[j * GRID_N + i];
+            d10 = latH[j * GRID_N + i + 1];
+            d01 = latH[(j + 1) * GRID_N + i];
+            d11 = latH[(j + 1) * GRID_N + i + 1];
+            base = (d00 + d10 + d01 + d11) >> 2;
+            d00 = clampi(d00 - base, -I2F(7), I2F(7));
+            d10 = clampi(d10 - base, -I2F(7), I2F(7));
+            d01 = clampi(d01 - base, -I2F(7), I2F(7));
+            d11 = clampi(d11 - base, -I2F(7), I2F(7));
             c00 = winC[b * 17 + a];
             c10 = winC[b * 17 + a + 1];
             c01 = winC[(b + 1) * 17 + a];
             c11 = winC[(b + 1) * 17 + a + 1];
 
-            glTranslatef32(wx - ox, h00 - oy, wz - oz);
-            ox = wx;  oy = h00;  oz = wz;
+            glTranslatef32(wx - ox, base - oy, wz - oz);
+            ox = wx;  oy = base;  oz = wz;
 
             glBegin(GL_TRIANGLES);
-            glColor(c00); glVertex3v16(0, 0, 0);
+            glColor(c00); glVertex3v16(0, (v16)d00, 0);
             glColor(c10); glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
             glColor(c01); glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
 
@@ -2053,11 +2257,11 @@ static void drawPlant(const Plant *p)
     glPopMatrix(1);
 }
 
-/* Tierra oscura de una parcela */
+/* Tierra oscura de un lugar de siembra */
 static void drawPlot(const Plant *p)
 {
-    const v16 s = (v16)PLOT_HALF;
-    const v16 e = (v16)(PLOT_HALF + floattof32(0.18));
+    const v16 s = (v16)SPOT_HALF;
+    const v16 e = (v16)(SPOT_HALF + floattof32(0.15));
     if (culled(p->x, p->z, 2)) return;
     fogFor(p->x, p->z);
 
@@ -2155,7 +2359,7 @@ static void drawHouse(void)
 }
 
 /* Un tramo de cerca (dos travesanos). along = 1: a lo largo de x; 0: a lo largo de z */
-static void drawFenceRun(int cx, int cz, int half, int along)
+static void drawFenceRunC(int cx, int cz, int half, int along, int r, int g, int b)
 {
     f32 fx = I2F(cx), fz = I2F(cz);
     f32 nxp = fx, nzp = fz;                         /* punto del tramo mas cercano al jugador */
@@ -2172,17 +2376,22 @@ static void drawFenceRun(int cx, int cz, int half, int along)
 
     glPushMatrix();
     glTranslatef32(fx, floattof32(0.3), fz);
-    drawBox(hx, floattov16(0.16), hz, 18, 12, 6);
+    drawBox(hx, floattov16(0.16), hz, r, g, b);
     glTranslatef32(0, floattof32(0.5), 0);
-    drawBox(hx, floattov16(0.16), hz, 18, 12, 6);
+    drawBox(hx, floattov16(0.16), hz, r, g, b);
     glPopMatrix(1);
 
     /* poste en cada punta */
     glPushMatrix();
     if (along) glTranslatef32(fx - I2F(half), 0, fz);
     else       glTranslatef32(fx, 0, fz - I2F(half));
-    drawBox(floattov16(0.1), floattov16(1.1), floattov16(0.1), 14, 9, 4);
+    drawBox(floattov16(0.1), floattov16(1.1), floattov16(0.1), SH(r, 80), SH(g, 80), SH(b, 80));
     glPopMatrix(1);
+}
+
+static void drawFenceRun(int cx, int cz, int half, int along)
+{
+    drawFenceRunC(cx, cz, half, along, 18, 12, 6);
 }
 
 /* Cerca baja alrededor del rancho (v16 llega solo a +-8, por eso en tramos de 12) */
@@ -2203,6 +2412,89 @@ static void drawFence(void)
     drawFenceRun(-8,  RANCH_Z0, 6, 1);   /* de -14 a -2 */
     drawFenceRun(8,   RANCH_Z0, 6, 1);   /* de 2 a 14 */
     drawFenceRun(19,  RANCH_Z0, 5, 1);
+}
+
+/* Base cuadrada de una parcela + poste con boton verde (amarillo al activarlo) */
+static void drawPad(int i)
+{
+    f32 cx = I2F(plotCX[i]), cz = I2F(plotCZ[i]);
+    const v16 o = (v16)I2F(PAD_HALF);
+    const v16 n = (v16)(I2F(PAD_HALF) - floattof32(0.3));
+    int lit = (menuPlot == i || nearPlot == i);
+
+    glPushMatrix();
+    glTranslatef32(cx, 0, cz);
+    glBegin(GL_QUADS);
+    setColor(13, 9, 5);
+    glVertex3v16(-o, floattov16(0.03), -o); glVertex3v16(o, floattov16(0.03), -o);
+    glVertex3v16(o, floattov16(0.03), o);   glVertex3v16(-o, floattov16(0.03), o);
+    setColor(plotType[i] == PLOT_CORRAL ? 14 : 24, plotType[i] == PLOT_CORRAL ? 22 : 20,
+             plotType[i] == PLOT_CORRAL ? 10 : 13);
+    glVertex3v16(-n, floattov16(0.05), -n); glVertex3v16(n, floattov16(0.05), -n);
+    glVertex3v16(n, floattov16(0.05), n);   glVertex3v16(-n, floattov16(0.05), n);
+    glEnd();
+
+    glTranslatef32(0, 0, -BTN_DZ);                       /* poste del boton */
+    drawBox(floattov16(0.12), floattov16(0.8), floattov16(0.12), 12, 12, 14);
+    glTranslatef32(0, floattof32(0.8), 0);
+    if (lit) drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 31, 29, 6);
+    else     drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 6, 27, 8);
+    glPopMatrix(1);
+}
+
+/* Corral: cerca azulada en los 4 lados */
+static void drawCorral(int i)
+{
+    int cx = plotCX[i], cz = plotCZ[i];
+    drawFenceRunC(cx, cz - PAD_HALF, PAD_HALF, 1, 22, 27, 30);
+    drawFenceRunC(cx, cz + PAD_HALF, PAD_HALF, 1, 22, 27, 30);
+    drawFenceRunC(cx - PAD_HALF, cz, PAD_HALF, 0, 22, 27, 30);
+    drawFenceRunC(cx + PAD_HALF, cz, PAD_HALF, 0, 22, 27, 30);
+    glPushMatrix();
+    glTranslatef32(I2F(cx + PAD_HALF), 0, I2F(cz + PAD_HALF));
+    drawBox(floattov16(0.1), floattov16(1.1), floattov16(0.1), 17, 22, 24);
+    glPopMatrix(1);
+}
+
+/* Silo: torre de seis lados con techo */
+static void drawSilo(int i)
+{
+    const v16 y1 = floattov16(3.6);
+    const v16 y2 = floattov16(4.7);
+    int k, j;
+
+    glPushMatrix();
+    glTranslatef32(I2F(plotCX[i]), 0, I2F(plotCZ[i]));
+    glScalef32(floattof32(1.7), 4096, floattof32(1.7));
+
+    glBegin(GL_QUADS);
+    for (k = 0; k < 6; k++) {
+        j = (k + 1) % 6;
+        setColor(20 - (k & 1) * 3, 22 - (k & 1) * 3, 25 - (k & 1) * 3);
+        glVertex3v16(HX[k], 0, HZ[k]); glVertex3v16(HX[j], 0, HZ[j]);
+        glVertex3v16(HX[j], y1, HZ[j]); glVertex3v16(HX[k], y1, HZ[k]);
+    }
+    glEnd();
+    glBegin(GL_TRIANGLES);
+    for (k = 0; k < 6; k++) {
+        j = (k + 1) % 6;
+        setColor(27 - (k & 1) * 3, 8, 6);
+        glVertex3v16(HX[k], y1, HZ[k]); glVertex3v16(HX[j], y1, HZ[j]);
+        glVertex3v16(0, y2, 0);
+    }
+    glEnd();
+    glPopMatrix(1);
+}
+
+/* Todo lo de una parcela */
+static void drawPlotStructure(int i)
+{
+    f32 cx = I2F(plotCX[i]), cz = I2F(plotCZ[i]);
+    if (culled(cx, cz, 8)) return;
+    fogFor(cx, cz);
+    drawPad(i);
+    if (plotType[i] == PLOT_CORRAL)      drawCorral(i);
+    else if (plotType[i] == PLOT_SILO)   drawSilo(i);
 }
 
 /*
@@ -2280,6 +2572,8 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
         else                          drawRock(&objs[i]);
     }
 
+    for (i = 0; i < NUM_PLOTS; i++) drawPlotStructure(i);
+
     for (i = 0; i < MAX_PLANTS; i++) {
         if (!plants[i].active) continue;
         if (plants[i].plot >= 0) drawPlot(&plants[i]);
@@ -2309,11 +2603,11 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 static void placeStarter(void)
 {
     int i;
-    initSlime(&slimes[0], 0, I2F(-3), I2F(52));
-    initSlime(&slimes[1], 2, I2F(5), I2F(54));
+    initSlime(&slimes[0], 0, I2F(-5), I2F(53));
+    initSlime(&slimes[1], 2, I2F(6), I2F(54));
     for (i = 0; i < 3; i++) {
-        spawnItem(ITEM_FOOD0,     I2F(-14 + i * 2), 0, I2F(63), 0, 0, 0);
-        spawnItem(ITEM_FOOD0 + 1, I2F(-13 + i * 2), 0, I2F(65), 0, 0, 0);
+        spawnItem(ITEM_FOOD0,     I2F(-2 + i * 2), 0, I2F(40), 0, 0, 0);
+        spawnItem(ITEM_FOOD0 + 1, I2F(-1 + i * 2), 0, I2F(42), 0, 0, 0);
     }
 }
 
@@ -2394,7 +2688,9 @@ int main(void)
         r = ((held & KEY_RIGHT) ? 1 : 0) - ((held & KEY_LEFT) ? 1 : 0);
         vac = (held & KEY_R) != 0;
 
-        movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (held & KEY_L) != 0);
+        if (menuPlot >= 0) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
+
+        movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
         gpx = px;
         gpz = pz;
         camFX = -sinLerp(yaw);
@@ -2414,7 +2710,24 @@ int main(void)
         region = inRanchM(px, pz, 0) ? 1 : 0;
         if (region != lastRegion) { lastRegion = region; hudDirty = 1; }
 
-        /* ---- pantalla tactil: elegir slot o disparar ---- */
+        /* ---- boton de parcela: SELECT abre y cierra el menu ---- */
+        {
+            int np = (menuPlot >= 0) ? menuPlot : plotButtonNear(px, pz);
+            if (np != nearPlot) { nearPlot = np; hudDirty = 1; }
+            if (down & KEY_SELECT) {
+                if (menuPlot >= 0) {
+                    menuPlot = -1;
+                    hudDirty = 1;
+                } else if (nearPlot >= 0 && plotType[nearPlot] == PLOT_EMPTY) {
+                    menuPlot = nearPlot;
+                    menuSel = 0;
+                    noteTimer = 0;
+                    hudDirty = 1;
+                }
+            }
+        }
+
+        /* ---- pantalla tactil: menu, elegir slot o disparar ---- */
         if (fireTimer > 0) fireTimer--;
         if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
 
@@ -2422,15 +2735,33 @@ int main(void)
         if (touchFrames >= 2) {
             touchRead(&touch);
             if (touch.px != 0 || touch.py != 0) {
-                int idx = slotAtY(touch.py);
-                if (idx >= 0) {
-                    if (idx != selSlot) { selSlot = idx; hudDirty = 1; }
-                } else if (fireTimer == 0) {
-                    if (fireItem(px, py, pz, yaw, pitch)) fireTimer = FIRE_COOLDOWN;
+                if (menuPlot >= 0) {
+                    int idx = slotAtY(touch.py);
+                    if (idx >= 0 && idx < NUM_BUILDS) {
+                        if (idx != menuSel) { menuSel = idx; hudDirty = 1; }
+                    } else if (touch.py >= 112 && touch.py < 136 && touchFrames == 2) {
+                        int res = tryBuy(menuPlot, menuSel);
+                        if (res == 0) {
+                            noteText = "Construccion lista!";
+                            noteTimer = 180;
+                            menuPlot = -1;
+                        } else if (res == 1) {
+                            noteText = "No te alcanza el dinero";
+                            noteTimer = 120;
+                        }
+                        hudDirty = 1;
+                    }
+                } else {
+                    int idx = slotAtY(touch.py);
+                    if (idx >= 0) {
+                        if (idx != selSlot) { selSlot = idx; hudDirty = 1; }
+                    } else if (fireTimer == 0) {
+                        if (fireItem(px, py, pz, yaw, pitch)) fireTimer = FIRE_COOLDOWN;
+                    }
                 }
             }
         }
-        if (down & KEY_START) {
+        if ((down & KEY_START) && menuPlot < 0) {
             selSlot = (selSlot + 1) % NUM_SLOTS;
             hudDirty = 1;
         }
@@ -2456,6 +2787,7 @@ int main(void)
         /* ---- precios y mensajes ---- */
         if (--priceTimer <= 0) { priceTimer = 300; recoverPrices(); }
         if (saleMsgTimer > 0 && --saleMsgTimer == 0) hudDirty = 1;
+        if (noteTimer > 0 && --noteTimer == 0) hudDirty = 1;
         if (tick % 60 == 0) hudDirty = 1;          /* contador de slimes con hambre */
 
         /* ---- pantalla inferior ---- */
