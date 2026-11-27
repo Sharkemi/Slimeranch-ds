@@ -1,0 +1,36 @@
+name: Compilar juego NDS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - name: Descargar el proyecto
+        uses: actions/checkout@v4
+
+      - name: Preparar proyecto
+        run: |
+          dkp-pacman -Sy --noconfirm nds-dev nds-examples
+          mkdir -p source
+          if [ -f main.c ]; then mv main.c source/main.c; fi
+          MK=$(find /opt/devkitpro/examples -path '*templates/arm9/Makefile' | head -n 1)
+          if [ -z "$MK" ]; then
+            echo "No se encontro la plantilla arm9 de devkitPro"
+            exit 1
+          fi
+          TEMPLATE=$(dirname "$MK")
+          echo "Usando plantilla: $TEMPLATE"
+          cp -rn "$TEMPLATE"/. .
+
+      - name: Compilar
+        run: make TARGET=slimeranch
+
+      - name: Guardar el .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlimeRanchDS
+          path: "*.nds"
