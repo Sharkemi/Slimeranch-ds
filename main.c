@@ -1,16 +1,19 @@
 /*
- * SLIME RANCH DS - prototipo 3D (etapas 1 a 3)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (etapas 1 a 4)
  *
- *  Etapa 1: terreno, jugador, camara en tercera persona
+ *  Etapa 1: terreno, camara, movimiento
  *  Etapa 2: slimes que saltan y deambulan
- *  Etapa 3: aspiradora (cono de succion) + mochila de 5 slots
+ *  Etapa 3: aspiradora (cono de succion)
+ *  Etapa 4: mochila tactil de 5 slots + disparar lo almacenado
  *
  * Controles:
- *   D-pad  mover (relativo a la camara)
- *   Y / A  girar camara izquierda / derecha
- *   X / B  inclinar camara (mas alta / mas baja)
- *   R      aspirar (mantener). Al aspirar, el jugador apunta hacia
- *          donde mira la camara.
+ *   D-pad    mover (arriba/abajo = adelante/atras, izq/der = lado)
+ *   Y / A    girar izquierda / derecha
+ *   X / B    mirar arriba / abajo
+ *   R        aspirar (mantener)
+ *   L        disparar el slot elegido (mantener = rafaga)
+ *   Tocar un slot en la pantalla inferior = elegirlo
+ *   START    pasar al siguiente slot (por si no hay stylus a la mano)
  *
  * Pantalla superior: juego en 3D. Pantalla inferior: mochila.
  *
@@ -36,18 +39,19 @@ typedef int f32;
 #define I2F(n)        ((n) * 4096)          /* entero -> f32 (4.12) */
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
-#define MAX_SLIMES    14
-#define MAX_ALIVE     11
+#define MAX_SLIMES    24
+#define MAX_ALIVE     11                    /* limite de apariciones naturales */
 #define NUM_TREES     18
 #define NUM_SLOTS     5
 #define STACK_MAX     20
 #define NUM_TYPES     3
 
 #define WORLD_LIM     I2F(22)
-#define PLAYER_SPEED  floattof32(0.13)
+#define PLAYER_SPEED  floattof32(0.12)
 #define PLAYER_R      floattof32(0.35)
 #define SLIME_R       floattof32(0.45)
 #define TREE_R        floattof32(0.7)
+#define EYE_H         floattof32(1.25)      /* altura de los ojos */
 
 #define GRAVITY       floattof32(-0.02)
 #define HOP_VY        floattof32(0.20)
@@ -58,11 +62,17 @@ typedef int f32;
 #define VAC_PULL      floattof32(0.14)
 #define VAC_CAPTURE   floattof32(1.1)
 
-#define CAM_DIST      8
+#define FIRE_SPEED    floattof32(0.32)      /* velocidad horizontal del disparo */
+#define FIRE_VY       floattof32(0.10)      /* impulso hacia arriba */
+#define FIRE_COOLDOWN 12                    /* cuadros entre disparos */
+
 #define CAM_TURN      260
 #define CAM_PITCH     90
-#define PITCH_MIN     ANG(10)
-#define PITCH_MAX     ANG(60)
+#define PITCH_LIM     ANG(40)
+
+/* Zona tactil: cada slot ocupa 16 px de alto, empezando en y = 40 */
+#define TOUCH_Y0      40
+#define TOUCH_H       16
 
 /* ------------------------------------------------------------------ */
 /* Datos                                                               */
@@ -89,6 +99,7 @@ static Slot  slots[NUM_SLOTS];
 static f32   treeX[NUM_TREES], treeZ[NUM_TREES];
 static int   tick = 0;
 static int   hudDirty = 1;
+static int   selSlot = 0;
 
 static const char *slimeName[NUM_TYPES] = { "Rosa", "Azul", "Naranja" };
 static const int slimeCol[NUM_TYPES][3] = {
@@ -166,25 +177,32 @@ static int findSlot(int type)
     return -1;
 }
 
+/* Que slot esta bajo un toque en la coordenada y (o -1 si ninguno) */
+static int slotAtY(int y)
+{
+    if (y < TOUCH_Y0 || y >= TOUCH_Y0 + TOUCH_H * NUM_SLOTS) return -1;
+    return (y - TOUCH_Y0) / TOUCH_H;
+}
+
 static void drawHud(void)
 {
     int i, row;
     consoleClear();
     iprintf("\x1b[1;4HSLIME RANCH DS");
-    iprintf("\x1b[2;4H(prototipo etapas 1-3)");
-    iprintf("\x1b[4;2HMochila:");
+    iprintf("\x1b[2;4H(prototipo etapas 1-4)");
+    iprintf("\x1b[4;2HMochila (toca un slot):");
     for (i = 0; i < NUM_SLOTS; i++) {
         row = 6 + i * 2;
         if (slots[i].count > 0)
-            iprintf("\x1b[%d;2H[%d] %-8s %2d/%d", row, i + 1,
-                    slimeName[slots[i].type], slots[i].count, STACK_MAX);
+            iprintf("\x1b[%d;1H%c[%d] %-8s %2d/%d", row, (i == selSlot) ? '>' : ' ',
+                    i + 1, slimeName[slots[i].type], slots[i].count, STACK_MAX);
         else
-            iprintf("\x1b[%d;2H[%d] ----", row, i + 1);
+            iprintf("\x1b[%d;1H%c[%d] ----", row, (i == selSlot) ? '>' : ' ', i + 1);
     }
     iprintf("\x1b[17;2HD-pad: mover");
-    iprintf("\x1b[18;2HY/A:   girar camara");
-    iprintf("\x1b[19;2HX/B:   inclinar camara");
-    iprintf("\x1b[20;2HR:     aspirar (mantener)");
+    iprintf("\x1b[18;2HY/A: girar  X/B: mirar");
+    iprintf("\x1b[19;2HR: aspirar  L: disparar");
+    iprintf("\x1b[20;2HSTART: siguiente slot");
 }
 
 /* ------------------------------------------------------------------ */
@@ -252,7 +270,7 @@ static void updateSlimes(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Aspiradora                                                          */
+/* Aspiradora y disparo                                                */
 /* ------------------------------------------------------------------ */
 
 static void vacuum(f32 px, f32 pz, int face)
@@ -295,6 +313,38 @@ static void vacuum(f32 px, f32 pz, int face)
         s->vx = s->vy = s->vz = 0;
         s->sucked = 1;
     }
+}
+
+/* Dispara un slime del slot elegido hacia donde miras. Devuelve 1 si disparo. */
+static int fireSlime(f32 px, f32 pz, int yaw)
+{
+    int i;
+    Slot *sl = &slots[selSlot];
+
+    if (sl->count <= 0) return 0;
+
+    for (i = 0; i < MAX_SLIMES; i++) {
+        Slime *s = &slimes[i];
+        if (s->active) continue;
+
+        s->active  = 1;
+        s->type    = sl->type;
+        s->heading = yaw & 0x7FFF;
+        s->x  = px - mulf32(sinLerp(yaw), floattof32(0.6));
+        s->z  = pz - mulf32(cosLerp(yaw), floattof32(0.6));
+        s->y  = floattof32(1.0);
+        s->vx = mulf32(-sinLerp(yaw), FIRE_SPEED);
+        s->vz = mulf32(-cosLerp(yaw), FIRE_SPEED);
+        s->vy = FIRE_VY;
+        s->timer  = 60;
+        s->sucked = 0;
+        s->wob    = rand() & 0x7FFF;
+
+        sl->count--;
+        hudDirty = 1;
+        return 1;
+    }
+    return 0;                            /* no hay espacio para otro slime */
 }
 
 /* ------------------------------------------------------------------ */
@@ -433,44 +483,6 @@ static void drawSlime(const Slime *s)
     glPopMatrix(1);
 }
 
-static void drawPlayer(f32 x, f32 z, int face)
-{
-    drawShadow(x, z, floattov16(0.6));
-
-    glPushMatrix();
-    glTranslatef32(x, 0, z);
-    glRotateYi(face & 0x7FFF);            /* el frente del modelo es -Z */
-
-    /* piernas */
-    drawBox(floattov16(0.30), floattov16(0.50), floattov16(0.20), 4, 6, 16);
-
-    /* torso */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(0.50), 0);
-    drawBox(floattov16(0.33), floattov16(0.55), floattov16(0.22), 6, 14, 28);
-    glPopMatrix(1);
-
-    /* cabeza */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(1.05), 0);
-    drawBox(floattov16(0.24), floattov16(0.40), floattov16(0.24), 28, 22, 16);
-    glPopMatrix(1);
-
-    /* tanque en la espalda */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(0.55), floattof32(0.32));
-    drawBox(floattov16(0.18), floattov16(0.50), floattov16(0.12), 24, 26, 28);
-    glPopMatrix(1);
-
-    /* boquilla de la aspiradora */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(0.60), floattof32(-0.45));
-    drawBox(floattov16(0.08), floattov16(0.16), floattov16(0.30), 12, 12, 14);
-    glPopMatrix(1);
-
-    glPopMatrix(1);
-}
-
 static void drawGround(void)
 {
     int gx, gz;
@@ -488,6 +500,44 @@ static void drawGround(void)
             glPopMatrix(1);
         }
     }
+}
+
+/* Aspiradora que se ve en la esquina inferior derecha (en espacio de camara) */
+static void drawViewmodel(int vac)
+{
+    int bob = vac ? (sinLerp((tick * 2600) & 0x7FFF) >> 6) : 0;
+
+    glPushMatrix();
+    glTranslatef32(floattof32(0.42), floattof32(-0.45) + bob, floattof32(-1.0));
+    glRotateYi(ANG(6));
+
+    /* cuerpo */
+    drawBox(floattov16(0.07), floattov16(0.08), floattov16(0.45), 10, 11, 13);
+
+    /* boquilla: se ilumina al aspirar */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(-0.01), floattof32(-0.45));
+    if (vac) drawBox(floattov16(0.10), floattov16(0.10), floattov16(0.06), 10, 26, 31);
+    else     drawBox(floattov16(0.10), floattov16(0.10), floattov16(0.06), 6, 10, 18);
+    glPopMatrix(1);
+
+    glPopMatrix(1);
+}
+
+/* Mira en el centro de la pantalla */
+static void drawCrosshair(void)
+{
+    const v16 L = floattov16(0.03);
+    const v16 T = floattov16(0.004);
+    const v16 Z = floattov16(-0.5);
+
+    glColor(RGB15(31, 31, 31));
+    glBegin(GL_QUADS);
+    glVertex3v16(-L, -T, Z); glVertex3v16(L, -T, Z);
+    glVertex3v16(L, T, Z);   glVertex3v16(-L, T, Z);
+    glVertex3v16(-T, -L, Z); glVertex3v16(T, -L, Z);
+    glVertex3v16(T, L, Z);   glVertex3v16(-T, L, Z);
+    glEnd();
 }
 
 /* ------------------------------------------------------------------ */
@@ -523,8 +573,9 @@ static int countAlive(void)
 int main(void)
 {
     f32 px = 0, pz = 0;
-    int yaw = 0, pitch = ANG(28), face = 0;
+    int yaw = 0, pitch = ANG(10);          /* pitch positivo = mirar hacia abajo */
     int spawnTimer = 240;
+    int fireTimer = 0;
     int i;
 
     srand(20261126);
@@ -551,21 +602,38 @@ int main(void)
     for (i = 0; i < 10; i++) spawnSlime(&slimes[i], px, pz);
 
     while (1) {
-        u32 held;
+        u32 held, down;
         int u, r, vac;
+        touchPosition touch;
 
         scanKeys();
         held = keysHeld();
+        down = keysDown();
         tick++;
 
         /* ---- camara ---- */
         if (held & KEY_Y) yaw += CAM_TURN;
         if (held & KEY_A) yaw -= CAM_TURN;
         yaw &= 0x7FFF;
-        if (held & KEY_X) pitch += CAM_PITCH;
-        if (held & KEY_B) pitch -= CAM_PITCH;
-        if (pitch > PITCH_MAX) pitch = PITCH_MAX;
-        if (pitch < PITCH_MIN) pitch = PITCH_MIN;
+        if (held & KEY_X) pitch -= CAM_PITCH;      /* mirar arriba */
+        if (held & KEY_B) pitch += CAM_PITCH;      /* mirar abajo */
+        if (pitch >  PITCH_LIM) pitch =  PITCH_LIM;
+        if (pitch < -PITCH_LIM) pitch = -PITCH_LIM;
+
+        /* ---- mochila: elegir slot (tactil o START) ---- */
+        if (held & KEY_TOUCH) {
+            int idx;
+            touchRead(&touch);
+            idx = slotAtY(touch.py);
+            if (idx >= 0 && idx != selSlot) {
+                selSlot = idx;
+                hudDirty = 1;
+            }
+        }
+        if (down & KEY_START) {
+            selSlot = (selSlot + 1) % NUM_SLOTS;
+            hudDirty = 1;
+        }
 
         /* ---- jugador ---- */
         u = ((held & KEY_UP) ? 1 : 0)    - ((held & KEY_DOWN) ? 1 : 0);
@@ -576,15 +644,19 @@ int main(void)
             int mang = (yaw + moveOffset(u, r)) & 0x7FFF;
             px += mulf32(-sinLerp(mang), PLAYER_SPEED);
             pz += mulf32(-cosLerp(mang), PLAYER_SPEED);
-            if (!vac) face = mang;
         }
-        if (vac) face = yaw;
         clampWorld(&px, &pz);
         pushOutTrees(&px, &pz, PLAYER_R);
 
+        /* ---- disparo ---- */
+        if (fireTimer > 0) fireTimer--;
+        if ((held & KEY_L) && fireTimer == 0) {
+            if (fireSlime(px, pz, yaw)) fireTimer = FIRE_COOLDOWN;
+        }
+
         /* ---- slimes y aspiradora ---- */
         for (i = 0; i < MAX_SLIMES; i++) slimes[i].sucked = 0;
-        if (vac) vacuum(px, pz, face);
+        if (vac) vacuum(px, pz, yaw);
         updateSlimes();
 
         if (--spawnTimer <= 0) {
@@ -605,18 +677,21 @@ int main(void)
             hudDirty = 0;
         }
 
-        /* ---- render 3D ---- */
+        /* ---- render 3D (primera persona) ---- */
         glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
         glLoadIdentity();
-        glTranslatef32(0, -I2F(1), -I2F(CAM_DIST));
-        glRotateXi(pitch);
+        glRotateXi(pitch & 0x7FFF);
         glRotateYi((-yaw) & 0x7FFF);
-        glTranslatef32(-px, -I2F(1), -pz);
+        glTranslatef32(-px, -EYE_H, -pz);
 
         drawGround();
         for (i = 0; i < NUM_TREES; i++) drawTree(treeX[i], treeZ[i]);
         for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) drawSlime(&slimes[i]);
-        drawPlayer(px, pz, face);
+
+        /* aspiradora y mira: se dibujan pegadas a la camara */
+        glLoadIdentity();
+        drawViewmodel(vac);
+        drawCrosshair();
 
         glFlush(0);
         swiWaitForVBlank();
