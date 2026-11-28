@@ -1,5 +1,5 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 16)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 19)
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
@@ -94,11 +94,11 @@ typedef int f32;
 #define PLAY_ZH       150
 #define LIMIT         154                   /* tope para el jugador y los objetos */
 
-/* Rancho: rectangulo x de -24 a 78, z de 32 a 118. Se entra por el paso del sur (x = 0).
- * Abajo (z < 60) hay una terraza alta con la casa y 2 parcelas; arriba el pasto con 6 parcelas.
- * Entre los dos hay un escalon: infranqueable a la derecha, una escalera (rampa) a la izquierda. */
-#define RANCH_X0      (-24)
-#define RANCH_X1      78
+/* Rancho: rectangulo x de -50 a 52, z de 32 a 118. Se entra por la puerta (x = 0, z = 32) al pasto, con 6 parcelas.
+ * Al fondo (z > 88) hay una terraza alta con la casa, la tienda y 2 parcelas.
+ * Entre los dos hay un escalon: infranqueable a la izquierda, una escalera (rampa) a la derecha. */
+#define RANCH_X0      (-50)
+#define RANCH_X1      52
 #define RANCH_Z0      32
 #define RANCH_Z1      118
 #define TERRACE_H     I2F(4)                /* altura de la terraza sobre el pasto */
@@ -108,11 +108,11 @@ typedef int f32;
 #define FENCE_H       floattof32(1.15)      /* lo bajo que vuela algo para chocar con ella */
 
 /* Rancho: mercado, casa y parcelas */
-#define MKT_X         I2F(-14)
-#define MKT_Z         I2F(46)
+#define MKT_X         I2F(42)
+#define MKT_Z         I2F(102)
 #define MKT_R         floattof32(2.1)
-#define HOUSE_X       I2F(13)
-#define HOUSE_Z       I2F(47)
+#define HOUSE_X       I2F(15)
+#define HOUSE_Z       I2F(101)
 #define HOUSE_R       floattof32(3.6)
 #define SELL_X        (MKT_X + floattof32(1.6))   /* panel de venta, cara este */
 #define SELL_R        floattof32(1.5)
@@ -368,13 +368,13 @@ static const int slimeCol[NUM_TYPES][3] = {
 /* Dieta: el bit f esta encendido si el slime come la comida f (0 = Baya, 1 = Raiz, 2 = Gallina) */
 static const int slimeDiet[NUM_TYPES] = { 7, 1, 2, 4, 2, 1, 3 };   /* Fresa todo, Arandano fruta, Ambar verdura, Lava carne, Limon verdura, Antiguo fruta */
 static const int slimeFav[NUM_TYPES]  = { 0, 0, 1, 2, 1, 0, 0 };
-static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 4096, 4096, 4096, 4096 };   /* comida favorita (da 2 plorts) */
+static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 };   /* Lava, Limon y Antiguo saltan alto (x2); la Hada vuela (x1.7 y cae despacio) */   /* comida favorita (da 2 plorts) */
 
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
-/* Parcelas como en el mapa del rancho: 2 a la izquierda y 4 (2x2) a la derecha en el pasto, y 2 en la terraza junto a la casa */
+/* Parcelas como en el mapa del rancho: 2 a la derecha y 4 (2x2) a la izquierda en el pasto, y 2 en la terraza del fondo junto a la casa */
 /* (centros = 2 mod 4 para que cada parcela cubra celdas completas del terreno y no se pelee con el suelo) */
-static const int plotCX[NUM_PLOTS] = { -6, -6, 42, 58, 42, 58, 42, 58 };
-static const int plotCZ[NUM_PLOTS] = { 102, 86, 102, 102, 86, 86, 50, 50 };
+static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30 };
+static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98 };
 static int plotType[NUM_PLOTS];
 
 /* Silo: guarda comida y plorts (7 clases: Baya, Raiz, Gallina y los 4 plorts) */
@@ -558,8 +558,8 @@ static int inPassage(f32 x, f32 z)
 static f32 ranchH(int x, int z)
 {
     int fr;
-    if (x >= 32) fr = clampi((64 - z) * 32 / 4, 0, 32);       /* escalon de una celda: no se sube */
-    else         fr = clampi((64 - z) * 32 / 12, 0, 32);      /* escalera: 12 unidades de largo */
+    if (x <= -4) fr = clampi((z - 84) * 32 / 4, 0, 32);       /* escalon de una celda: no se sube */
+    else         fr = clampi((z - 84) * 32 / 12, 0, 32);      /* escalera: 12 unidades de largo */
     return TERRACE_H * fr / 32;
 }
 
@@ -584,8 +584,8 @@ static void initTerrain(void)
 
             h = mulf32(h, w);
             if (dr == 0) h = ranchH(x, z);                    /* terraza, escalera y pasto */
-            else if (x >= -8 && x <= 8 && z >= 8 && z < RANCH_Z0 - 3)       /* el paso sube hasta la terraza */
-                h = TERRACE_H * clampi(z - 8, 0, 20) / 20;
+            else if (x >= -8 && x <= 8 && z >= 8 && z < RANCH_Z0 - 3)       /* el paso al rancho es plano */
+                h = 0;
             else if (dr < 3)                                  /* la terraza se funde con la montana en el borde */
                 h += mulf32(ranchH(clampi(x, RANCH_X0 - 3, RANCH_X1 + 3), clampi(z, RANCH_Z0 - 3, RANCH_Z1 + 3)), 4096 - dr * 1366);
             if (d > 0) {                                      /* anillo de montanas */
@@ -652,8 +652,8 @@ static void initTerrain(void)
             }
             {                                                   /* camino de tierra, con orillas suaves: por el paso, a la casa y al pasto */
                 int wp = 0;
-                if (abs(x) <= 4 && z >= 2 && z <= 110) wp = (x == 0) ? 28 : 12;
-                if (z >= 40 && z <= 48 && x >= 0 && x <= 12) wp = (z == 44) ? 28 : ((z == 40 || z == 48) ? 10 : 0);
+                if (abs(x) <= 4 && z >= 2 && z <= 100) wp = (x == 0) ? 28 : 12;
+                if (z >= 96 && z <= 104 && x >= 0 && x <= 16) wp = (z == 100) ? 28 : ((z == 96 || z == 104) ? 10 : 0);
                 if (wp) { r += ((21 - r) * wp) >> 5;  g += ((16 - g) * wp) >> 5;  b += ((9 - b) * wp) >> 5; }
             }
             latC[j * GRID_N + i] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(b, 0, 31));
@@ -1397,7 +1397,7 @@ static void drawHud(int region)
         else
             iprintf("\x1b[21;2HParcela: %s", plotName[plotType[nearPlot]]);
     } else if (nearHouse) {
-        iprintf("\x1b[21;2HTu casa  SELECT: dormir (noche)");
+        iprintf("\x1b[21;2HTu casa  SELECT: entrar");
     } else if (region == 1) {
         iprintf("\x1b[21;1HVenta Fr$%d Ar$%d Am$%d La$%d", price[0], price[1], price[2], price[3]);
         iprintf("\x1b[22;1HLi$%d An$%d Ha$%d", price[4], price[5], price[6]);
@@ -1596,27 +1596,15 @@ static int hadaKept(const Slime *s)
     return 0;
 }
 
-static int hadaBagFade = 0;
 static void updateHadas(void)
 {
-    int i, inBag = 0, day = (skyT >= HADA_DAY_T);
+    int i, day = (skyT >= HADA_DAY_T);
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
         if (!s->active || s->type != T_HADA || s->sucked) continue;
         if (!day || hadaKept(s)) s->fade = 0;
         else if (++s->fade >= HADA_FADE) s->active = 0;
-    }
-    for (i = 0; i < NUM_SLOTS; i++)
-        if (slots[i].count > 0 && slots[i].item == ITEM_SLIME0 + T_HADA) inBag = 1;
-    if (!inBag || !day) { hadaBagFade = 0; return; }
-    if (++hadaBagFade >= HADA_FADE) {                    /* en la mochila tambien les afecta la luz */
-        for (i = 0; i < NUM_SLOTS; i++)
-            if (slots[i].count > 0 && slots[i].item == ITEM_SLIME0 + T_HADA) { slots[i].count = 0; slots[i].hsum = 0; }
-        noteText = "Tus Hadas se desvanecieron";
-        noteTimer = 180;
-        hudDirty = 1;
-        hadaBagFade = 0;
     }
 }
 
@@ -1974,7 +1962,7 @@ static void updateSlimes(void)
         } else if (s->y > 0 || s->vy != 0) {
             /* en el aire */
             f32 ox = s->x, oz = s->z;
-            s->vy += GRAVITY;
+            s->vy += (s->type == T_HADA) ? GRAVITY / 3 : GRAVITY;      /* la Hada planea */
             s->y  += s->vy;
             s->x  += s->vx;
             s->z  += s->vz;
@@ -2583,19 +2571,20 @@ static void drawRock(const Obj *o)
 }
 
 /* Sombra pegada al terreno: cada esquina toma la altura del suelo en su lugar */
+#define SHADOW_LIFT floattof32(0.14)
 static void drawShadow(f32 x, f32 z, v16 s)
 {
     f32 gy = terrainY(x, z);
-    f32 lift = floattof32(0.14);
+    f32 lift = SHADOW_LIFT;
     v16 a = (v16)(terrainY(x - s, z - s) - gy + lift);
     v16 b = (v16)(terrainY(x + s, z - s) - gy + lift);
     v16 c = (v16)(terrainY(x + s, z + s) - gy + lift);
     v16 d = (v16)(terrainY(x - s, z + s) - gy + lift);
 
-    glPolyFmt(POLY_ALPHA(12) | POLY_CULL_NONE | POLY_ID(3));    /* negro translucido: se ve natural en cualquier suelo */
+    glPolyFmt(POLY_ALPHA(13) | POLY_CULL_NONE | POLY_ID(3));    /* gris translucido: se ve natural en cualquier suelo */
     glPushMatrix();
     glTranslatef32(x, gy, z);
-    glColor(RGB15(0, 0, 0));
+    glColor(RGB15(9, 9, 10));
     glBegin(GL_QUADS);
     glVertex3v16(-s, a, -s); glVertex3v16(s, b, -s);
     glVertex3v16(s, c, s);   glVertex3v16(-s, d, s);
@@ -2708,7 +2697,7 @@ static void drawSlime(const Slime *s)
         if (s->fade > HADA_FADE - 360 && (tick & 4)) return;
         lightK = 32;
         glPushMatrix();
-        glTranslatef32(s->x, gy + s->y + floattof32(0.45) + bob, s->z);
+        glTranslatef32(s->x, gy + s->y + SHADOW_LIFT + floattof32(0.45) + bob, s->z);
         glRotateYi(s->heading & 0x7FFF);
         glPushMatrix();
         glScalef32(sx, sy, sx);
@@ -2722,7 +2711,7 @@ static void drawSlime(const Slime *s)
     }
 
     glPushMatrix();
-    glTranslatef32(s->x, gy + s->y, s->z);
+    glTranslatef32(s->x, gy + s->y + SHADOW_LIFT, s->z);    /* sobre la sombra: no la atraviesa */
     glRotateYi(s->heading & 0x7FFF);
     glScalef32(sx, sy, sx);
     drawSlimeBody(slimeCol[s->type][0], slimeCol[s->type][1], slimeCol[s->type][2]);
@@ -2797,7 +2786,7 @@ static void drawItem(const Item *it)
     drawShadow(it->x, it->z, floattov16(0.25));
 
     glPushMatrix();
-    glTranslatef32(it->x, terrainY(it->x, it->z) + it->y, it->z);
+    glTranslatef32(it->x, terrainY(it->x, it->z) + it->y + SHADOW_LIFT, it->z);
 
     if (IS_PLORT(it->kind)) {
         int t = it->kind - ITEM_PLORT0;
@@ -3521,6 +3510,8 @@ static void drawSky(int yaw, int pitch)
 }
 
 /* Dibuja todo un cuadro en 3D (primera persona) */
+static void drawRemotePlayers(void);
+
 static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 {
     int i;
@@ -3557,6 +3548,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 
     for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i]);
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) drawSlime(&slimes[i]);
+    drawRemotePlayers();
 
     /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla */
     fogK = 0;
@@ -3592,19 +3584,518 @@ static int countAlive(void)
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
-int main(void)
-{
-    f32 px = 0, pz = I2F(38);
-    f32 py = 0, pvy = 0;                   /* altura absoluta de los pies y velocidad vertical */
-    int grounded = 1;
-    int yaw = ANG(180), pitch = ANG(10);   /* pitch positivo = mirar hacia abajo */
-    int spawnTimer = 120;
-    int priceTimer = 300;
-    int fireTimer = 0;
-    int touchFrames = 0;
-    int region = 1, lastRegion = -1;
-    int i;
+/* ------------------------------------------------------------------ */
+/* Jugadores y red (preparado para multijugador local por wifi)        */
+/* ------------------------------------------------------------------ */
+/*
+ * Diseno pensado para 2 jugadores: uno es el ANFITRION y manda; el otro es CLIENTE.
+ *  - El anfitrion simula todo (slimes, comida, plorts, parcelas, silos, dinero y reloj).
+ *  - El cliente manda su posicion/acciones y recibe el estado del mundo.
+ *  - Para unirse, el anfitrion le envia un SaveBlob completo (el mismo que se guarda en la SD).
+ *  - El terreno sale de reglas fijas (semilla), asi que no hace falta mandarlo.
+ * De momento solo existe el jugador local; el modo de red esta apagado.
+ */
+#define MAX_PLAYERS   2
+#define NET_OFF       0
+#define NET_HOST      1
+#define NET_CLIENT    2
+typedef struct {
+    int active;
+    f32 x, y, z;          /* y = altura absoluta de los pies */
+    int yaw, pitch;
+} Player;
+static Player players[MAX_PLAYERS];
+static int localPlayer = 0;
+static int netMode = NET_OFF;
 
+/* Avatar de otro jugador: cuerpo, cabeza y la aspiradora a la espalda */
+static void drawAvatar(const Player *p, int id)
+{
+    static const int col[MAX_PLAYERS][3] = { { 8, 16, 30 }, { 30, 14, 6 } };
+    if (culled(p->x, p->z, 2)) return;
+    fogFor(p->x, p->z);
+    drawShadow(p->x, p->z, floattov16(0.5));
+    glPushMatrix();
+    glTranslatef32(p->x, p->y + SHADOW_LIFT, p->z);
+    glRotateYi(p->yaw & 0x7FFF);
+    drawBox(floattov16(0.30), floattov16(0.70), floattov16(0.18), col[id][0], col[id][1], col[id][2]);   /* cuerpo */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(0.70), 0);
+    drawBox(floattov16(0.20), floattov16(0.34), floattov16(0.20), 29, 23, 18);                          /* cabeza */
+    glPopMatrix(1);
+    glPushMatrix();
+    glTranslatef32(0, floattof32(0.2), floattof32(0.28));
+    drawBox(floattov16(0.2), floattov16(0.5), floattov16(0.12), 14, 24, 26);                             /* tanque */
+    glPopMatrix(1);
+    glPopMatrix(1);
+}
+
+static void drawRemotePlayers(void)
+{
+    int i;
+    for (i = 0; i < MAX_PLAYERS; i++)
+        if (i != localPlayer && players[i].active) drawAvatar(&players[i], i);
+}
+
+/* ------------------------------------------------------------------ */
+/* Guardado en la tarjeta SD                                           */
+/* ------------------------------------------------------------------ */
+
+#define SAVE_MAGIC    0x53524453u           /* 'SRDS' */
+#define SAVE_VERSION  1
+#define SAVE_PATH     "slimeranch.sav"
+#define SAVE_TMP      "slimeranch.tmp"
+
+/* Todo lo que cambia en una partida. Tambien sirve como "foto" del mundo para el multijugador. */
+typedef struct {
+    int money, dayClock, energy;
+    int price[NUM_TYPES];
+    int plotType[NUM_PLOTS];
+    int plotUp[NUM_PLOTS];
+    int siloAmt[NUM_PLOTS][SILO_KINDS];
+    Plant gardens[NUM_SPOTS];
+    Slot slots[NUM_SLOTS];
+    Slime slimes[MAX_SLIMES];
+    Item items[MAX_ITEMS];
+} SaveBlob;
+
+typedef struct { u32 magic, version, size, sum; } SaveHeader;
+
+static SaveBlob saveBlob;                   /* copia leida del disco (para "Continuar") */
+static int hasSave = 0;
+static int fsReady = 0;
+
+/* libfat es opcional: si no esta enlazada (-lfat) el juego compila y simplemente no guarda */
+extern unsigned char fatInitDefault(void) __attribute__((weak));
+
+static void initStorage(void)
+{
+    fsReady = (fatInitDefault != 0 && fatInitDefault()) ? 1 : 0;
+}
+
+static u32 blobSum(const void *p, u32 n)
+{
+    const u8 *b = (const u8 *)p;
+    u32 s = 0x1234567u;
+    while (n--) s = s * 33u + *b++;
+    return s;
+}
+
+static void buildSaveBlob(SaveBlob *b)
+{
+    int i;
+    memset(b, 0, sizeof(*b));
+    b->money = money;
+    b->dayClock = dayClock;
+    b->energy = energy;
+    memcpy(b->price, price, sizeof(price));
+    memcpy(b->plotType, plotType, sizeof(plotType));
+    memcpy(b->plotUp, plotUp, sizeof(plotUp));
+    memcpy(b->siloAmt, siloAmt, sizeof(siloAmt));
+    memcpy(b->gardens, plants, sizeof(b->gardens));
+    memcpy(b->slots, slots, sizeof(slots));
+    for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
+        const Slime *s = &slimes[i];
+        if (!s->active || s->sucked || !inRanchM(s->x, s->z, 0)) continue;
+        b->slimes[i] = *s;
+        b->slimes[i].y = 0;
+        b->slimes[i].vx = b->slimes[i].vy = b->slimes[i].vz = 0;
+        b->slimes[i].thrown = b->slimes[i].bumped = 0;
+        b->slimes[i].ignoreVac = 0;
+    }
+    for (i = 0; i < MAX_ITEMS; i++) {
+        const Item *it = &items[i];
+        if (!it->active || it->sucked || !inRanchM(it->x, it->z, 0)) continue;
+        b->items[i] = *it;
+        b->items[i].y = 0;
+        b->items[i].vx = b->items[i].vy = b->items[i].vz = 0;
+        b->items[i].thrown = 0;
+        b->items[i].ignoreVac = 0;
+    }
+}
+
+static void applySaveBlob(const SaveBlob *b)
+{
+    int i, j;
+    money    = clampi(b->money, 0, 99999999);
+    dayClock = clampi(b->dayClock, 0, DAY_FRAMES - 1);
+    energy   = clampi(b->energy, 0, ENERGY_MAX);
+    tired = 0;  energyCool = 0;  sprintNow = 0;
+    for (i = 0; i < NUM_TYPES; i++) price[i] = clampi(b->price[i], 1, 9999);
+    for (i = 0; i < NUM_PLOTS; i++) {
+        plotType[i] = (b->plotType[i] >= 0 && b->plotType[i] <= NUM_BUILDS) ? b->plotType[i] : PLOT_EMPTY;
+        plotUp[i]   = b->plotUp[i] & ((1 << NUM_UPS) - 1);
+        for (j = 0; j < SILO_KINDS; j++) siloAmt[i][j] = clampi(b->siloAmt[i][j], 0, 9999);
+    }
+    for (i = 0; i < MAX_PLANTS; i++) plants[i].active = 0;
+    memcpy(plants, b->gardens, sizeof(b->gardens));
+    for (i = 0; i < NUM_SPOTS; i++) {
+        plants[i].stage = clampi(plants[i].stage, 0, 2);
+        plants[i].count = clampi(plants[i].count, 0, 99);
+        plants[i].food  = clampi(plants[i].food, 0, 1);
+        plants[i].plot  = (plants[i].plot >= 0 && plants[i].plot < NUM_PLOTS) ? plants[i].plot : i;
+    }
+    for (i = 0; i < NUM_SLOTS; i++) {
+        slots[i] = b->slots[i];
+        if (slots[i].item < 0 || slots[i].item >= NUM_ITEMS || slots[i].count < 0) slots[i].count = 0;
+        slots[i].count = clampi(slots[i].count, 0, STACK_MAX);
+        if (slots[i].count == 0) slots[i].hsum = 0;
+    }
+    for (i = 0; i < MAX_SLIMES; i++) {
+        slimes[i] = b->slimes[i];
+        if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_TYPES)) slimes[i].active = 0;
+    }
+    for (i = 0; i < MAX_ITEMS; i++) {
+        items[i] = b->items[i];
+        if (items[i].active && (items[i].kind < 0 || items[i].kind >= NUM_ITEMS)) items[i].active = 0;
+    }
+    menuPlot = -1;  nearPlot = -1;  nearSilo = -1;  siloSel = 0;  selSlot = 0;
+    noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
+    chunkCX = 9999;  chunkCZ = 9999;
+    lastClockTen = -1;  hudDirty = 1;
+}
+
+/* Lee un archivo de guardado; 1 si es valido */
+static int readSaveFile(const char *path, SaveBlob *out)
+{
+    SaveHeader h;
+    FILE *f = fopen(path, "rb");
+    int ok = 0;
+    if (!f) return 0;
+    if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == SAVE_MAGIC && h.version == SAVE_VERSION &&
+        h.size == sizeof(SaveBlob) && fread(out, sizeof(SaveBlob), 1, f) == 1 &&
+        blobSum(out, sizeof(SaveBlob)) == h.sum)
+        ok = 1;
+    fclose(f);
+    return ok;
+}
+
+/* Escribe primero a un temporal y luego lo cambia: un corte de luz no deja el guardado a medias */
+static int writeSaveFile(const char *path, const char *tmp, const SaveBlob *b)
+{
+    SaveHeader h;
+    FILE *f = fopen(tmp, "wb");
+    int ok;
+    if (!f) return 0;
+    h.magic = SAVE_MAGIC;  h.version = SAVE_VERSION;  h.size = sizeof(SaveBlob);
+    h.sum = blobSum(b, sizeof(SaveBlob));
+    ok = (fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(b, sizeof(SaveBlob), 1, f) == 1);
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) { remove(tmp); return 0; }
+    remove(path);
+    if (rename(tmp, path) != 0) return 0;
+    return 1;
+}
+
+static int saveGame(void)
+{
+    static SaveBlob tmp;
+    if (!fsReady) return 0;
+    buildSaveBlob(&tmp);
+    if (!writeSaveFile(SAVE_PATH, SAVE_TMP, &tmp)) return 0;
+    saveBlob = tmp;
+    hasSave = 1;
+    return 1;
+}
+
+static void refreshSaveInfo(void)
+{
+    hasSave = fsReady ? readSaveFile(SAVE_PATH, &saveBlob) : 0;
+}
+
+/* Mundo de una partida nueva */
+static void newGameWorld(void)
+{
+    int i;
+    money = START_MONEY;
+    dayClock = DAY_FRAMES * 9 / 24;
+    energy = ENERGY_MAX;  energyCool = 0;  tired = 0;  sprintNow = 0;
+    for (i = 0; i < NUM_TYPES; i++) price[i] = basePrice[i];
+    initPlots();
+    for (i = 0; i < NUM_SLOTS; i++) { slots[i].item = 0; slots[i].count = 0; slots[i].hsum = 0; }
+    for (i = 0; i < MAX_SLIMES; i++) slimes[i].active = 0;
+    for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
+    placeStarter();
+    selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
+    chunkCX = 9999;  chunkCZ = 9999;
+    lastClockTen = -1;  hudDirty = 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Menu de inicio                                                      */
+/* ------------------------------------------------------------------ */
+
+#define TITLE_NEW     0
+#define TITLE_CONT    1
+#define TITLE_MULTI   2
+
+static void titlePrint(int sel, const char *msg)
+{
+    consoleClear();
+    iprintf("\x1b[2;7HSLIME RANCH DS");
+    iprintf("\x1b[4;5Hprototipo homebrew 3D");
+    iprintf("\x1b[8;3H%cNueva partida", sel == 0 ? '>' : ' ');
+    if (hasSave) iprintf("\x1b[11;3H%cContinuar", sel == 1 ? '>' : ' ');
+    else         iprintf("\x1b[11;3H%cContinuar (sin partida)", sel == 1 ? '>' : ' ');
+    iprintf("\x1b[14;3H%cMultijugador (pronto)", sel == 2 ? '>' : ' ');
+    iprintf("\x1b[19;2HArriba/Abajo + A, o toca");
+    if (!fsReady) iprintf("\x1b[21;2HSin SD: no se podra guardar");
+    if (msg[0]) iprintf("\x1b[23;2H%s", msg);
+}
+
+/* Devuelve TITLE_NEW o TITLE_CONT */
+static int titleMenu(void)
+{
+    int sel = hasSave ? 1 : 0, dirty = 1, touchFrames = 0, msgT = 0, f = 0;
+    const char *msg = "";
+    f32 cx = 0, cz = I2F(44);
+    int cxc = cx >> CHUNK_SHIFT, czc = cz >> CHUNK_SHIFT;
+
+    gpx = cx;  gpz = cz;
+    chunkCX = cxc;  chunkCZ = czc;
+    rebuildChunks(cxc, czc);
+
+    while (1) {
+        u32 held, down;
+        int yaw;
+        scanKeys();
+        held = keysHeld();
+        down = keysDown();
+        tick++;  f++;
+
+        if (down & KEY_DOWN) { sel = (sel + 1) % 3; dirty = 1; }
+        if (down & KEY_UP)   { sel = (sel + 2) % 3; dirty = 1; }
+        if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
+        if (touchFrames == 2) {
+            touchPosition t;
+            touchRead(&t);
+            if (t.py >= 60 && t.py < 132) {
+                int idx = (t.py - 60) / 24;
+                if (idx > 2) idx = 2;
+                sel = idx;
+                down |= KEY_A;
+                dirty = 1;
+            }
+        }
+        if (down & (KEY_A | KEY_START)) {
+            if (sel == TITLE_NEW) { setBrightness(3, 0); return TITLE_NEW; }
+            if (sel == TITLE_CONT) {
+                if (hasSave) { setBrightness(3, 0); return TITLE_CONT; }
+                msg = "No hay partida guardada";  msgT = 120;  dirty = 1;
+            } else {
+                msg = "Multijugador: proximamente";  msgT = 120;  dirty = 1;
+            }
+        }
+        if (msgT > 0 && --msgT == 0) { msg = "";  dirty = 1; }
+        if (dirty) { titlePrint(sel, msg);  dirty = 0; }
+
+        /* al fondo: el rancho de dia, con la camara moviendose despacio */
+        dayClock = DAY_FRAMES * 13 / 24 - 1;
+        updateDayNight();
+        updateSlimes();
+        yaw = (ANG(180) + (sinLerp((f * 90) & 0x7FFF) >> 4)) & 0x7FFF;
+        camFX = -sinLerp(yaw);  camFZ = -cosLerp(yaw);
+        renderScene(cx, I2F(2), cz, yaw, ANG(14), 0);
+        glFlush(2);
+        swiWaitForVBlank();
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* El cuarto de la casa (pantalla de arriba) y su menu                 */
+/* ------------------------------------------------------------------ */
+
+#define ROOM_CLOSE    0
+#define ROOM_TITLE    1
+#define SLEEP_HOUR    6                     /* siempre amaneces a las 6:00 */
+
+static void roomQuad(v16 x0, v16 y0, v16 z0, v16 x1, v16 y1, v16 z1, v16 x2, v16 y2, v16 z2, v16 x3, v16 y3, v16 z3)
+{
+    glVertex3v16(x0, y0, z0); glVertex3v16(x1, y1, z1); glVertex3v16(x2, y2, z2); glVertex3v16(x3, y3, z3);
+}
+
+static void drawRoomScene(int f)
+{
+    const v16 W = floattov16(4.0), H = floattov16(3.4), ZB = floattov16(-3.0), ZF = floattov16(4.4);
+    int savedLight = lightK, i;
+
+    fogK = 0;
+    lightK = 20 + (skyT * 8) / 32;            /* mas oscuro de noche, calido de dia */
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+    glLoadIdentity();
+    glRotateXi(ANG(9));
+    glTranslatef32(0, -floattof32(1.7), -floattof32(3.4));
+
+    glBegin(GL_QUADS);
+    setColor(22, 15, 9);  roomQuad(-W, 0, ZB, W, 0, ZB, W, 0, ZF, -W, 0, ZF);                 /* piso */
+    setColor(27, 24, 19); roomQuad(-W, 0, ZB, W, 0, ZB, W, H, ZB, -W, H, ZB);                 /* pared del fondo */
+    setColor(24, 21, 16); roomQuad(-W, 0, ZB, -W, 0, ZF, -W, H, ZF, -W, H, ZB);               /* izquierda */
+    setColor(24, 21, 16); roomQuad(W, 0, ZB, W, 0, ZF, W, H, ZF, W, H, ZB);                   /* derecha */
+    setColor(17, 13, 9);  roomQuad(-W, H, ZB, W, H, ZB, W, H, ZF, -W, H, ZF);                 /* techo */
+    glEnd();
+
+    /* ventana en el fondo: deja ver el cielo (y estrellas de noche) */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(1.2), ZB + floattof32(0.06));
+    drawBox(floattov16(1.25), floattov16(1.45), floattov16(0.05), 14, 9, 4);                    /* marco */
+    glTranslatef32(0, floattof32(0.1), floattof32(0.07));
+    {
+        int sr = skyR, sg = skyG, sb = skyB;
+        glBegin(GL_QUADS);
+        glColor(RGB15(clampi(sr - 3, 0, 31), clampi(sg - 3, 0, 31), clampi(sb - 2, 0, 31)));
+        glVertex3v16(floattov16(-1.1), 0, 0);       glVertex3v16(floattov16(1.1), 0, 0);
+        glColor(RGB15(clampi(sr, 0, 31), clampi(sg, 0, 31), clampi(sb, 0, 31)));
+        glVertex3v16(floattov16(1.1), floattov16(1.15), 0);  glVertex3v16(floattov16(-1.1), floattov16(1.15), 0);
+        if (skyT < 12) {                                                                         /* estrellas y luna */
+            glColor(RGB15(31, 31, 28));
+            for (i = 0; i < 7; i++) {
+                v16 sx = (v16)(floattov16(-0.9) + i * floattov16(0.3) + ((i * 37) % 5) * 60);
+                v16 sy = (v16)(floattov16(0.3) + ((i * 53) % 7) * floattov16(0.1));
+                v16 d = floattov16(0.035);
+                glVertex3v16(sx - d, sy - d, floattov16(0.01)); glVertex3v16(sx + d, sy - d, floattov16(0.01));
+                glVertex3v16(sx + d, sy + d, floattov16(0.01)); glVertex3v16(sx - d, sy + d, floattov16(0.01));
+            }
+        } else if (skyT > 24) {                                                                  /* sol */
+            glColor(RGB15(31, 30, 18));
+            glVertex3v16(floattov16(0.4), floattov16(0.7), floattov16(0.01));  glVertex3v16(floattov16(0.8), floattov16(0.7), floattov16(0.01));
+            glVertex3v16(floattov16(0.8), floattov16(1.05), floattov16(0.01)); glVertex3v16(floattov16(0.4), floattov16(1.05), floattov16(0.01));
+        }
+        glEnd();
+    }
+    glPopMatrix(1);
+
+    glPushMatrix();                                                                              /* cruz de la ventana */
+    glTranslatef32(0, floattof32(1.3), ZB + floattof32(0.2));
+    drawBox(floattov16(0.04), floattov16(1.25), floattov16(0.03), 14, 9, 4);
+    glTranslatef32(0, floattof32(0.62), 0);
+    drawBox(floattov16(1.15), floattov16(0.04), floattov16(0.03), 14, 9, 4);
+    glPopMatrix(1);
+
+    /* cama */
+    glPushMatrix();
+    glTranslatef32(-floattof32(2.3), 0, -floattof32(1.5));
+    drawBox(floattov16(1.0), floattov16(0.45), floattov16(1.5), 18, 11, 6);                      /* base */
+    glTranslatef32(0, floattof32(0.45), 0);
+    drawBox(floattov16(0.92), floattov16(0.22), floattov16(1.42), 10, 17, 29);                   /* colchon */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(0.22), -floattof32(1.0));
+    drawBox(floattov16(0.6), floattov16(0.15), floattov16(0.3), 29, 29, 28);                     /* almohada */
+    glPopMatrix(1);
+    glPushMatrix();                                                                              /* peluche de slime */
+    glTranslatef32(floattof32(0.2), floattof32(0.22), floattof32(0.5));
+    glScalef32(floattof32(0.5), floattof32(0.5) + (sinLerp((f * 300) & 0x7FFF) >> 6), floattof32(0.5));
+    drawSlimeBody(slimeCol[0][0], slimeCol[0][1], slimeCol[0][2]);
+    glPopMatrix(1);
+    glPopMatrix(1);
+
+    /* alfombra */
+    glPushMatrix();
+    glTranslatef32(floattof32(0.3), 0, floattof32(1.2));
+    drawBox(floattov16(1.5), floattov16(0.03), floattov16(1.0), 26, 8, 9);
+    glPopMatrix(1);
+
+    /* mesita con una lampara que no se apaga */
+    glPushMatrix();
+    glTranslatef32(floattof32(2.7), 0, -floattof32(2.2));
+    drawBox(floattov16(0.7), floattov16(0.8), floattov16(0.6), 20, 14, 8);
+    glTranslatef32(0, floattof32(0.8), 0);
+    drawBox(floattov16(0.06), floattov16(0.5), floattov16(0.06), 12, 12, 14);
+    glTranslatef32(0, floattof32(0.5), 0);
+    lightK = 32;
+    drawBox(floattov16(0.22), floattov16(0.26), floattov16(0.22), 31, 28, 14);
+    glPopMatrix(1);
+
+    lightK = savedLight;
+}
+
+/* Abre el cuarto. Devuelve ROOM_CLOSE (salir de la casa) o ROOM_TITLE (volver al menu principal) */
+static int roomMenu(void)
+{
+    static const char *opt[4] = { "Dormir (hasta las 06:00)", "Guardar partida", "Volver al menu principal", "Salir de la casa" };
+    int sel = 0, f = 0, dirty = 1, touchFrames = 0, msgT = 0, confirm = 0;
+    int phase = 0, fade = 0;                  /* phase: 0 normal, 1 oscureciendo, 2 aclarando */
+    const char *msg = "";
+    u32 held, down;
+    int savedClear = 0;
+    (void)savedClear;
+
+    while (1) {
+        int act = -1;
+        scanKeys();
+        held = keysHeld();
+        down = keysDown();
+        f++;
+
+        if (phase == 0) {
+            if (down & KEY_DOWN) { sel = (sel + 1) % 4; dirty = 1; confirm = 0; }
+            if (down & KEY_UP)   { sel = (sel + 3) % 4; dirty = 1; confirm = 0; }
+            if (down & KEY_A) act = sel;
+            if (down & (KEY_B | KEY_SELECT)) act = 3;
+            if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
+            if (touchFrames == 2) {
+                touchPosition t;
+                touchRead(&t);
+                if (t.py >= 64 && t.py < 128) {
+                    int idx = (t.py - 64) / 16;
+                    if (idx != sel) { sel = idx; confirm = 0; dirty = 1; }
+                    act = idx;
+                }
+            }
+            if (act == 0) {                   /* dormir: se apaga la pantalla, amanece a las 6:00 */
+                phase = 1;  fade = 0;  confirm = 0;
+            } else if (act == 1) {
+                if (!fsReady)       msg = "No hay SD: no se puede guardar";
+                else if (saveGame()) msg = "Partida guardada";
+                else                msg = "Error al guardar";
+                msgT = 150;  dirty = 1;  confirm = 0;
+            } else if (act == 2) {
+                if (confirm) { setBrightness(3, 0); return ROOM_TITLE; }
+                confirm = 1;  msg = "Se pierde lo no guardado. Otra vez: sale";
+                msgT = 200;  dirty = 1;
+            } else if (act == 3) {
+                setBrightness(3, 0);
+                return ROOM_CLOSE;
+            }
+        } else if (phase == 1) {
+            fade++;
+            setBrightness(3, -(fade * 16 / 24));
+            if (fade >= 24) {
+                dayClock = (int)((long long)SLEEP_HOUR * 60 * DAY_FRAMES / 1440);
+                energy = ENERGY_MAX;  tired = 0;  energyCool = 0;
+                updateDayNight();
+                msg = "Dormiste. Son las 06:00";  msgT = 200;  dirty = 1;
+                phase = 2;  fade = 0;
+            }
+        } else {
+            fade++;
+            setBrightness(3, -16 + (fade * 16 / 24));
+            if (fade >= 24) { setBrightness(3, 0); phase = 0; }
+        }
+        if (msgT > 0 && --msgT == 0) { msg = "";  dirty = 1; }
+
+        drawRoomScene(f);
+        glFlush(2);
+        swiWaitForVBlank();
+
+        if (dirty) {                          /* pantalla de abajo, justo al empezar el VBlank */
+            int i;
+            consoleClear();
+            iprintf("\x1b[1;10HTU CASA");
+            iprintf("\x1b[3;2HHora %02d:%02d   Dinero $%d", clockMinutes() / 60, clockMinutes() % 60, money);
+            iprintf("\x1b[5;2HEnergia: %d%%", energy * 100 / ENERGY_MAX);
+            for (i = 0; i < 4; i++)
+                iprintf("\x1b[%d;2H%c%s", 8 + i * 2, (i == sel) ? '>' : ' ', opt[i]);
+            iprintf("\x1b[18;2HA: elegir   B: salir");
+            iprintf("\x1b[19;2HDormir salta siempre a las 06:00");
+            if (!fsReady) iprintf("\x1b[21;2HSin SD: no se puede guardar");
+            if (msg[0]) iprintf("\x1b[23;1H%s", msg);
+            dirty = 0;
+        }
+    }
+}
+
+static void initEngine(void)
+{
     srand(20261127);
 
     lcdMainOnTop();
@@ -3625,11 +4116,28 @@ int main(void)
     glMatrixMode(GL_MODELVIEW);
 
     initTerrain();
-    initPlots();
-    for (i = 0; i < NUM_SLOTS; i++) { slots[i].item = 0; slots[i].count = 0; }
-    for (i = 0; i < MAX_SLIMES; i++) slimes[i].active = 0;
-    for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
-    placeStarter();
+    initStorage();
+    refreshSaveInfo();
+}
+
+/* Una partida. Devuelve cuando pides "Volver al menu principal" en la casa. */
+static int runGame(f32 px, f32 pz, int yaw)
+{
+    f32 py = terrainY(px, pz), pvy = 0;    /* altura absoluta de los pies y velocidad vertical */
+    int grounded = 1;
+    int pitch = ANG(10);                   /* pitch positivo = mirar hacia abajo */
+    int spawnTimer = 120;
+    int priceTimer = 300;
+    int fireTimer = 0;
+    int touchFrames = 0;
+    int region = 1, lastRegion = -1;
+
+    gpx = px;
+    gpz = pz;
+    zone = -1;
+    nearHouse = 0;
+    setBrightness(3, 0);
+    memset(players, 0, sizeof(players));
 
     gpx = px;
     gpz = pz;
@@ -3665,6 +4173,8 @@ int main(void)
         movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
         gpx = px;
         gpz = pz;
+        players[localPlayer].active = 1;  players[localPlayer].x = px;  players[localPlayer].y = py;
+        players[localPlayer].z = pz;  players[localPlayer].yaw = yaw;  players[localPlayer].pitch = pitch;
         camFX = -sinLerp(yaw);
         camFZ = -cosLerp(yaw);
 
@@ -3712,16 +4222,10 @@ int main(void)
                     noteTimer = 0;
                     hudDirty = 1;
                 } else if (nearHouse) {
-                    int m = clockMinutes();
-                    if (m >= 18 * 60 || m < 6 * 60) {        /* dormir: amanece a las 6:30 y recuperas la energia */
-                        dayClock = (int)((long long)(6 * 60 + 30) * DAY_FRAMES / 1440);
-                        energy = ENERGY_MAX;  tired = 0;
-                        noteText = "Dormiste bien. Son las 06:30";
-                    } else {
-                        noteText = "Aun no tienes sueno (de noche)";
-                    }
-                    noteTimer = 180;
+                    if (roomMenu() == ROOM_TITLE) return 0;      /* el cuarto: dormir, guardar o volver al menu */
                     hudDirty = 1;
+                    lastRegion = -1;
+                    touchFrames = 0;
                 }
             }
         }
@@ -3791,19 +4295,41 @@ int main(void)
         if (--priceTimer <= 0) { priceTimer = 300; recoverPrices(); }
         if (saleMsgTimer > 0 && --saleMsgTimer == 0) hudDirty = 1;
         if (noteTimer > 0 && --noteTimer == 0) hudDirty = 1;
-        if (tick % 60 == 0) hudDirty = 1;          /* contador de slimes con hambre */
-
-        /* ---- pantalla inferior ---- */
-        if (hudDirty) {
-            drawHud(region);
-            hudDirty = 0;
+        if (tick % 30 == 0) {                      /* contador de slimes con hambre: solo si cambia */
+            static int lastHungry = -1;
+            int hc = countHungry();
+            if (hc != lastHungry) { lastHungry = hc; hudDirty = 1; }
         }
 
         renderScene(px, py, pz, yaw, pitch, vac);
 
         glFlush(2);                        /* 2 = buffer W: mejor precision con distancias largas */
         swiWaitForVBlank();
+
+        /* pantalla inferior: se redibuja justo al empezar el VBlank para que no parpadee */
+        if (hudDirty) {
+            drawHud(region);
+            hudDirty = 0;
+        }
     }
 
+    return 0;
+}
+
+int main(void)
+{
+    initEngine();
+    newGameWorld();
+    while (1) {
+        if (titleMenu() == TITLE_CONT) {
+            applySaveBlob(&saveBlob);
+            runGame(HOUSE_X, HOUSE_Z - I2F(6), 0);          /* empiezas frente a la casa, mirando al rancho */
+        } else {
+            newGameWorld();
+            runGame(0, I2F(38), ANG(180));
+        }
+        newGameWorld();                                    /* el fondo del menu: un rancho nuevo */
+        refreshSaveInfo();
+    }
     return 0;
 }
