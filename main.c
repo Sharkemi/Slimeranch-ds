@@ -281,6 +281,14 @@ static unsigned short latC[GRID_N * GRID_N];
 static f32   gpx = 0, gpz = 0;
 static f32   camFX = 0, camFZ = 0;
 static int   fogK = 0;
+
+/* Dia y noche: 10 minutos reales = 24 horas del juego; empieza a las 9:00 */
+#define DAY_FRAMES    36000
+#define NIGHT_LIGHT   10                    /* luz de noche (de 32) */
+static int   dayClock = DAY_FRAMES * 9 / 24;
+static int   lightK = 32;                   /* 10..32: que tan iluminado esta todo */
+static int   skyR = 14, skyG = 24, skyB = 31;   /* color del cielo y de la niebla */
+static int   lastClockTen = -1;
 static int   harvestCd = 0;
 
 /* Trozo central que esta cargado */
@@ -330,6 +338,17 @@ static int siloAmt[NUM_PLOTS][SILO_KINDS];
 static int siloSel = 0;                   /* clase que sale al aspirar junto al silo */
 static int nearSilo = -1;
 static int siloTimer = 0;
+
+/* Mejoras del corral */
+#define NUM_UPS        2
+#define UP_COLLECTOR   1
+#define UP_FEEDER      2
+#define COLLECT_FRAMES 90                 /* el recolector pasa cada 1.5 s */
+#define FEED_FRAMES    240                /* el alimentador suelta comida cada 4 s */
+static int plotUp[NUM_PLOTS];
+static const char *upName[NUM_UPS] = { "Recolector", "Alimentador" };
+static const int   upCost[NUM_UPS] = { 500, 250 };
+static const char *upDesc[NUM_UPS] = { "Plorts al silo mas cercano.", "Da comida del silo." };
 static int menuPlot = -1, menuSel = 0, nearPlot = -1;
 static const char *noteText = "";
 static int noteTimer = 0;
@@ -896,6 +915,7 @@ static void initPlots(void)
     for (i = 0; i < MAX_PLANTS; i++) plants[i].active = 0;
     for (i = 0; i < NUM_PLOTS; i++) plotType[i] = PLOT_EMPTY;
     memset(siloAmt, 0, sizeof(siloAmt));
+    memset(plotUp, 0, sizeof(plotUp));
     siloSel = 0;
     nearSilo = -1;
     menuPlot = -1;
@@ -927,7 +947,20 @@ static int tryBuy(int plot, int build)
     if (money < buildCost[build]) return 1;
     money -= buildCost[build];
     plotType[plot] = PLOT_CORRAL + build;
+    plotUp[plot] = 0;
     if (plotType[plot] == PLOT_GARDEN) activateGarden(plot);
+    hudDirty = 1;
+    return 0;
+}
+
+/* Compra una mejora de un corral. 0 = listo, 1 = falta dinero, 2 = no se puede */
+static int tryUpgrade(int plot, int up)
+{
+    if (plot < 0 || plot >= NUM_PLOTS || plotType[plot] != PLOT_CORRAL) return 2;
+    if (up < 0 || up >= NUM_UPS || (plotUp[plot] & (1 << up))) return 2;
+    if (money < upCost[up]) return 1;
+    money -= upCost[up];
+    plotUp[plot] |= (1 << up);
     hudDirty = 1;
     return 0;
 }
@@ -1015,6 +1048,43 @@ static int countHungry(void)
     return n;
 }
 
+/* Hora del juego en minutos (0..1439) */
+static int clockMinutes(void)
+{
+    return (int)((long long)dayClock * 1440 / DAY_FRAMES);
+}
+
+/* Avanza el reloj y calcula la luz y el color del cielo */
+static void updateDayNight(void)
+{
+    int h10, t, warm;       /* h10: hora * 10 */
+
+    dayClock++;
+    if (dayClock >= DAY_FRAMES) dayClock = 0;
+    h10 = clockMinutes() / 6;
+
+    if (h10 < 50)        t = 0;                                   /* noche */
+    else if (h10 < 70)   t = (h10 - 50) * 32 / 20;                /* amanecer */
+    else if (h10 < 180)  t = 32;                                  /* dia */
+    else if (h10 < 200)  t = 32 - (h10 - 180) * 32 / 20;          /* atardecer */
+    else                 t = 0;
+
+    lightK = NIGHT_LIGHT + (32 - NIGHT_LIGHT) * t / 32;
+    skyR = 1  + (14 - 1)  * t / 32;
+    skyG = 2  + (24 - 2)  * t / 32;
+    skyB = 7  + (31 - 7)  * t / 32;
+    warm = (t * (32 - t)) >> 3;                                   /* 0..32, maximo a media luz */
+    skyR += ((28 - skyR) * warm) >> 6;
+    skyG += ((14 - skyG) * warm) >> 6;
+    skyB += ((8  - skyB) * warm) >> 6;
+    glClearColor(skyR, skyG, skyB, 31);
+
+    if (clockMinutes() / 10 != lastClockTen) {
+        lastClockTen = clockMinutes() / 10;
+        hudDirty = 1;
+    }
+}
+
 /* Silo cuya torre tienes cerca (o -1) */
 static int siloNear(f32 px, f32 pz)
 {
@@ -1074,6 +1144,24 @@ static void drawHud(int region)
     int i, row;
     consoleClear();
 
+    if (menuPlot >= 0 && plotType[menuPlot] != PLOT_EMPTY) {   /* mejoras del corral */
+        iprintf("\x1b[1;4HMEJORAS DEL CORRAL");
+        iprintf("\x1b[2;2HDinero: $%d", money);
+        for (i = 0; i < NUM_UPS; i++) {
+            row = 6 + i * 2;
+            if (plotUp[menuPlot] & (1 << i))
+                iprintf("\x1b[%d;1H%c%-11s listo", row, (i == menuSel) ? '>' : ' ', upName[i]);
+            else
+                iprintf("\x1b[%d;1H%c%-11s $%d", row, (i == menuSel) ? '>' : ' ', upName[i], upCost[i]);
+        }
+        iprintf("\x1b[14;1H%s", BOX_LINE);
+        iprintf("\x1b[15;1H%s", "|   TOCA AQUI PARA COMPRAR   |");
+        iprintf("\x1b[16;1H%s", BOX_LINE);
+        iprintf("\x1b[18;2H%s", upDesc[menuSel]);
+        iprintf("\x1b[20;2HSELECT: cerrar el menu");
+        if (noteTimer > 0) iprintf("\x1b[22;2H%s", noteText);
+        return;
+    }
     if (menuPlot >= 0) {                                 /* menu de construccion */
         iprintf("\x1b[1;4HPARCELA LIBRE");
         iprintf("\x1b[2;2HDinero: $%d", money);
@@ -1093,7 +1181,7 @@ static void drawHud(int region)
         return;
     }
 
-    iprintf("\x1b[1;4HSLIME RANCH DS");
+    iprintf("\x1b[1;4HSLIME RANCH DS   %02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
     iprintf("\x1b[2;2H%-8s Dinero: $%d", regionName[region], money);
     iprintf("\x1b[3;2HSlimes con hambre: %d", countHungry());
     iprintf("\x1b[4;2HMochila (toca un slot):");
@@ -1123,6 +1211,8 @@ static void drawHud(int region)
     if (nearPlot >= 0) {
         if (plotType[nearPlot] == PLOT_EMPTY)
             iprintf("\x1b[21;2HSELECT: construir aqui");
+        else if (plotType[nearPlot] == PLOT_CORRAL)
+            iprintf("\x1b[21;2HCorral  SELECT: mejoras");
         else
             iprintf("\x1b[21;2HParcela: %s", plotName[plotType[nearPlot]]);
     } else if (region == 1) {
@@ -1283,6 +1373,71 @@ static void tryPlant(Item *it)
         pl->count = 0;
         it->active = 0;
         return;
+    }
+}
+
+/* Poste mas cercano de silo a un corral (o -1) */
+static int siloForCorral(int plot)
+{
+    int i, best = -1, bd = 0x7FFFFFFF;
+    for (i = 0; i < NUM_PLOTS; i++) {
+        int dx, dz, d;
+        if (plotType[i] != PLOT_SILO) continue;
+        dx = plotCX[i] - plotCX[plot];
+        dz = plotCZ[i] - plotCZ[plot];
+        d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+/* Recolector: mete los plorts del corral al silo. Alimentador: saca comida del silo para los slimes con hambre. */
+static void updateCorralUpgrades(void)
+{
+    int p, i;
+    f32 h = I2F(PAD_HALF);
+    for (p = 0; p < NUM_PLOTS; p++) {
+        int silo;
+        f32 cx, cz;
+        if (plotType[p] != PLOT_CORRAL || plotUp[p] == 0) continue;
+        silo = siloForCorral(p);
+        if (silo < 0) continue;
+        cx = I2F(plotCX[p]);
+        cz = I2F(plotCZ[p]);
+
+        if ((plotUp[p] & UP_COLLECTOR) && (tick % COLLECT_FRAMES) == p) {
+            for (i = 0; i < MAX_ITEMS; i++) {
+                Item *it = &items[i];
+                int k;
+                if (!it->active || it->sucked || !IS_PLORT(it->kind)) continue;
+                if (it->x < cx - h || it->x > cx + h || it->z < cz - h || it->z > cz + h) continue;
+                k = it->kind - ITEM_FOOD0;
+                if (siloAmt[silo][k] >= SILO_MAX) continue;
+                siloAmt[silo][k]++;
+                it->active = 0;
+                hudDirty = 1;
+                break;                              /* uno por pasada */
+            }
+        }
+
+        if ((plotUp[p] & UP_FEEDER) && (tick % FEED_FRAMES) == p * 7) {
+            int hungry = 0, k, food = -1;
+            for (i = 0; i < MAX_SLIMES; i++) {
+                Slime *s = &slimes[i];
+                if (!s->active || s->sucked || s->hunger < HUNGER_EAT) continue;
+                if (s->x < cx - h || s->x > cx + h || s->z < cz - h || s->z > cz + h) continue;
+                hungry = 1;
+                break;
+            }
+            if (!hungry) continue;
+            for (k = 0; k < NUM_FOODS; k++)
+                if (siloAmt[silo][k] > 0) { food = k; break; }
+            if (food < 0) continue;
+            if (spawnItem(ITEM_FOOD0 + food, cx, floattof32(3.0), cz, 0, 0, 0)) {
+                siloAmt[silo][food]--;
+                hudDirty = 1;
+            }
+        }
     }
 }
 
@@ -1902,10 +2057,15 @@ static void recoverPrices(void)
 /* Color con niebla: mezcla con el color del cielo segun fogK (0..32) */
 static void setColor(int r, int g, int b)
 {
+    if (lightK < 32) {
+        r = (r * lightK) >> 5;
+        g = (g * lightK) >> 5;
+        b = (b * lightK) >> 5;
+    }
     if (fogK > 0) {
-        r += ((14 - r) * fogK) >> 5;
-        g += ((24 - g) * fogK) >> 5;
-        b += ((31 - b) * fogK) >> 5;
+        r += ((skyR - r) * fogK) >> 5;
+        g += ((skyG - g) * fogK) >> 5;
+        b += ((skyB - b) * fogK) >> 5;
     }
     glColor(RGB15(r, g, b));
 }
@@ -2253,9 +2413,14 @@ static void drawTerrain(void)
                 int k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
                 unsigned c = latC[j * GRID_N + i];
                 int r = c & 31, g = (c >> 5) & 31, bl = (c >> 10) & 31;
-                r  += ((14 - r) * k) >> 5;
-                g  += ((24 - g) * k) >> 5;
-                bl += ((31 - bl) * k) >> 5;
+                if (lightK < 32) {
+                    r  = (r  * lightK) >> 5;
+                    g  = (g  * lightK) >> 5;
+                    bl = (bl * lightK) >> 5;
+                }
+                r  += ((skyR - r) * k) >> 5;
+                g  += ((skyG - g) * k) >> 5;
+                bl += ((skyB - bl) * k) >> 5;
                 winC[b * 17 + a] = (unsigned short)RGB15(r, g, bl);
             }
         }
@@ -2581,6 +2746,19 @@ static void drawCorral(int i)
     drawBarrierPost(cx - h, cz + h);
     drawBarrierPost(cx + h, cz + h);
 
+    if (plotUp[i] & UP_COLLECTOR) {                      /* tanque del recolector */
+        glPushMatrix();
+        glTranslatef32(I2F(cx - h + 1), 0, I2F(cz - h + 1));
+        drawBox(floattov16(0.45), floattov16(0.9), floattov16(0.45), 10, 22, 26);
+        glPopMatrix(1);
+    }
+    if (plotUp[i] & UP_FEEDER) {                         /* alimentador */
+        glPushMatrix();
+        glTranslatef32(I2F(cx + h - 1), 0, I2F(cz - h + 1));
+        drawBox(floattov16(0.4), floattov16(1.3), floattov16(0.4), 27, 16, 6);
+        glPopMatrix(1);
+    }
+
     glPolyFmt(POLY_ALPHA(9) | POLY_CULL_NONE | POLY_ID(2));
     drawBarrierSide(cx, cz - h, 1);
     drawBarrierSide(cx, cz + h, 1);
@@ -2636,6 +2814,8 @@ static void drawPlotStructure(int i)
  */
 static void drawViewmodel(int vac)
 {
+    int savedLight = lightK;
+    if (lightK < 22) lightK = 22;                        /* la aspiradora no se apaga de noche */
     int bob = vac ? (sinLerp((tick * 2600) & 0x7FFF) >> 6) : 0;
     f32 sc = 4096;
     f32 recoil = 0;
@@ -2667,6 +2847,7 @@ static void drawViewmodel(int vac)
     glPopMatrix(1);
 
     glPopMatrix(1);
+    lightK = savedLight;
 }
 
 /* Mira en el centro de la pantalla */
@@ -2858,7 +3039,7 @@ int main(void)
                 if (menuPlot >= 0) {
                     menuPlot = -1;
                     hudDirty = 1;
-                } else if (nearPlot >= 0 && plotType[nearPlot] == PLOT_EMPTY) {
+                } else if (nearPlot >= 0 && (plotType[nearPlot] == PLOT_EMPTY || plotType[nearPlot] == PLOT_CORRAL)) {
                     menuPlot = nearPlot;
                     menuSel = 0;
                     noteTimer = 0;
@@ -2877,12 +3058,13 @@ int main(void)
             if (touch.px != 0 || touch.py != 0) {
                 if (menuPlot >= 0) {
                     int idx = slotAtY(touch.py);
-                    if (idx >= 0 && idx < NUM_BUILDS) {
+                    int isUp = (plotType[menuPlot] != PLOT_EMPTY);
+                    if (idx >= 0 && idx < (isUp ? NUM_UPS : NUM_BUILDS)) {
                         if (idx != menuSel) { menuSel = idx; hudDirty = 1; }
                     } else if (touch.py >= 112 && touch.py < 136 && touchFrames == 2) {
-                        int res = tryBuy(menuPlot, menuSel);
+                        int res = isUp ? tryUpgrade(menuPlot, menuSel) : tryBuy(menuPlot, menuSel);
                         if (res == 0) {
-                            noteText = "Construccion lista!";
+                            noteText = isUp ? "Mejora lista!" : "Construccion lista!";
                             noteTimer = 180;
                             menuPlot = -1;
                         } else if (res == 1) {
@@ -2910,8 +3092,10 @@ int main(void)
         vacuum(px, py, pz, yaw, pitch, turn, vac);
         updateSlimes();
         updateEating();
+        updateDayNight();
         updateItems();
         updateSilos();
+        updateCorralUpgrades();
         siloExtract(vac);
         updatePlants();
         updateMarket();
