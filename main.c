@@ -37,6 +37,7 @@
 
 #include <nds.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 
 /* Las versiones nuevas de libnds ya no traen el tipo f32 (punto fijo 20.12) */
@@ -317,6 +318,18 @@ static const int slimeFav[NUM_TYPES]  = { 0, 0, 1 };   /* comida favorita (da 2 
 static const int plotCX[NUM_PLOTS] = { -21, -7, 7, 21, -21, -7, 7, 21 };
 static const int plotCZ[NUM_PLOTS] = {  58, 58, 58, 58,  72, 72, 72, 72 };
 static int plotType[NUM_PLOTS];
+
+/* Silo: guarda comida y plorts (5 clases: Baya, Raiz y los 3 plorts) */
+#define SILO_KINDS   (NUM_FOODS + NUM_TYPES)
+#define SILO_MAX     50
+#define SILO_R       floattof32(2.7)      /* lo que entra a este radio queda guardado */
+#define SILO_TOP     floattof32(5.0)
+#define SILO_NEAR    floattof32(4.6)      /* a esta distancia el silo te responde */
+#define SILO_EJECT   6                    /* cuadros entre un objeto y el siguiente al sacar */
+static int siloAmt[NUM_PLOTS][SILO_KINDS];
+static int siloSel = 0;                   /* clase que sale al aspirar junto al silo */
+static int nearSilo = -1;
+static int siloTimer = 0;
 static int menuPlot = -1, menuSel = 0, nearPlot = -1;
 static const char *noteText = "";
 static int noteTimer = 0;
@@ -325,9 +338,9 @@ static const char *plotName[4] = { "Libre", "Corral", "Huerto", "Silo" };
 static const char *buildName[NUM_BUILDS] = { "Corral", "Huerto", "Silo" };
 static const int   buildCost[NUM_BUILDS] = { 250, 200, 150 };
 static const char *buildDesc[NUM_BUILDS] = {
-    "Cerca para tus slimes.",
-    "1 planta; dispara comida.",
-    "Almacen (funcion pronto)."
+    "Barrera: solo frena slimes.",
+    "Dispara comida al tubo.",
+    "Guarda comida y plorts."
 };
 
 /* Hexagono unitario para la base del slime */
@@ -564,13 +577,14 @@ static void pushOutRect(f32 *x, f32 *z, f32 radius, f32 x0, f32 x1, f32 z0, f32 
     else             *z = ez1;
 }
 
-#define OB_PLAYER 1     /* el jugador: nada de cercas se le pasa */
-#define OB_WALKER 2     /* slime que camina (no volando): lo frenan los corrales */
+#define OB_PLAYER 1     /* el jugador: la cerca del rancho lo frena, el corral NO */
+#define OB_WALKER 2     /* slime que camina (no volando): lo frena la barrera del corral */
 
 /*
  * Choques con arboles, rocas, arbustos, edificios, silos y cercas.
  * yrel = altura sobre el suelo: la cerca del rancho es baja y lo que vuela alto la pasa.
- * Los corrales solo detienen a quien camina: lo que se dispara pasa por encima.
+ * La barrera del corral solo detiene a los slimes que caminan (ni salen ni entran):
+ * el jugador, lo que se dispara y los plorts la cruzan.
  */
 static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 {
@@ -600,7 +614,7 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 
         if (plotType[i] == PLOT_SILO) {
             pushOutCircle(x, z, cx, cz, floattof32(1.9), radius);
-        } else if (flags) {                          /* corral: cerca en los 4 lados */
+        } else if (flags & OB_WALKER) {              /* corral: barrera en los 4 lados */
             h = I2F(PAD_HALF);
             pushOutRect(x, z, radius, cx - h - FENCE_T, cx - h + FENCE_T, cz - h - FENCE_T, cz + h + FENCE_T);
             pushOutRect(x, z, radius, cx + h - FENCE_T, cx + h + FENCE_T, cz - h - FENCE_T, cz + h + FENCE_T);
@@ -881,6 +895,9 @@ static void initPlots(void)
     int i;
     for (i = 0; i < MAX_PLANTS; i++) plants[i].active = 0;
     for (i = 0; i < NUM_PLOTS; i++) plotType[i] = PLOT_EMPTY;
+    memset(siloAmt, 0, sizeof(siloAmt));
+    siloSel = 0;
+    nearSilo = -1;
     menuPlot = -1;
     nearPlot = -1;
 }
@@ -998,6 +1015,60 @@ static int countHungry(void)
     return n;
 }
 
+/* Silo cuya torre tienes cerca (o -1) */
+static int siloNear(f32 px, f32 pz)
+{
+    int i, best = -1;
+    f32 bd = mulf32(SILO_NEAR, SILO_NEAR);
+    for (i = 0; i < NUM_PLOTS; i++) {
+        f32 dx, dz, d2;
+        if (plotType[i] != PLOT_SILO) continue;
+        dx = px - I2F(plotCX[i]);
+        dz = pz - I2F(plotCZ[i]);
+        d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 < bd) { bd = d2; best = i; }
+    }
+    return best;
+}
+
+/* La comida y los plorts que llegan al silo se guardan (si hay lugar) */
+static void updateSilos(void)
+{
+    int i, p;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        int k;
+        if (!it->active || it->sucked || it->kind < ITEM_FOOD0) continue;
+        if (it->y > SILO_TOP) continue;
+        k = it->kind - ITEM_FOOD0;
+        for (p = 0; p < NUM_PLOTS; p++) {
+            f32 dx, dz;
+            if (plotType[p] != PLOT_SILO) continue;
+            dx = it->x - I2F(plotCX[p]);
+            dz = it->z - I2F(plotCZ[p]);
+            if (mulf32(dx, dx) + mulf32(dz, dz) > mulf32(SILO_R, SILO_R)) continue;
+            if (siloAmt[p][k] >= SILO_MAX) break;
+            siloAmt[p][k]++;
+            it->active = 0;
+            hudDirty = 1;
+            break;
+        }
+    }
+}
+
+/* Aspirar junto al silo saca la clase elegida a tu mochila */
+static void siloExtract(int vac)
+{
+    if (siloTimer > 0) siloTimer--;
+    if (!vac || nearSilo < 0 || siloTimer > 0) return;
+    if (siloAmt[nearSilo][siloSel] <= 0) return;
+    if (!storeItem(ITEM_FOOD0 + siloSel)) return;
+    siloAmt[nearSilo][siloSel]--;
+    siloTimer = SILO_EJECT;
+    nozAbsorb = ABSORB_FRAMES;
+    hudDirty = 1;
+}
+
 static void drawHud(int region)
 {
     int i, row;
@@ -1037,6 +1108,15 @@ static void drawHud(int region)
     iprintf("\x1b[14;1H%s", BOX_LINE);
     iprintf("\x1b[15;1H%s", BOX_TEXT);
     iprintf("\x1b[16;1H%s", BOX_LINE);
+    if (nearSilo >= 0) {                                 /* panel del silo */
+        iprintf("\x1b[17;2HSILO  SELECT: elegir  R: sacar");
+        for (i = 0; i < SILO_KINDS; i++)
+            iprintf("\x1b[%d;1H%c%-13s %2d/%d", 18 + i, (i == siloSel) ? '>' : ' ',
+                    itemName[ITEM_FOOD0 + i], siloAmt[nearSilo][i], SILO_MAX);
+        if (noteTimer > 0)
+            iprintf("\x1b[23;2H%s", noteText);
+        return;
+    }
     iprintf("\x1b[18;2HD-pad: mover   L: saltar");
     iprintf("\x1b[19;2HY/A: girar   X/B: mirar");
     iprintf("\x1b[20;2HR: aspirar   START: slot");
@@ -1179,19 +1259,23 @@ static void collideItems(void)
     }
 }
 
-/* Una Baya o Raiz que toca un lugar de siembra vacio de un huerto queda plantada */
+/* Poste depositador de un huerto (el mismo lugar que el boton de la parcela) */
+#define DEP_R   floattof32(1.5)
+#define DEP_TOP floattof32(3.0)
+
+/* Una Baya o Raiz que entra al depositador de un huerto con la planta libre queda sembrada */
 static void tryPlant(Item *it)
 {
     int p;
-    if (!IS_FOOD(it->kind) || it->sucked || it->y > 0) return;
+    if (!IS_FOOD(it->kind) || it->sucked || it->y > DEP_TOP) return;
 
     for (p = 0; p < NUM_SPOTS; p++) {
         Plant *pl = &plants[p];
         f32 dx, dz;
-        if (!pl->active || pl->stage != 0) continue;
-        dx = it->x - pl->x;
-        dz = it->z - pl->z;
-        if (dx > SPOT_HALF || dx < -SPOT_HALF || dz > SPOT_HALF || dz < -SPOT_HALF) continue;
+        if (!pl->active || pl->stage != 0 || pl->plot < 0) continue;
+        dx = it->x - I2F(plotCX[pl->plot]);
+        dz = it->z - (I2F(plotCZ[pl->plot]) - BTN_DZ);
+        if (dx > DEP_R || dx < -DEP_R || dz > DEP_R || dz < -DEP_R) continue;
 
         pl->food = it->kind - ITEM_FOOD0;
         pl->stage = 1;
@@ -2436,25 +2520,73 @@ static void drawPad(int i)
     glEnd();
 
     glTranslatef32(0, 0, -BTN_DZ);                       /* poste del boton */
-    drawBox(floattov16(0.12), floattov16(0.8), floattov16(0.12), 12, 12, 14);
-    glTranslatef32(0, floattof32(0.8), 0);
-    if (lit) drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 31, 29, 6);
-    else     drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 6, 27, 8);
+    if (plotType[i] == PLOT_GARDEN) {                    /* depositador: tubo con anillos verdes */
+        drawBox(floattov16(0.34), floattov16(1.3), floattov16(0.34), 11, 12, 14);
+        glTranslatef32(0, floattof32(0.7), 0);
+        drawBox(floattov16(0.4), floattov16(0.12), floattov16(0.4), 8, 29, 10);
+        glTranslatef32(0, floattof32(0.4), 0);
+        drawBox(floattov16(0.4), floattov16(0.12), floattov16(0.4), 8, 29, 10);
+        glTranslatef32(0, floattof32(0.6), 0);
+        drawBox(floattov16(0.2), floattov16(0.14), floattov16(0.2), lit ? 31 : 6, lit ? 29 : 27, lit ? 6 : 8);
+    } else {
+        drawBox(floattov16(0.12), floattov16(0.8), floattov16(0.12), 12, 12, 14);
+        glTranslatef32(0, floattof32(0.8), 0);
+        if (lit) drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 31, 29, 6);
+        else     drawBox(floattov16(0.22), floattov16(0.14), floattov16(0.22), 6, 27, 8);
+    }
     glPopMatrix(1);
 }
 
-/* Corral: cerca azulada en los 4 lados */
+/* Un lado de la barrera de energia: panel translucido (along = 1: a lo largo de x) */
+static void drawBarrierSide(int cx, int cz, int along)
+{
+    const v16 h = (v16)I2F(PAD_HALF);
+    const v16 top = floattov16(2.3);
+    f32 fx = I2F(cx), fz = I2F(cz);
+
+    if (culled(fx, fz, PAD_HALF + 1)) return;
+    glPushMatrix();
+    glTranslatef32(fx, 0, fz);
+    glBegin(GL_QUADS);
+    setColor(4, 16, 17);
+    if (along) { glVertex3v16(-h, 0, 0); glVertex3v16(h, 0, 0); }
+    else       { glVertex3v16(0, 0, -h); glVertex3v16(0, 0, h); }
+    setColor(9, 24, 25);
+    if (along) { glVertex3v16(h, top, 0); glVertex3v16(-h, top, 0); }
+    else       { glVertex3v16(0, top, h); glVertex3v16(0, top, -h); }
+    glEnd();
+    glPopMatrix(1);
+}
+
+/* Pilar brillante en una esquina del corral */
+static void drawBarrierPost(int x, int z)
+{
+    glPushMatrix();
+    glTranslatef32(I2F(x), 0, I2F(z));
+    drawBox(floattov16(0.2), floattov16(2.5), floattov16(0.2), 9, 11, 12);
+    glTranslatef32(0, floattof32(0.3), 0);
+    drawBox(floattov16(0.23), floattov16(1.9), floattov16(0.07), 22, 31, 8);   /* franja de neon */
+    glPopMatrix(1);
+}
+
+/* Corral: pilares en las esquinas y paredes de energia (translucidas) */
 static void drawCorral(int i)
 {
     int cx = plotCX[i], cz = plotCZ[i];
-    drawFenceRunC(cx, cz - PAD_HALF, PAD_HALF, 1, 22, 27, 30);
-    drawFenceRunC(cx, cz + PAD_HALF, PAD_HALF, 1, 22, 27, 30);
-    drawFenceRunC(cx - PAD_HALF, cz, PAD_HALF, 0, 22, 27, 30);
-    drawFenceRunC(cx + PAD_HALF, cz, PAD_HALF, 0, 22, 27, 30);
-    glPushMatrix();
-    glTranslatef32(I2F(cx + PAD_HALF), 0, I2F(cz + PAD_HALF));
-    drawBox(floattov16(0.1), floattov16(1.1), floattov16(0.1), 17, 22, 24);
-    glPopMatrix(1);
+    int h = PAD_HALF;
+
+    fogFor(I2F(cx), I2F(cz));
+    drawBarrierPost(cx - h, cz - h);
+    drawBarrierPost(cx + h, cz - h);
+    drawBarrierPost(cx - h, cz + h);
+    drawBarrierPost(cx + h, cz + h);
+
+    glPolyFmt(POLY_ALPHA(9) | POLY_CULL_NONE | POLY_ID(2));
+    drawBarrierSide(cx, cz - h, 1);
+    drawBarrierSide(cx, cz + h, 1);
+    drawBarrierSide(cx - h, cz, 0);
+    drawBarrierSide(cx + h, cz, 0);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
 }
 
 /* Silo: torre de seis lados con techo */
@@ -2715,7 +2847,14 @@ int main(void)
         {
             int np = (menuPlot >= 0) ? menuPlot : plotButtonNear(px, pz);
             if (np != nearPlot) { nearPlot = np; hudDirty = 1; }
-            if (down & KEY_SELECT) {
+            {
+                int ns = (menuPlot >= 0) ? -1 : siloNear(px, pz);
+                if (ns != nearSilo) { nearSilo = ns; hudDirty = 1; }
+            }
+            if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
+                siloSel = (siloSel + 1) % SILO_KINDS;
+                hudDirty = 1;
+            } else if (down & KEY_SELECT) {
                 if (menuPlot >= 0) {
                     menuPlot = -1;
                     hudDirty = 1;
@@ -2772,6 +2911,8 @@ int main(void)
         updateSlimes();
         updateEating();
         updateItems();
+        updateSilos();
+        siloExtract(vac);
         updatePlants();
         updateMarket();
         despawnFar();
