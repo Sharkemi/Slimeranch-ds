@@ -1,5 +1,5 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 8)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 9)
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
@@ -53,6 +53,7 @@ typedef int f32;
 /* Angulos: 32768 = vuelta completa (formato de libnds) */
 #define ANG(d)        ((d) * 32768 / 360)
 #define I2F(n)        ((n) * 4096)          /* entero -> f32 (4.12) */
+#define F2I(v) ((v) >> 12)
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
 #define MAX_SLIMES    24
@@ -83,9 +84,9 @@ typedef int f32;
 #define CELL          4
 #define GRID_N        57
 #define GRID_OFF      28
-#define PLAY_X        66                    /* zona jugable: las montanas empiezan fuera */
-#define PLAY_ZC       9
-#define PLAY_ZH       75
+#define PLAY_X        84                    /* zona jugable: las montanas empiezan fuera */
+#define PLAY_ZC       4
+#define PLAY_ZH       80
 #define LIMIT         102                   /* tope para el jugador y los objetos */
 
 /* Rancho: rectangulo x de -30 a 30, z de 32 a 80, puerta en el lado norte */
@@ -129,6 +130,10 @@ typedef int f32;
 #define HARVEST_CD    14
 
 #define PLAYER_SPEED  floattof32(0.12)
+#define SPRINT_SPEED  floattof32(0.20)       /* corriendo */
+#define ENERGY_MAX    900
+#define ENERGY_COOL   40                    /* cuadros sin gastar antes de recuperar */
+#define ENERGY_TIRED  200                   /* agotado: no corre hasta recuperar esto */
 #define PLAYER_R      floattof32(0.35)
 #define SLIME_R       floattof32(0.45)
 #define SLIME_H       floattof32(0.7)       /* alto para choques entre slimes */
@@ -246,6 +251,7 @@ typedef struct {
 /* Arbol o roca (cargados por trozos) */
 #define OBJ_TREE 0
 #define OBJ_ROCK 1
+#define OBJ_PILLAR 2                 /* columna de las ruinas */
 typedef struct {
     f32 x, z, gy, r;
     int kind;
@@ -281,6 +287,7 @@ static unsigned short latC[GRID_N * GRID_N];
 static f32   gpx = 0, gpz = 0;
 static f32   camFX = 0, camFZ = 0;
 static int   fogK = 0;
+static int   energy = ENERGY_MAX, energyCool = 0, tired = 0, sprintNow = 0;
 
 /* Dia y noche: 10 minutos reales = 24 horas del juego; empieza a las 9:00 */
 #define DAY_FRAMES    36000
@@ -305,6 +312,8 @@ static int   nozAbsorb = 0;
 static int   nozFire = 0;
 
 static const char *regionName[2] = { "Pradera", "Rancho" };
+static const char *zoneName[5] = { "Moss Blanket", "Rancho", "Dry Reef", "Indigo Quarry", "Ancient Ruins" };
+static int zone = 0;
 
 static const char *itemName[NUM_ITEMS] = {
     "Rosa", "Azul", "Naranja",
@@ -424,16 +433,20 @@ static int rectD(int x, int z, int x0, int x1, int z0, int z1)
 
 /*
  * Cuanto "dentro de la montana" esta un punto (0 = terreno libre).
- * Solo es libre la pradera central (z <= 6), el pasillo y el rancho:
- * todo lo demas, incluido el anillo exterior, es montana.
+ * Zonas libres: Moss Blanket (centro), el camino al rancho, el rancho, y por pasillos
+ * Dry Reef (este), Indigo Quarry (oeste) y Ancient Ruins (norte). Todo lo demas es montana.
  */
 static int mountDist(int x, int z)
 {
     int dPlay = maxi(abs(x) - PLAY_X, abs(z - PLAY_ZC) - PLAY_ZH);
-    int dOpen = rectD(x, z, -1000, 1000, -1000, 6);
-    int dPass = rectD(x, z, -7, 7, 6, 36);
+    int dMoss = rectD(x, z, -34, 34, -28, 6);               /* Moss Blanket, la pradera central */
+    int dPass = rectD(x, z, -7, 7, 6, 36);                  /* camino al rancho */
     int dRanch = rectD(x, z, -(RANCH_HX + 3), RANCH_HX + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
-    return maxi(dPlay, mini(dOpen, mini(dPass, dRanch)));
+    int dE = mini(rectD(x, z, 34, 52, -24, -12), rectD(x, z, 52, 82, -42, -2));      /* Dry Reef */
+    int dW = mini(rectD(x, z, -52, -34, -24, -12), rectD(x, z, -82, -52, -42, -2));  /* Indigo Quarry */
+    int dN = mini(rectD(x, z, -7, 7, -42, -28), rectD(x, z, -22, 22, -72, -42));     /* Ancient Ruins */
+    int dOpen = mini(dMoss, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN)))));
+    return maxi(dPlay, dOpen);
 }
 
 /* Altura del terreno en (x, z). Es la misma malla de triangulos que se dibuja. */
@@ -466,6 +479,30 @@ static int inRanchM(f32 x, f32 z, int m)
 {
     return x >= I2F(-RANCH_HX - m) && x <= I2F(RANCH_HX + m) &&
            z >= I2F(RANCH_Z0 - m) && z <= I2F(RANCH_Z1 + m);
+}
+
+/* Zonas del mapa */
+#define Z_MOSS    0
+#define Z_RANCH   1
+#define Z_REEF    2
+#define Z_QUARRY  3
+#define Z_RUINS   4
+static int zoneAt(int x, int z)
+{
+    if (abs(x) <= RANCH_HX + 2 && z >= RANCH_Z0 - 2 && z <= RANCH_Z1 + 2) return Z_RANCH;
+    if (x > 40)  return Z_REEF;
+    if (x < -40) return Z_QUARRY;
+    if (z < -34) return Z_RUINS;
+    return Z_MOSS;
+}
+
+/* Pasillos entre zonas: ahi no se ponen arboles ni rocas para no taparlos */
+static int inPassage(f32 x, f32 z)
+{
+    return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
+           (x > I2F(30) && x < I2F(56) && z > I2F(-27) && z < I2F(-9)) ||
+           (x < I2F(-30) && x > I2F(-56) && z > I2F(-27) && z < I2F(-9)) ||
+           (x > I2F(-9) && x < I2F(9) && z > I2F(-46) && z < I2F(-25));
 }
 
 static void initTerrain(void)
@@ -511,15 +548,22 @@ static void initTerrain(void)
             f32 h = latH[j * GRID_N + i];
             f32 dh = 0, e;
             int hv = (int)(hash2(i, j, 9) & 0xFF);
-            int r, g, b, t, rr;
+            int r, g, b, t, rr, zn;
 
             if (i > 0)          { e = abs(h - latH[j * GRID_N + i - 1]);  if (e > dh) dh = e; }
             if (i < GRID_N - 1) { e = abs(h - latH[j * GRID_N + i + 1]);  if (e > dh) dh = e; }
             if (j > 0)          { e = abs(h - latH[(j - 1) * GRID_N + i]); if (e > dh) dh = e; }
             if (j < GRID_N - 1) { e = abs(h - latH[(j + 1) * GRID_N + i]); if (e > dh) dh = e; }
 
-            if (abs(x) <= RANCH_HX + 2 && z >= RANCH_Z0 - 2 && z <= RANCH_Z1 + 2) {
+            zn = zoneAt(x, z);
+            if (zn == Z_RANCH) {
                 r = 22 + (hv & 1);  g = 18 + ((hv >> 1) & 1);  b = 10;      /* tierra */
+            } else if (zn == Z_REEF) {
+                r = 25 + (hv & 3);  g = 19 + ((hv >> 2) & 3);  b = 9 + ((hv >> 4) & 1);   /* arena */
+            } else if (zn == Z_QUARRY) {
+                r = 9 + (hv & 3);   g = 13 + ((hv >> 2) & 3);  b = 20 + ((hv >> 4) & 3);  /* piedra azul */
+            } else if (zn == Z_RUINS) {
+                r = 12 + (hv & 3);  g = 17 + ((hv >> 2) & 3);  b = 13 + ((hv >> 4) & 3);  /* piedra verdosa */
             } else {
                 r = 7 + (hv & 3);   g = 19 + ((hv >> 2) & 5);  b = 7 + ((hv >> 5) & 3);
             }
@@ -528,9 +572,13 @@ static void initTerrain(void)
             t = clampi(((dh - floattof32(0.8)) * 32) / floattof32(1.2), 0, 32);
             if (h > I2F(5)) t = maxi(t, clampi(((h - I2F(5)) * 32) / I2F(5), 0, 32));
             rr = 13 + (hv & 3);
-            r += ((rr + 3 - r) * t) >> 5;                 /* roca algo calida */
-            g += ((rr - g) * t) >> 5;
-            b += ((rr - 2 - b) * t) >> 5;
+            if (zn == Z_REEF)        { r += ((rr + 10 - r) * t) >> 5; g += ((rr + 2 - g) * t) >> 5; b += ((rr - 4 - b) * t) >> 5; }
+            else if (zn == Z_QUARRY) { r += ((rr - 3 - r) * t) >> 5;  g += ((rr - 1 - g) * t) >> 5; b += ((rr + 6 - b) * t) >> 5; }
+            else {
+                r += ((rr + 3 - r) * t) >> 5;             /* roca algo calida */
+                g += ((rr - g) * t) >> 5;
+                b += ((rr - 2 - b) * t) >> 5;
+            }
 
             /* nieve en las cumbres */
             if (h > I2F(17)) {
@@ -776,8 +824,9 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
 
     if (u || r) {
         int mang = (yaw + moveOffset(u, r)) & 0x7FFF;
-        f32 dx = mulf32(-sinLerp(mang), PLAYER_SPEED);
-        f32 dz = mulf32(-cosLerp(mang), PLAYER_SPEED);
+        f32 spd = sprintNow ? SPRINT_SPEED : PLAYER_SPEED;
+        f32 dx = mulf32(-sinLerp(mang), spd);
+        f32 dz = mulf32(-cosLerp(mang), spd);
         f32 g0 = terrainY(*px, *pz);
 
         if (terrainY(*px + dx, *pz + dz) - g0 <= MAX_CLIMB)      { *px += dx; *pz += dz; }
@@ -883,7 +932,8 @@ static void rebuildChunks(int cx, int cz)
 
                 if (x > I2F(100) || x < -I2F(100) || z > I2F(100) || z < -I2F(100)) continue;
                 if (inRanchM(x, z, 3)) continue;
-                if (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) continue;   /* pasillo a la puerta */
+                if (inPassage(x, z)) continue;
+                if (mountDist(F2I(x), F2I(z)) > 0 && !isRock) continue;
 
                 gy = terrainY(x, z);
                 if (!isRock) {
@@ -898,6 +948,10 @@ static void rebuildChunks(int cx, int cz)
                     o = &objs[numObjs++];
                     o->x = x;  o->z = z;  o->gy = gy;
                     o->kind = isRock ? OBJ_ROCK : OBJ_TREE;
+                    if (isTree && zoneAt(F2I(x), F2I(z)) >= Z_REEF) {
+                        if (zoneAt(F2I(x), F2I(z)) == Z_RUINS) o->kind = OBJ_PILLAR;   /* ruinas: columnas */
+                        else { numObjs--; continue; }                                   /* arrecife y cantera: sin arboles */
+                    }
                     o->var = (int)((q >> 24) & 0xFF) | ((int)(q & 0x7F00));
                     o->r = isRock ? (floattof32(0.7) + (o->var & 7) * floattof32(0.06)) : TREE_R;
                 } else {
@@ -1048,6 +1102,23 @@ static int countHungry(void)
     return n;
 }
 
+/* Energia de correr: START (mantener) + moverte. Se gasta corriendo y se recupera sin correr. */
+static void updateEnergy(int wantSprint, int moving)
+{
+    int before = energy / 90;
+    sprintNow = wantSprint && moving && energy > 0 && !tired;
+    if (sprintNow) {
+        energy -= 2;
+        energyCool = ENERGY_COOL;
+        if (energy <= 0) { energy = 0; tired = 1; sprintNow = 0; }
+    } else {
+        if (energyCool > 0) energyCool--;
+        else if (energy < ENERGY_MAX) energy++;
+        if (tired && energy >= ENERGY_TIRED) tired = 0;
+    }
+    if (energy / 90 != before) hudDirty = 1;
+}
+
 /* Hora del juego en minutos (0..1439) */
 static int clockMinutes(void)
 {
@@ -1182,9 +1253,16 @@ static void drawHud(int region)
     }
 
     iprintf("\x1b[1;4HSLIME RANCH DS   %02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
-    iprintf("\x1b[2;2H%-8s Dinero: $%d", regionName[region], money);
+    iprintf("\x1b[2;2H%-13s Dinero: $%d", zoneName[zone], money);
     iprintf("\x1b[3;2HSlimes con hambre: %d", countHungry());
-    iprintf("\x1b[4;2HMochila (toca un slot):");
+    {
+        int n = (energy * 10 + ENERGY_MAX - 1) / ENERGY_MAX, k;
+        char bar[11];
+        for (k = 0; k < 10; k++) bar[k] = (k < n) ? '#' : '.';
+        bar[10] = 0;
+        iprintf("\x1b[4;2HEnergia [%s]%s", bar, tired ? " !" : "  ");
+    }
+    iprintf("\x1b[5;2HMochila (toca un slot):");
     for (i = 0; i < NUM_SLOTS; i++) {
         row = 6 + i * 2;
         if (slots[i].count > 0)
@@ -1207,7 +1285,7 @@ static void drawHud(int region)
     }
     iprintf("\x1b[18;2HD-pad: mover   L: saltar");
     iprintf("\x1b[19;2HY/A: girar   X/B: mirar");
-    iprintf("\x1b[20;2HR: aspirar   START: slot");
+    iprintf("\x1b[20;2HR: aspirar  START: correr");
     if (nearPlot >= 0) {
         if (plotType[nearPlot] == PLOT_EMPTY)
             iprintf("\x1b[21;2HSELECT: construir aqui");
@@ -1518,6 +1596,9 @@ static int countWild(void)
 }
 
 /* Un slime silvestre aparece lejos del jugador, fuera del rancho y en terreno suave */
+/* Que slimes viven en cada zona (Rosa 0, Azul 1, Naranja 2) */
+static const int zoneSlime[5][2] = { {0, 1}, {0, 0}, {2, 0}, {1, 2}, {1, 2} };
+
 static void spawnWild(void)
 {
     int tries, i;
@@ -1536,12 +1617,17 @@ static void spawnWild(void)
 
             if (x > I2F(90) || x < -I2F(90) || z > I2F(90) || z < -I2F(90)) continue;
             if (inRanchM(x, z, 3)) continue;
+            if (mountDist(F2I(x), F2I(z)) > 0) continue;
             g = terrainY(x, z);
             if (g > I2F(3)) continue;
             if (abs(terrainY(x + I2F(2), z) - g) > floattof32(0.5)) continue;
             if (abs(terrainY(x, z + I2F(2)) - g) > floattof32(0.5)) continue;
 
-            initSlime(&slimes[i], rand() % NUM_TYPES, x, z);
+            {
+                int zn = zoneAt(F2I(x), F2I(z));
+                int ty = zoneSlime[zn][rand() % 2];
+                initSlime(&slimes[i], ty, x, z);
+            }
             return;
         }
         return;
@@ -2163,8 +2249,37 @@ static void drawTree(const Obj *o)
 }
 
 /* Roca irregular de 6 lados: cada una sale distinta segun o->var */
+static int rtR, rtG, rtB;                  /* tinte de las rocas segun la zona */
+static void rockColor(int r, int g, int b)
+{
+    setColor(clampi(r + rtR, 0, 31), clampi(g + rtG, 0, 31), clampi(b + rtB, 0, 31));
+}
+
+/* Columna de las ruinas: fuste con base y, a veces, rota */
+static void drawPillar(const Obj *o)
+{
+    int broken = (o->var & 3) == 0;
+    v16 hgt = floattov16(broken ? 1.3 : 2.6) + (v16)((o->var & 7) * 120);
+
+    glPushMatrix();
+    glTranslatef32(o->x, o->gy - floattof32(0.1), o->z);
+    glRotateYi((o->var * 37) & 0x7FFF);
+    drawBox(floattov16(0.6), floattov16(0.35), floattov16(0.6), 13, 16, 14);
+    drawBox(floattov16(0.4), hgt, floattov16(0.4), 15, 19, 15);
+    if (!broken) {
+        glTranslatef32(0, hgt, 0);
+        drawBox(floattov16(0.55), floattov16(0.25), floattov16(0.55), 12, 15, 13);
+    }
+    glPopMatrix(1);
+}
+
 static void drawRock(const Obj *o)
 {
+    int zn = zoneAt(F2I(o->x), F2I(o->z));
+    rtR = (zn == Z_REEF) ? 9 : (zn == Z_QUARRY) ? -3 : (zn == Z_RUINS) ? 1 : 0;
+    rtG = (zn == Z_REEF) ? 2 : (zn == Z_QUARRY) ? -1 : (zn == Z_RUINS) ? 2 : 0;
+    rtB = (zn == Z_REEF) ? -5 : (zn == Z_QUARRY) ? 6 : (zn == Z_RUINS) ? 0 : 0;
+
     int sc = 3300 + ((o->var >> 3) & 0x7FF);              /* tamano 0.8 .. 1.3 */
     int gr = 12 + (o->var & 3);
     unsigned q = hash2(o->var, 5, 77);
@@ -2193,7 +2308,7 @@ static void drawRock(const Obj *o)
     glBegin(GL_QUADS);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
-        setColor(gr - (i & 1) * 2, gr - (i & 1) * 2, gr + 1 - (i & 1) * 2);
+        rockColor(gr - (i & 1) * 2, gr - (i & 1) * 2, gr + 1 - (i & 1) * 2);
         glVertex3v16(bx[i], 0, bz[i]); glVertex3v16(bx[j], 0, bz[j]);
         glVertex3v16(sx[j], sy[j], sz[j]); glVertex3v16(sx[i], sy[i], sz[i]);
     }
@@ -2201,7 +2316,7 @@ static void drawRock(const Obj *o)
     glBegin(GL_TRIANGLES);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
-        setColor(gr + 3 + (i % 3), gr + 3 + (i % 3), gr + 4 + (i % 3));
+        rockColor(gr + 3 + (i % 3), gr + 3 + (i % 3), gr + 4 + (i % 3));
         glVertex3v16(sx[i], sy[i], sz[i]); glVertex3v16(sx[j], sy[j], sz[j]);
         glVertex3v16(ax, ay, az);
     }
@@ -2882,8 +2997,9 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     for (i = 0; i < numObjs; i++) {
         if (culled(objs[i].x, objs[i].z, 2)) continue;
         fogFor(objs[i].x, objs[i].z);
-        if (objs[i].kind == OBJ_TREE) drawTree(&objs[i]);
-        else                          drawRock(&objs[i]);
+        if (objs[i].kind == OBJ_TREE)        drawTree(&objs[i]);
+        else if (objs[i].kind == OBJ_PILLAR) drawPillar(&objs[i]);
+        else                                 drawRock(&objs[i]);
     }
 
     for (i = 0; i < NUM_PLOTS; i++) drawPlotStructure(i);
@@ -3004,6 +3120,7 @@ int main(void)
 
         if (menuPlot >= 0) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
 
+        updateEnergy((menuPlot < 0) && (held & KEY_START) != 0, (u != 0 || r != 0));
         movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
         gpx = px;
         gpz = pz;
@@ -3022,6 +3139,10 @@ int main(void)
         }
 
         region = inRanchM(px, pz, 0) ? 1 : 0;
+        {
+            int zn = zoneAt(F2I(px), F2I(pz));
+            if (zn != zone) { zone = zn; hudDirty = 1; }
+        }
         if (region != lastRegion) { lastRegion = region; hudDirty = 1; }
 
         /* ---- boton de parcela: SELECT abre y cierra el menu ---- */
@@ -3082,10 +3203,6 @@ int main(void)
                     }
                 }
             }
-        }
-        if ((down & KEY_START) && menuPlot < 0) {
-            selSlot = (selSlot + 1) % NUM_SLOTS;
-            hudDirty = 1;
         }
 
         /* ---- slimes, comida, plantas y aspiradora ---- */
