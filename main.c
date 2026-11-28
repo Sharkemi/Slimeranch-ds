@@ -1,5 +1,5 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 9)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 13)
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
@@ -57,8 +57,9 @@ typedef int f32;
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
 #define MAX_SLIMES    24
-#define MAX_ITEMS     32                    /* comida y plorts sueltos en el mundo */
-#define MAX_WILD      8                     /* slimes silvestres a la vez */
+#define MAX_ITEMS     40                    /* comida y plorts sueltos en el mundo */
+#define MAX_WILD      8 
+#define MAX_HENS      5                     /* gallinas silvestres a la vez */                    /* slimes silvestres a la vez */
 #define MAX_OBJS      200                   /* arboles y rocas cargados */
 #define NUM_PLOTS     8                     /* parcelas del rancho */
 #define SPOTS_PER     1                     /* un huerto = una sola planta */
@@ -67,8 +68,9 @@ typedef int f32;
 #define MAX_PLANTS    (NUM_SPOTS + 20)
 #define NUM_SLOTS     4
 #define STACK_MAX     20
-#define NUM_TYPES     3                     /* tipos de slime (y de plort) */
-#define NUM_FOODS     2                     /* tipos de comida */
+#define NUM_TYPES     6                     /* tipos de slime (y de plort) */
+#define NUM_FOODS     3                     /* tipos de comida: fruta, verdura y carne */
+#define NUM_CROPS     2                     /* de esas, las que se siembran (fruta y verdura) */
 
 /* Identificadores de objeto (lo que cabe en la mochila) */
 #define ITEM_SLIME0   0                                 /* 0..2 slimes */
@@ -80,20 +82,21 @@ typedef int f32;
 #define IS_PLORT(k)   ((k) >= ITEM_PLORT0)
 
 /* Mundo: una rejilla de alturas de 57 x 57 puntos, uno cada 4 unidades */
-#define WORLD_HALF    112                   /* el mundo va de -112 a +112 */
+#define WORLD_HALF    160                   /* el mundo va de -160 a +160 */
 #define CELL          4
-#define GRID_N        57
-#define GRID_OFF      28
-#define PLAY_X        84                    /* zona jugable: las montanas empiezan fuera */
-#define PLAY_ZC       4
-#define PLAY_ZH       80
-#define LIMIT         102                   /* tope para el jugador y los objetos */
+#define GRID_N        81
+#define GRID_OFF      40
+#define PLAY_X        140                   /* zona jugable: las montanas empiezan fuera */
+#define PLAY_ZC       -26
+#define PLAY_ZH       114
+#define LIMIT         154                   /* tope para el jugador y los objetos */
 
 /* Rancho: rectangulo x de -30 a 30, z de 32 a 80, puerta en el lado norte */
 #define RANCH_HX      30
 #define RANCH_Z0      32
 #define RANCH_Z1      80
-#define GATE_HALF     2
+#define GATE_HALF     7                     /* ancho del paso entre las montanas */
+#define WALL_M        3                     /* el muro invisible esta al pie de la montana */
 #define FENCE_T       floattof32(0.35)      /* medio grosor de la cerca */
 #define FENCE_H       floattof32(1.15)      /* lo bajo que vuela algo para chocar con ella */
 
@@ -230,6 +233,7 @@ typedef struct {
     int digest;      /* cuadros que faltan para soltar el siguiente plort */
     int owed;        /* plorts que todavia debe soltar */
     int hunger;      /* 0..HUNGER_MAX */
+    int bumped;      /* rebotado por la aspiradora: sigue sujeto a la barrera del corral */
 } Slime;
 
 /* Comida o plort suelto en el mundo */
@@ -241,11 +245,14 @@ typedef struct {
     int sucked;
     int ignoreVac;
     int spin;
+    int heading;     /* gallinas: hacia donde miran */
+    int timer;       /* gallinas: cuadros para el siguiente saltito */
 } Item;
 
 typedef struct {
     int item;        /* ITEM_* */
     int count;
+    int hsum;        /* suma del hambre de los slimes guardados aqui */
 } Slot;
 
 /* Arbol o roca (cargados por trozos) */
@@ -294,6 +301,21 @@ static int   energy = ENERGY_MAX, energyCool = 0, tired = 0, sprintNow = 0;
 #define NIGHT_LIGHT   10                    /* luz de noche (de 32) */
 static int   dayClock = DAY_FRAMES * 9 / 24;
 static int   lightK = 32;                   /* 10..32: que tan iluminado esta todo */
+static int   skyT = 32;                          /* 0 noche .. 32 dia pleno */
+static int   skyTintG = 31, skyTintB = 31;
+/* colores (0..31) del horizonte y del cenit de las texturas del cielo */
+#define SKY_D_R 13
+#define SKY_D_G 28
+#define SKY_D_B 22
+#define SKY_DT_R 2
+#define SKY_DT_G 20
+#define SKY_DT_B 25
+#define SKY_N_R 2
+#define SKY_N_G 3
+#define SKY_N_B 9
+#define SKY_NT_R 0
+#define SKY_NT_G 1
+#define SKY_NT_B 4
 static int   skyR = 14, skyG = 24, skyB = 31;   /* color del cielo y de la niebla */
 static int   lastClockTen = -1;
 static int   harvestCd = 0;
@@ -303,8 +325,8 @@ static int   chunkCX = 9999, chunkCZ = 9999;
 
 /* Dinero y mercado */
 static int   money = START_MONEY;
-static const int basePrice[NUM_TYPES] = { 10, 14, 18 };
-static int   price[NUM_TYPES] = { 10, 14, 18 };
+static const int basePrice[NUM_TYPES] = { 10, 14, 18, 30, 26, 34 };
+static int   price[NUM_TYPES] = { 10, 14, 18, 30, 26, 34 };
 static int   lastSale = 0, lastSaleType = 0, saleMsgTimer = 0, saleFlash = 0;
 
 /* Animacion de la boquilla */
@@ -312,31 +334,35 @@ static int   nozAbsorb = 0;
 static int   nozFire = 0;
 
 static const char *regionName[2] = { "Pradera", "Rancho" };
-static const char *zoneName[5] = { "Moss Blanket", "Rancho", "Dry Reef", "Indigo Quarry", "Ancient Ruins" };
+static const char *zoneName[5] = { "Dry Reef", "Rancho", "Moss Blanket", "Indigo Quarry", "Ancient Ruins" };
 static int zone = 0;
 
 static const char *itemName[NUM_ITEMS] = {
-    "Rosa", "Azul", "Naranja",
-    "Baya", "Raiz",
-    "Plort Rosa", "Plort Azul", "Plort Naranja"
+    "Fresa", "Arandano", "Ambar", "Lava", "Limon", "Antiguo",
+    "Baya", "Raiz", "Gallina",
+    "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo"
 };
+static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig" };
 
 static const int slimeCol[NUM_TYPES][3] = {
-    { 31, 12, 20 },
-    {  9, 17, 31 },
-    { 31, 21,  5 }
+    { 31, 12, 20 },   /* Fresa (rosa) */
+    {  9, 17, 31 },   /* Arandano */
+    { 31, 21,  5 },   /* Ambar */
+    { 24,  3,  2 },   /* Lava */
+    { 24, 30,  4 },   /* Limon */
+    { 14, 10, 20 }    /* Antiguo */
 };
 
-/* Dieta: el bit f esta encendido si el slime come la comida f (0 = Baya, 1 = Raiz) */
-static const int slimeDiet[NUM_TYPES] = { 3, 1, 2 };   /* Rosa: todo, Azul: Baya, Naranja: Raiz */
-static const int slimeFav[NUM_TYPES]  = { 0, 0, 1 };   /* comida favorita (da 2 plorts) */
+/* Dieta: el bit f esta encendido si el slime come la comida f (0 = Baya, 1 = Raiz, 2 = Gallina) */
+static const int slimeDiet[NUM_TYPES] = { 7, 1, 2, 4, 2, 1 };   /* Fresa todo, Arandano fruta, Ambar verdura, Lava carne, Limon verdura, Antiguo fruta */
+static const int slimeFav[NUM_TYPES]  = { 0, 0, 1, 2, 1, 0 };   /* comida favorita (da 2 plorts) */
 
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
 static const int plotCX[NUM_PLOTS] = { -21, -7, 7, 21, -21, -7, 7, 21 };
 static const int plotCZ[NUM_PLOTS] = {  58, 58, 58, 58,  72, 72, 72, 72 };
 static int plotType[NUM_PLOTS];
 
-/* Silo: guarda comida y plorts (5 clases: Baya, Raiz y los 3 plorts) */
+/* Silo: guarda comida y plorts (7 clases: Baya, Raiz, Gallina y los 4 plorts) */
 #define SILO_KINDS   (NUM_FOODS + NUM_TYPES)
 #define SILO_MAX     50
 #define SILO_R       floattof32(2.7)      /* lo que entra a este radio queda guardado */
@@ -433,19 +459,19 @@ static int rectD(int x, int z, int x0, int x1, int z0, int z1)
 
 /*
  * Cuanto "dentro de la montana" esta un punto (0 = terreno libre).
- * Zonas libres: Moss Blanket (centro), el camino al rancho, el rancho, y por pasillos
- * Dry Reef (este), Indigo Quarry (oeste) y Ancient Ruins (norte). Todo lo demas es montana.
+ * Zonas libres: Dry Reef (centro, la primera), el camino al rancho, el rancho, y por pasillos
+ * Moss Blanket (este), Indigo Quarry (oeste) y Ancient Ruins (norte). Todo lo demas es montana.
  */
 static int mountDist(int x, int z)
 {
     int dPlay = maxi(abs(x) - PLAY_X, abs(z - PLAY_ZC) - PLAY_ZH);
-    int dMoss = rectD(x, z, -34, 34, -28, 6);               /* Moss Blanket, la pradera central */
-    int dPass = rectD(x, z, -7, 7, 6, 36);                  /* camino al rancho */
+    int dReef = rectD(x, z, -50, 50, -50, 6);                /* Dry Reef, la primera zona */
+    int dPass = rectD(x, z, -7, 7, 6, 36);                   /* camino al rancho */
     int dRanch = rectD(x, z, -(RANCH_HX + 3), RANCH_HX + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
-    int dE = mini(rectD(x, z, 34, 52, -24, -12), rectD(x, z, 52, 82, -42, -2));      /* Dry Reef */
-    int dW = mini(rectD(x, z, -52, -34, -24, -12), rectD(x, z, -82, -52, -42, -2));  /* Indigo Quarry */
-    int dN = mini(rectD(x, z, -7, 7, -42, -28), rectD(x, z, -22, 22, -72, -42));     /* Ancient Ruins */
-    int dOpen = mini(dMoss, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN)))));
+    int dE = mini(rectD(x, z, 50, 70, -34, -22), rectD(x, z, 70, 134, -70, -6));      /* Moss Blanket */
+    int dW = mini(rectD(x, z, -70, -50, -34, -22), rectD(x, z, -134, -70, -70, -6));  /* Indigo Quarry */
+    int dN = mini(rectD(x, z, -7, 7, -64, -50), rectD(x, z, -40, 40, -130, -64));     /* Ancient Ruins */
+    int dOpen = mini(dReef, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN)))));
     return maxi(dPlay, dOpen);
 }
 
@@ -482,27 +508,27 @@ static int inRanchM(f32 x, f32 z, int m)
 }
 
 /* Zonas del mapa */
-#define Z_MOSS    0
+#define Z_REEF    0
 #define Z_RANCH   1
-#define Z_REEF    2
+#define Z_MOSS    2
 #define Z_QUARRY  3
 #define Z_RUINS   4
 static int zoneAt(int x, int z)
 {
     if (abs(x) <= RANCH_HX + 2 && z >= RANCH_Z0 - 2 && z <= RANCH_Z1 + 2) return Z_RANCH;
-    if (x > 40)  return Z_REEF;
-    if (x < -40) return Z_QUARRY;
-    if (z < -34) return Z_RUINS;
-    return Z_MOSS;
+    if (x > 60)  return Z_MOSS;
+    if (x < -60) return Z_QUARRY;
+    if (z < -56) return Z_RUINS;
+    return Z_REEF;
 }
 
 /* Pasillos entre zonas: ahi no se ponen arboles ni rocas para no taparlos */
 static int inPassage(f32 x, f32 z)
 {
     return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
-           (x > I2F(30) && x < I2F(56) && z > I2F(-27) && z < I2F(-9)) ||
-           (x < I2F(-30) && x > I2F(-56) && z > I2F(-27) && z < I2F(-9)) ||
-           (x > I2F(-9) && x < I2F(9) && z > I2F(-46) && z < I2F(-25));
+           (x > I2F(46) && x < I2F(74) && z > I2F(-38) && z < I2F(-18)) ||
+           (x < I2F(-46) && x > I2F(-74) && z > I2F(-38) && z < I2F(-18)) ||
+           (x > I2F(-9) && x < I2F(9) && z > I2F(-68) && z < I2F(-46));
 }
 
 static void initTerrain(void)
@@ -656,9 +682,9 @@ static void pushOutRect(f32 *x, f32 *z, f32 radius, f32 x0, f32 x1, f32 z0, f32 
 static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 {
     int i;
-    const f32 hx = I2F(RANCH_HX);
-    const f32 z0 = I2F(RANCH_Z0);
-    const f32 z1 = I2F(RANCH_Z1);
+    const f32 hx = I2F(RANCH_HX + WALL_M);
+    const f32 z0 = I2F(RANCH_Z0 - WALL_M);
+    const f32 z1 = I2F(RANCH_Z1 + WALL_M);
     const f32 gap = I2F(GATE_HALF);
 
     for (i = 0; i < numObjs; i++)
@@ -905,10 +931,24 @@ static void rebuildChunks(int cx, int cz)
             unsigned h = hash2(a, b, 7);
             int nTree = 2 + (int)((h & 3) % 3);
             int nRock = 1 + (int)(((h >> 3) & 3) % 3);
-            int nBush = ((h >> 6) % 5 == 0) ? 1 : 0;
-            int nVeg  = ((h >> 9) % 4 == 0) ? 1 : 0;
+            int nBush = 0, nVeg = 0;
             int cx0 = a * 16 + 8, cz0 = b * 16 + 8;
+            int zn = zoneAt(cx0, cz0);
             int total;
+
+            /* comida silvestre segun la zona: Reef verduras, Moss frutas, el resto un poco de todo */
+            if (zn == Z_REEF)        nVeg  = ((h >> 9) % 2 == 0) ? 1 + (int)((h >> 12) & 1) : 0;
+            else if (zn == Z_MOSS) {
+                nVeg  = ((h >> 9) % 2 == 0) ? 1 + (int)((h >> 12) & 1) : 0;
+                nBush = ((h >> 6) % 4 == 0) ? 1 : 0;
+            } else if (zn == Z_QUARRY) {
+                nBush = ((h >> 6) % 3 == 0) ? 1 : 0;
+                nVeg  = ((h >> 9) % 12 == 0) ? 1 : 0;
+            } else if (zn == Z_RUINS) {
+                nBush = ((h >> 6) % 2 == 0) ? 1 + (int)((h >> 13) & 1) : 0;
+                nVeg  = ((h >> 9) % 12 == 0) ? 1 : 0;
+            }
+            if (zn == Z_REEF || zn == Z_QUARRY) { nRock += nTree; nTree = 0; }   /* sin arboles: mas rocas */
 
             /* trozos que tocan las montanas: mas rocas y nada de arboles */
             if (mountDist(cx0 - 8, cz0 - 8) > 0 || mountDist(cx0 + 8, cz0 - 8) > 0 ||
@@ -930,7 +970,7 @@ static void rebuildChunks(int cx, int cz)
                 int isRock = (!isTree && k < nTree + nRock);
                 int isBush = (!isTree && !isRock && k < nTree + nRock + nBush);
 
-                if (x > I2F(100) || x < -I2F(100) || z > I2F(100) || z < -I2F(100)) continue;
+                if (x > I2F(150) || x < -I2F(150) || z > I2F(150) || z < -I2F(150)) continue;
                 if (inRanchM(x, z, 3)) continue;
                 if (inPassage(x, z)) continue;
                 if (mountDist(F2I(x), F2I(z)) > 0 && !isRock) continue;
@@ -948,10 +988,7 @@ static void rebuildChunks(int cx, int cz)
                     o = &objs[numObjs++];
                     o->x = x;  o->z = z;  o->gy = gy;
                     o->kind = isRock ? OBJ_ROCK : OBJ_TREE;
-                    if (isTree && zoneAt(F2I(x), F2I(z)) >= Z_REEF) {
-                        if (zoneAt(F2I(x), F2I(z)) == Z_RUINS) o->kind = OBJ_PILLAR;   /* ruinas: columnas */
-                        else { numObjs--; continue; }                                   /* arrecife y cantera: sin arboles */
-                    }
+                    if (isTree && zoneAt(F2I(x), F2I(z)) == Z_RUINS) o->kind = OBJ_PILLAR;   /* ruinas: columnas */
                     o->var = (int)((q >> 24) & 0xFF) | ((int)(q & 0x7F00));
                     o->r = isRock ? (floattof32(0.7) + (o->var & 7) * floattof32(0.06)) : TREE_R;
                 } else {
@@ -1076,15 +1113,21 @@ static int findSlot(int kind)
     return -1;
 }
 
-/* Guarda un objeto en la mochila. Devuelve 1 si cupo. */
-static int storeItem(int kind)
+/* Guarda un objeto en la mochila. Devuelve 1 si cupo. Un slime guarda su hambre. */
+static int storeItemH(int kind, int hunger)
 {
     int slot = findSlot(kind);
     if (slot < 0) return 0;
-    if (slots[slot].count == 0) slots[slot].item = kind;
+    if (slots[slot].count == 0) { slots[slot].item = kind; slots[slot].hsum = 0; }
     slots[slot].count++;
+    if (IS_SLIME(kind)) slots[slot].hsum += hunger;
     hudDirty = 1;
     return 1;
+}
+
+static int storeItem(int kind)
+{
+    return storeItemH(kind, 0);
 }
 
 /* Que slot esta bajo un toque en la coordenada y (o -1 si ninguno) */
@@ -1140,14 +1183,17 @@ static void updateDayNight(void)
     else if (h10 < 200)  t = 32 - (h10 - 180) * 32 / 20;          /* atardecer */
     else                 t = 0;
 
+    skyT = t;
     lightK = NIGHT_LIGHT + (32 - NIGHT_LIGHT) * t / 32;
-    skyR = 1  + (14 - 1)  * t / 32;
-    skyG = 2  + (24 - 2)  * t / 32;
-    skyB = 7  + (31 - 7)  * t / 32;
+    /* horizonte (y niebla) = color de abajo de la textura, de dia y de noche */
+    skyR = (SKY_N_R * (32 - t) + SKY_D_R * t) / 32;
+    skyG = (SKY_N_G * (32 - t) + SKY_D_G * t) / 32;
+    skyB = (SKY_N_B * (32 - t) + SKY_D_B * t) / 32;
     warm = (t * (32 - t)) >> 3;                                   /* 0..32, maximo a media luz */
-    skyR += ((28 - skyR) * warm) >> 6;
-    skyG += ((14 - skyG) * warm) >> 6;
-    skyB += ((8  - skyB) * warm) >> 6;
+    skyTintG = 31 - (warm >> 3);                                  /* tinte calido suave en alba y ocaso */
+    skyTintB = 31 - (warm >> 2);
+    skyG = skyG * skyTintG / 31;
+    skyB = skyB * skyTintB / 31;
     glClearColor(skyR, skyG, skyB, 31);
 
     if (clockMinutes() / 10 != lastClockTen) {
@@ -1266,7 +1312,7 @@ static void drawHud(int region)
     for (i = 0; i < NUM_SLOTS; i++) {
         row = 6 + i * 2;
         if (slots[i].count > 0)
-            iprintf("\x1b[%d;1H%c[%d] %-13s %2d/%d", row, (i == selSlot) ? '>' : ' ',
+            iprintf("\x1b[%d;1H%c[%d] %-14s %2d/%d", row, (i == selSlot) ? '>' : ' ',
                     i + 1, itemName[slots[i].item], slots[i].count, STACK_MAX);
         else
             iprintf("\x1b[%d;1H%c[%d] ----", row, (i == selSlot) ? '>' : ' ', i + 1);
@@ -1276,9 +1322,15 @@ static void drawHud(int region)
     iprintf("\x1b[16;1H%s", BOX_LINE);
     if (nearSilo >= 0) {                                 /* panel del silo */
         iprintf("\x1b[17;2HSILO  SELECT: elegir  R: sacar");
-        for (i = 0; i < SILO_KINDS; i++)
-            iprintf("\x1b[%d;1H%c%-13s %2d/%d", 18 + i, (i == siloSel) ? '>' : ' ',
-                    itemName[ITEM_FOOD0 + i], siloAmt[nearSilo][i], SILO_MAX);
+        for (i = 0; i < NUM_FOODS; i++)                       /* comida a la izquierda */
+            iprintf("\x1b[%d;0H%c%-7s %2d", 18 + i, (i == siloSel) ? '>' : ' ',
+                    itemName[ITEM_FOOD0 + i], siloAmt[nearSilo][i]);
+        for (i = 0; i < NUM_TYPES; i++) {                     /* plorts en dos columnas */
+            int kp = NUM_FOODS + i;
+            int col = (i < 3) ? 11 : 22;
+            iprintf("\x1b[%d;%dH%c%-5s%2d", 18 + (i < 3 ? i : i - 3), col, (kp == siloSel) ? '>' : ' ',
+                    plortShort[i], siloAmt[nearSilo][kp]);
+        }
         if (noteTimer > 0)
             iprintf("\x1b[23;2H%s", noteText);
         return;
@@ -1294,7 +1346,7 @@ static void drawHud(int region)
         else
             iprintf("\x1b[21;2HParcela: %s", plotName[plotType[nearPlot]]);
     } else if (region == 1) {
-        iprintf("\x1b[22;2HMercado: Ro$%d Az$%d Na$%d", price[0], price[1], price[2]);
+        iprintf("\x1b[22;1HVenta Fr$%d Ar$%d Am$%d La$%d Li$%d An$%d", price[0], price[1], price[2], price[3], price[4], price[5]);
     }
     if (noteTimer > 0)
         iprintf("\x1b[23;2H%s", noteText);
@@ -1319,6 +1371,8 @@ static int spawnItem(int kind, f32 x, f32 y, f32 z, f32 vx, f32 vy, f32 vz)
         it->sucked = 0;
         it->ignoreVac = 0;
         it->spin = rand() & 0x7FFF;
+        it->heading = rand() & 0x7FFF;
+        it->timer = 30 + rand() % 90;
         return 1;
     }
     return 0;
@@ -1435,7 +1489,7 @@ static void collideItems(void)
 static void tryPlant(Item *it)
 {
     int p;
-    if (!IS_FOOD(it->kind) || it->sucked || it->y > DEP_TOP) return;
+    if (!IS_FOOD(it->kind) || it->kind >= ITEM_FOOD0 + NUM_CROPS || it->sucked || it->y > DEP_TOP) return;
 
     for (p = 0; p < NUM_SPOTS; p++) {
         Plant *pl = &plants[p];
@@ -1530,6 +1584,17 @@ static void updateItems(void)
         if (it->ignoreVac > 0) it->ignoreVac--;
         if (isFrozen(it->x, it->z)) continue;
 
+        /* las gallinas dan saltitos por su cuenta */
+        if (it->kind == ITEM_FOOD0 + 2 && !it->sucked && it->y == 0 && it->vy == 0 && it->vx == 0 && it->vz == 0) {
+            if (--it->timer <= 0) {
+                it->heading = (it->heading + (rand() % 9 - 4) * 1500) & 0x7FFF;
+                it->vx = mulf32(-sinLerp(it->heading), floattof32(0.05));
+                it->vz = mulf32(-cosLerp(it->heading), floattof32(0.05));
+                it->vy = floattof32(0.1);
+                it->timer = 40 + rand() % 90;
+            }
+        }
+
         if (it->sucked) {
             /* en la succion: la aspiradora lo mueve, sin gravedad */
         } else if (it->y > 0 || it->vy != 0) {
@@ -1558,7 +1623,7 @@ static void updateItems(void)
         if (!it->active) continue;
         if (isFrozen(it->x, it->z)) continue;
         clampWorld(&it->x, &it->z);
-        pushOutObstacles(&it->x, &it->z, ITEM_R, it->y, 0);
+        pushOutObstacles(&it->x, &it->z, ITEM_R, it->y, (it->kind == ITEM_FOOD0 + 2 && it->y == 0) ? OB_WALKER : 0);
         if (IS_PLORT(it->kind)) it->spin = (it->spin + 300) & 0x7FFF;
         else                    tryPlant(it);
     }
@@ -1585,6 +1650,38 @@ static void initSlime(Slime *s, int type, f32 x, f32 z)
     s->digest = 0;
     s->owed = 0;
     s->hunger = HUNGER_START;
+    s->bumped = 0;
+}
+
+/* Gallinas silvestres: viven en Indigo Quarry y Ancient Ruins */
+static void spawnWildHen(void)
+{
+    int tries, i, n = 0;
+
+    for (i = 0; i < MAX_ITEMS; i++)
+        if (items[i].active && items[i].kind == ITEM_FOOD0 + 2 && !inRanchM(items[i].x, items[i].z, 0)) n++;
+    if (n >= MAX_HENS) return;
+
+    for (tries = 0; tries < 8; tries++) {
+        int a = rand() & 0x7FFF;
+        int dist = 18 + rand() % 14;
+        f32 x = gpx + mulf32(sinLerp(a), I2F(dist));
+        f32 z = gpz + mulf32(cosLerp(a), I2F(dist));
+        f32 g;
+        int zn;
+
+        if (x > I2F(140) || x < -I2F(140) || z > I2F(140) || z < -I2F(140)) continue;
+        if (inRanchM(x, z, 3)) continue;
+        if (mountDist(F2I(x), F2I(z)) > 0) continue;
+        zn = zoneAt(F2I(x), F2I(z));
+        if (zn != Z_QUARRY) continue;
+        g = terrainY(x, z);
+        if (g > I2F(3)) continue;
+        if (abs(terrainY(x + I2F(2), z) - g) > floattof32(0.5)) continue;
+        if (abs(terrainY(x, z + I2F(2)) - g) > floattof32(0.5)) continue;
+        spawnItem(ITEM_FOOD0 + 2, x, 0, z, 0, 0, 0);
+        return;
+    }
 }
 
 static int countWild(void)
@@ -1596,8 +1693,8 @@ static int countWild(void)
 }
 
 /* Un slime silvestre aparece lejos del jugador, fuera del rancho y en terreno suave */
-/* Que slimes viven en cada zona (Rosa 0, Azul 1, Naranja 2) */
-static const int zoneSlime[5][2] = { {0, 1}, {0, 0}, {2, 0}, {1, 2}, {1, 2} };
+/* Que slimes viven en cada zona (0 Fresa todo, 1 Arandano fruta, 2 Ambar verdura, 3 Lava carne, 4 Limon verdura, 5 Antiguo fruta) */
+static const int zoneSlime[5][2] = { {0, 0}, {0, 0}, {2, 4}, {1, 3}, {5, 5} };   /* Reef: Fresa, Moss: Ambar+Limon, Quarry: Arandano+Lava, Ruinas: Antiguo */
 
 static void spawnWild(void)
 {
@@ -1615,7 +1712,7 @@ static void spawnWild(void)
             f32 z = gpz + mulf32(cosLerp(a), I2F(dist));
             f32 g;
 
-            if (x > I2F(90) || x < -I2F(90) || z > I2F(90) || z < -I2F(90)) continue;
+            if (x > I2F(140) || x < -I2F(140) || z > I2F(140) || z < -I2F(140)) continue;
             if (inRanchM(x, z, 3)) continue;
             if (mountDist(F2I(x), F2I(z)) > 0) continue;
             g = terrainY(x, z);
@@ -1779,6 +1876,7 @@ static void updateSlimes(void)
                     s->vy = 0;
                     s->vx = s->vz = 0;
                     s->thrown = 0;
+                    s->bumped = 0;
                     s->timer = 40 + rand() % 120;
                     /* con comida cerca y hambre, salta pronto hacia ella */
                     if (s->digest == 0 && findFood(s, &fx, &fz)) s->timer = 14;
@@ -1819,7 +1917,7 @@ static void updateSlimes(void)
             clampWorld(&s->x, &s->z);
             s->heading = (s->heading + ANG(180)) & 0x7FFF;
         }
-        pushOutObstacles(&s->x, &s->z, SLIME_R, s->y, s->thrown ? 0 : OB_WALKER);
+        pushOutObstacles(&s->x, &s->z, SLIME_R, s->y, (s->thrown && !s->bumped) ? 0 : OB_WALKER);
     }
 }
 
@@ -1930,6 +2028,19 @@ static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
     }
 }
 
+/* Corral (parcela) en cuya barrera cae el punto, o -1 */
+static int corralAt(f32 x, f32 z)
+{
+    int i;
+    f32 h = I2F(PAD_HALF);
+    for (i = 0; i < NUM_PLOTS; i++) {
+        if (plotType[i] != PLOT_CORRAL) continue;
+        if (x >= I2F(plotCX[i]) - h && x <= I2F(plotCX[i]) + h &&
+            z >= I2F(plotCZ[i]) - h && z <= I2F(plotCZ[i]) + h) return i;
+    }
+    return -1;
+}
+
 /*
  * Aspiradora. Todo lo que cae dentro del cono viaja hacia la boquilla; si
  * giras la camara mientras tanto, lo que esta siendo succionado gira contigo.
@@ -1968,16 +2079,28 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
 
         ty = ny - SLIME_CY;
         if (ty < gyN) ty = gyN;
-        ay = terrainY(s->x, s->z) + s->y;
-        rem = stepToward(&s->x, &ay, &s->z, nx, ty, nz);
-        s->y = ay - terrainY(s->x, s->z);
-        if (s->y < 0) s->y = 0;
+        {
+            f32 ox = s->x, oz = s->z, oy = s->y;
+            ay = terrainY(s->x, s->z) + s->y;
+            rem = stepToward(&s->x, &ay, &s->z, nx, ty, nz);
+            s->y = ay - terrainY(s->x, s->z);
+            if (s->y < 0) s->y = 0;
+            /* la barrera del corral detiene a los slimes tambien al aspirarlos: ni salen ni entran */
+            if (corralAt(ox, oz) != corralAt(s->x, s->z)) {
+                s->x = ox; s->z = oz; s->y = oy;
+                s->vx = s->vy = s->vz = 0;
+                s->thrown = 0;
+                s->sucked = 1;
+                continue;
+            }
+        }
         s->vx = s->vy = s->vz = 0;
         s->thrown = 0;
+        s->bumped = 0;
         s->sucked = 1;
 
         if (rem <= NOZ_CAPTURE) {
-            if (storeItem(ITEM_SLIME0 + s->type)) {
+            if (storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
                 s->active = 0;           /* cupo: se guarda en la mochila */
                 s->sucked = 0;
                 nozAbsorb = ABSORB_FRAMES;
@@ -1986,6 +2109,7 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
                 bumpAway(s->x, s->z, px, pz, fx, fz, &s->vx, &s->vz);
                 s->vy = BUMP_VY;
                 s->thrown = 1;
+                s->bumped = 1;               /* rebotado: no cruza la barrera del corral */
                 s->sucked = 0;
                 s->ignoreVac = BUMP_IGNORE;
             }
@@ -2067,7 +2191,10 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 
             initSlime(s, sl->item - ITEM_SLIME0, x, z);
             s->heading = yaw & 0x7FFF;
-            s->hunger = 0;                     /* sale sin hambre: no se puede farmear guardando slimes */
+            s->hunger = sl->count > 0 ? sl->hsum / sl->count : 0;   /* conserva el hambre con que entro */
+            sl->hsum -= s->hunger;
+            if (sl->hsum < 0) sl->hsum = 0;
+            s->bumped = 0;
             s->y = y;
             s->vx = vx; s->vy = vy; s->vz = vz;
             s->timer  = 60;
@@ -2081,6 +2208,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 
     if (ok) {
         sl->count--;
+        if (sl->count == 0) sl->hsum = 0;
         nozFire = FIRE_FRAMES;
         hudDirty = 1;
     }
@@ -2474,6 +2602,23 @@ static void drawBayaShape(void)
     glPopMatrix(1);
 }
 
+/* Gallina: cuerpo, cabeza con cresta y pico, patas */
+static void drawHenShape(int heading)
+{
+    glRotateYi(heading & 0x7FFF);
+    drawBox(floattov16(0.10), floattov16(0.14), floattov16(0.05), 31, 20, 4);          /* patas */
+    glTranslatef32(0, floattof32(0.12), 0);
+    drawBox(floattov16(0.17), floattov16(0.20), floattov16(0.24), 29, 28, 25);         /* cuerpo */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(0.14), -floattof32(0.21));
+    drawBox(floattov16(0.08), floattov16(0.17), floattov16(0.08), 29, 28, 25);         /* cabeza */
+    glTranslatef32(0, floattof32(0.17), 0);
+    drawBox(floattov16(0.03), floattov16(0.06), floattov16(0.05), 30, 4, 4);           /* cresta */
+    glTranslatef32(0, -floattof32(0.08), -floattof32(0.1));
+    drawBox(floattov16(0.03), floattov16(0.03), floattov16(0.05), 31, 20, 4);          /* pico */
+    glPopMatrix(1);
+}
+
 static void drawItem(const Item *it)
 {
     if (culled(it->x, it->z, 1)) return;
@@ -2490,6 +2635,8 @@ static void drawItem(const Item *it)
         drawPlort(slimeCol[t][0], slimeCol[t][1], slimeCol[t][2]);
     } else if (it->kind == ITEM_FOOD0) {
         drawBayaShape();
+    } else if (it->kind == ITEM_FOOD0 + 2) {
+        drawHenShape(it->heading);
     } else {
         /* Raiz: barra morada con hojas verdes arriba */
         drawBox(floattov16(0.09), floattov16(0.50), floattov16(0.09), 20, 8, 24);
@@ -2641,33 +2788,6 @@ static void drawPlot(const Plant *p)
     glPopMatrix(1);
 }
 
-/* Puerta de madera (dos postes y un dintel) */
-static void drawGate(void)
-{
-    f32 gz = I2F(RANCH_Z0);
-    if (culled(0, gz, 4)) return;
-    fogFor(0, gz);
-
-    glPushMatrix();
-    glTranslatef32(0, 0, gz);
-
-    glPushMatrix();
-    glTranslatef32(I2F(-GATE_HALF) - floattof32(0.2), 0, 0);
-    drawBox(floattov16(0.2), floattov16(2.4), floattov16(0.2), 14, 9, 4);
-    glPopMatrix(1);
-
-    glPushMatrix();
-    glTranslatef32(I2F(GATE_HALF) + floattof32(0.2), 0, 0);
-    drawBox(floattov16(0.2), floattov16(2.4), floattov16(0.2), 14, 9, 4);
-    glPopMatrix(1);
-
-    glPushMatrix();
-    glTranslatef32(0, floattof32(2.4), 0);
-    drawBox(floattov16(2.4), floattov16(0.3), floattov16(0.18), 18, 12, 6);
-    glPopMatrix(1);
-
-    glPopMatrix(1);
-}
 
 static void drawMarket(void)
 {
@@ -2721,63 +2841,6 @@ static void drawHouse(void)
     glPopMatrix(1);
 }
 
-/* Un tramo de cerca (dos travesanos). along = 1: a lo largo de x; 0: a lo largo de z */
-static void drawFenceRunC(int cx, int cz, int half, int along, int r, int g, int b)
-{
-    f32 fx = I2F(cx), fz = I2F(cz);
-    f32 nxp = fx, nzp = fz;                         /* punto del tramo mas cercano al jugador */
-    v16 hx, hz;
-
-    if (along) nxp = (gpx < I2F(cx - half)) ? I2F(cx - half) : ((gpx > I2F(cx + half)) ? I2F(cx + half) : gpx);
-    else       nzp = (gpz < I2F(cz - half)) ? I2F(cz - half) : ((gpz > I2F(cz + half)) ? I2F(cz + half) : gpz);
-
-    if (culled(nxp, nzp, 3) && culled(fx, fz, half)) return;
-    fogFor(nxp, nzp);
-
-    hx = along ? (v16)I2F(half) : floattov16(0.07);
-    hz = along ? floattov16(0.07) : (v16)I2F(half);
-
-    glPushMatrix();
-    glTranslatef32(fx, floattof32(0.3), fz);
-    drawBox(hx, floattov16(0.16), hz, r, g, b);
-    glTranslatef32(0, floattof32(0.5), 0);
-    drawBox(hx, floattov16(0.16), hz, r, g, b);
-    glPopMatrix(1);
-
-    /* poste en cada punta */
-    glPushMatrix();
-    if (along) glTranslatef32(fx - I2F(half), 0, fz);
-    else       glTranslatef32(fx, 0, fz - I2F(half));
-    drawBox(floattov16(0.1), floattov16(1.1), floattov16(0.1), SH(r, 80), SH(g, 80), SH(b, 80));
-    glPopMatrix(1);
-}
-
-static void drawFenceRun(int cx, int cz, int half, int along)
-{
-    drawFenceRunC(cx, cz, half, along, 18, 12, 6);
-}
-
-/* Cerca baja alrededor del rancho (v16 llega solo a +-8, por eso en tramos de 12) */
-static void drawFence(void)
-{
-    int k;
-    for (k = 0; k < 4; k++) {
-        int z = RANCH_Z0 + 6 + 12 * k;
-        drawFenceRun(-RANCH_HX, z, 6, 0);
-        drawFenceRun( RANCH_HX, z, 6, 0);
-    }
-    for (k = 0; k < 5; k++) {
-        int x = -RANCH_HX + 6 + 12 * k;
-        drawFenceRun(x, RANCH_Z1, 6, 1);
-    }
-    /* lado norte, con la puerta en medio */
-    drawFenceRun(-24, RANCH_Z0, 6, 1);   /* de -30 a -18 */
-    drawFenceRun(-12, RANCH_Z0, 6, 1);   /* de -18 a -6 */
-    drawFenceRun(-4,  RANCH_Z0, 2, 1);   /* de -6 a -2 */
-    drawFenceRun(4,   RANCH_Z0, 2, 1);   /* de 2 a 6 */
-    drawFenceRun(12,  RANCH_Z0, 6, 1);
-    drawFenceRun(24,  RANCH_Z0, 6, 1);
-}
 
 /* Base cuadrada de una parcela + poste con boton verde (amarillo al activarlo) */
 static void drawPad(int i)
@@ -2981,12 +3044,204 @@ static void drawCrosshair(void)
     glEnd();
 }
 
+/* ------------------------------------------------------------------ */
+/* Texturas del cielo: 512x64, 64 colores, comprimidas con RLE (pares cuenta,indice).
+ * Una mitad del circulo usa la textura y la otra su espejo, asi no hay costura. */
+static const u8 SKY_DAY_RLE[8698] = {3,58,89,59,4,54,3,51,1,54,1,52,2,51,1,46,3,45,1,46,1,51,1,53,1,57,1,58,2,59,1,55,8,59,1,60,18,62,2,61,4,59,7,60,2,61,2,55,1,53,1,30,1,4,1,2,4,1,18,0,1,1,1,3,1,30,1,41,1,55,1,54,1,59,51,62,35,63,1,55,4,48,1,41,1,30,1,5,1,4,1,3,2,2,8,1,10,2,3,3,1,4,1,6,1,5,1,35,1,61,1,60,25,62,1,60,1,54,1,51,4,50,4,48,1,50,2,54,2,59,1,61,33,62,1,61,4,60,115,59,1,58,5,59,5,60,4,59,2,58,4,59,3,60,4,59,2,58,3,59,4,60,4,59,2,58,3,59,4,60,4,59,1,58,1,60,3,59,6,60,4,58,5,60,4,58,4,60,4,58,5,60,1,59,2,57,2,54,1,53,1,51,1,57,1,52,1,54,3,57,1,53,1,51,3,46,1,45,1,46,2,51,2,53,1,57,1,58,20,59,2,60,1,59,1,54,1,60,9,63,2,62,1,61,3,63,1,60,1,41,1,5,1,2,4,1,23,0,1,2,1,30,1,48,1,57,1,60,74,62,1,61,1,62,1,60,1,48,1,36,1,35,1,30,3,5,1,4,6,3,6,2,10,3,8,4,1,6,2,30,1,41,1,48,1,63,2,60,26,62,1,60,1,59,4,57,2,58,1,59,24,62,1,61,8,60,1,59,3,58,17,59,3,60,4,59,2,58,3,59,4,60,5,59,4,60,4,59,4,60,5,59,4,60,4,59,4,60,5,59,4,60,5,59,3,60,5,59,4,60,5,59,3,60,5,59,4,60,5,59,3,60,8,59,15,58,3,59,10,58,3,59,10,58,3,59,9,58,1,60,2,59,1,60,35,58,3,57,3,54,3,57,1,58,3,57,1,53,1,51,1,46,5,45,1,46,1,51,1,53,1,57,1,58,7,60,11,59,1,55,1,62,1,63,1,60,1,41,1,35,1,30,3,5,1,4,5,3,1,4,3,5,1,3,4,2,3,1,23,0,1,1,1,5,1,36,1,50,3,54,1,61,69,62,1,61,1,58,1,41,1,5,1,4,8,3,6,4,15,6,2,4,5,6,1,30,1,35,1,55,3,63,1,60,14,62,1,63,1,62,1,60,1,58,2,57,2,58,3,57,1,58,2,60,2,54,5,60,1,62,4,61,1,60,1,61,1,60,6,61,23,59,1,60,1,58,2,59,1,60,3,58,4,60,2,58,1,60,3,59,10,58,3,59,94,58,1,59,3,57,1,54,1,57,7,54,4,57,9,54,4,57,8,54,5,57,8,54,5,57,25,54,5,57,4,54,3,57,1,56,2,57,5,54,10,57,1,56,1,53,1,51,1,47,1,46,2,45,1,46,1,51,1,53,1,58,1,57,5,58,10,60,1,52,1,50,1,36,1,5,1,3,1,2,1,1,10,0,4,1,7,2,8,1,15,0,3,1,1,5,1,41,1,51,1,60,1,54,1,59,68,62,2,61,1,60,1,50,1,36,1,35,8,30,1,6,16,4,5,6,1,30,1,35,1,37,1,41,1,48,1,60,2,63,1,59,1,55,1,60,4,62,2,60,3,62,3,60,2,61,3,60,1,58,2,56,3,53,3,57,1,59,3,58,8,59,3,54,1,55,2,54,2,55,12,59,18,60,13,58,1,57,7,54,1,57,1,54,3,57,7,54,5,57,4,54,4,57,4,54,5,57,4,54,4,57,4,54,5,57,4,54,4,57,5,54,4,57,4,54,4,57,5,54,4,57,4,54,4,57,5,54,4,57,1,54,69,57,1,54,40,57,1,54,1,55,1,58,1,57,2,56,3,51,3,53,2,56,3,54,5,57,4,58,1,53,1,50,1,30,1,3,28,2,8,1,11,0,4,1,1,2,1,5,1,36,1,50,2,63,1,59,1,60,1,61,3,59,1,60,1,61,58,62,1,63,4,60,1,62,9,63,1,59,1,35,2,30,7,35,6,30,2,35,1,37,1,41,1,48,1,58,4,63,1,60,1,58,4,57,4,56,8,53,2,51,5,53,1,51,3,53,1,54,2,57,1,58,19,63,1,58,4,54,3,58,3,60,10,58,1,60,9,58,3,57,12,54,3,57,1,54,3,57,1,54,3,57,1,54,96,57,2,54,81,57,3,54,4,57,4,54,28,57,3,56,1,52,10,54,1,57,1,53,1,52,1,30,2,4,7,6,9,4,5,3,13,2,7,1,11,0,1,1,1,2,1,5,1,30,1,48,1,54,6,63,1,61,3,59,3,62,8,61,22,62,1,60,1,62,13,60,3,58,2,60,2,58,1,57,1,56,5,57,1,58,4,57,2,53,1,57,3,63,3,60,1,58,5,60,6,63,1,58,1,57,1,53,21,45,1,46,3,51,1,53,1,57,2,53,2,52,1,60,3,63,1,62,1,48,1,41,1,35,2,30,3,5,2,4,4,3,3,5,2,30,1,35,1,41,1,48,1,59,3,63,1,60,2,57,1,54,2,57,3,58,1,57,5,54,4,57,11,54,22,57,1,54,96,57,1,54,1,57,2,54,1,57,76,54,5,57,2,54,2,52,1,56,3,57,4,52,3,54,2,52,8,54,8,57,1,54,5,57,1,54,4,57,6,54,1,52,1,56,2,50,1,37,1,30,2,6,4,4,6,6,1,4,5,6,1,4,1,6,17,4,7,3,5,2,3,1,3,0,1,1,3,3,1,4,1,5,2,30,1,36,1,48,1,63,2,60,1,61,1,60,1,61,7,63,1,62,1,59,1,60,1,61,9,62,4,60,7,58,3,57,1,58,1,56,4,57,10,53,2,51,1,53,6,46,14,45,1,46,2,51,2,47,1,53,4,51,6,45,1,40,11,45,1,46,2,51,3,53,1,56,2,58,1,60,2,59,1,55,1,54,1,61,2,63,1,54,1,41,1,32,1,30,1,5,1,3,1,2,2,1,16,0,2,1,1,2,1,3,1,5,2,30,1,36,1,50,2,63,1,58,1,52,2,54,1,52,7,54,2,51,1,54,8,57,1,54,14,57,108,54,2,52,2,56,2,52,2,56,1,53,1,54,2,52,1,56,1,57,3,56,2,57,2,56,2,57,3,56,1,57,3,56,1,57,3,56,2,57,2,56,2,57,3,56,1,57,3,56,2,57,2,56,2,57,2,56,2,57,3,56,1,57,3,56,2,57,2,56,2,57,3,56,1,57,1,56,2,52,1,54,13,52,2,53,11,52,2,56,5,52,9,54,3,57,3,54,3,57,2,54,8,57,1,55,1,54,1,45,1,37,2,30,4,6,8,4,1,6,19,4,9,6,7,4,3,3,1,2,1,1,6,0,1,1,1,2,1,5,1,35,1,48,2,63,1,60,1,48,2,41,2,36,2,41,1,54,2,63,1,62,2,59,1,60,9,62,4,60,3,58,2,57,1,53,2,57,1,53,1,51,7,53,7,51,3,46,38,45,1,46,5,53,2,57,1,58,3,60,2,62,1,60,1,59,1,60,2,59,1,55,1,59,1,63,1,60,1,41,1,30,1,5,1,3,1,2,1,1,28,0,1,1,1,2,1,3,1,5,1,30,1,36,1,50,1,60,1,63,1,61,1,54,4,50,1,51,1,57,2,63,1,54,1,53,1,56,2,57,1,54,3,57,1,54,3,57,7,54,1,57,110,56,8,52,2,53,67,52,3,53,1,56,21,52,3,53,2,56,1,53,3,52,1,53,11,56,1,57,8,54,9,57,1,54,1,57,1,58,2,60,1,50,1,41,1,37,1,35,3,30,6,6,32,4,3,6,3,4,1,3,2,2,2,1,6,0,1,1,1,4,2,5,1,4,1,3,1,2,2,1,1,0,2,1,1,2,1,5,1,30,1,41,1,61,1,63,1,59,13,62,5,58,1,57,1,58,3,57,3,58,16,57,1,56,2,57,2,56,4,53,1,46,17,45,2,46,2,51,2,53,3,57,2,58,4,60,1,61,3,55,2,52,2,54,3,52,1,54,1,58,1,63,1,48,1,30,1,5,1,2,1,1,4,0,2,1,25,0,4,1,1,0,1,1,1,2,1,4,3,5,2,3,4,2,1,3,1,5,1,30,1,41,1,48,1,51,1,57,7,54,1,57,8,56,2,52,1,53,172,52,1,56,11,53,4,51,2,53,4,51,16,53,6,51,14,52,2,56,1,53,3,52,4,56,1,52,14,54,1,58,1,60,2,63,1,60,1,57,1,54,2,48,3,41,1,35,2,30,1,5,1,6,2,3,16,4,2,6,7,4,3,6,2,4,2,3,4,2,7,1,3,2,11,1,1,2,1,5,1,35,1,50,1,61,20,62,20,63,1,62,1,60,1,58,1,57,1,56,1,53,2,51,2,46,10,45,1,51,6,53,1,57,3,58,1,60,5,62,1,61,2,54,2,55,1,61,10,63,1,62,1,55,1,35,1,5,1,3,1,2,6,1,27,0,6,1,2,2,5,1,5,0,3,1,1,4,1,35,1,48,1,50,1,52,7,56,1,53,119,52,3,51,4,53,3,51,3,53,3,51,4,53,3,51,3,53,3,51,4,53,3,51,3,53,3,51,4,53,3,51,2,53,4,51,3,53,4,51,3,53,18,51,3,53,5,51,4,53,11,51,8,53,1,51,15,52,3,56,2,57,1,53,12,54,5,57,2,58,1,53,1,48,1,30,2,5,2,3,3,2,1,3,11,4,2,6,2,4,12,6,10,4,5,3,14,4,2,3,1,30,1,50,1,60,12,62,28,63,2,60,3,57,1,53,4,51,2,53,2,57,1,56,5,58,1,61,1,60,5,61,10,62,3,61,1,55,1,63,1,54,1,41,2,30,5,5,3,30,1,5,1,2,1,1,3,2,5,1,1,0,28,1,11,2,6,3,1,4,1,6,1,5,1,37,1,50,1,52,1,53,4,56,9,52,1,51,2,53,2,51,3,53,3,51,102,53,118,51,2,53,2,52,1,51,1,52,1,51,11,52,1,53,9,56,9,54,1,51,1,50,1,37,1,5,1,4,4,3,14,4,15,6,14,4,6,6,5,4,2,6,3,30,1,35,1,41,1,60,1,55,13,62,30,63,7,60,1,61,13,62,3,61,5,59,1,60,1,59,1,60,1,61,1,60,3,62,1,52,1,48,1,30,1,3,1,1,7,0,1,1,6,2,23,1,5,2,9,3,8,4,4,6,1,4,2,6,2,30,1,41,1,52,3,50,3,52,1,53,5,52,1,51,3,53,235,51,2,50,6,51,1,53,2,56,1,53,10,52,1,53,2,56,1,53,3,51,6,57,2,52,1,51,1,48,1,41,1,37,1,35,4,30,7,6,12,4,16,6,13,4,4,3,1,6,1,41,1,60,3,63,1,62,1,61,13,62,36,63,9,62,3,61,2,59,1,61,10,63,1,60,1,61,1,55,1,52,1,50,1,48,1,36,1,5,4,1,2,0,3,1,10,2,11,1,4,2,3,3,6,4,18,6,4,4,1,6,1,30,1,37,1,41,1,52,1,58,1,57,1,50,5,51,2,53,124,51,35,49,1,50,16,49,1,50,59,49,1,51,1,49,5,51,5,50,1,47,5,46,2,47,5,51,1,53,3,51,7,52,3,56,2,53,1,52,3,56,1,57,1,56,2,58,3,60,1,58,1,57,2,50,4,41,1,37,3,35,6,30,4,6,6,4,25,6,1,5,1,30,1,41,1,54,1,55,2,61,17,62,32,63,8,62,1,61,3,60,4,63,1,59,1,48,1,36,2,30,3,5,1,4,9,3,10,2,2,3,13,2,4,3,4,4,23,6,4,4,4,6,2,30,1,37,1,48,2,53,2,51,2,53,19,51,112,49,2,50,16,49,1,50,97,49,1,50,4,49,3,50,1,51,1,49,2,47,1,46,11,45,2,46,3,47,1,51,1,53,2,56,1,53,5,52,1,53,3,56,4,52,1,57,4,54,1,57,2,58,2,60,1,62,6,63,1,62,1,60,1,50,2,41,2,35,5,30,2,6,19,4,1,6,1,35,1,41,1,48,2,63,3,61,19,62,32,63,5,62,1,61,1,59,1,60,3,63,1,55,1,41,2,30,1,5,1,3,1,2,1,1,10,0,5,1,4,2,8,3,6,2,4,3,4,4,23,6,4,4,5,6,2,30,1,35,1,37,1,46,1,51,3,56,20,51,8,49,1,50,16,49,1,50,156,49,43,47,24,49,1,47,1,46,5,45,3,40,2,45,1,42,2,45,1,46,1,47,6,51,8,52,1,56,1,57,2,56,1,57,9,54,1,52,1,57,1,56,4,57,1,58,2,60,3,63,1,62,2,58,1,45,1,35,9,30,2,6,7,30,1,35,1,41,1,55,1,59,1,60,2,59,3,60,21,62,26,63,7,62,1,61,1,60,2,63,1,60,1,41,1,30,1,5,1,3,1,2,1,1,4,0,13,1,6,2,13,3,5,4,20,6,5,4,5,6,2,30,1,35,1,37,1,41,1,48,1,50,1,52,3,56,1,53,2,51,1,50,12,51,127,49,90,47,17,46,17,47,7,49,1,50,1,49,2,51,2,49,1,47,4,46,10,45,2,46,1,47,9,51,3,53,1,56,1,52,2,53,3,56,1,57,1,54,1,55,1,54,1,57,1,54,11,57,1,54,1,59,5,63,1,60,9,58,1,59,1,62,3,63,1,60,2,54,1,55,1,54,4,59,4,60,49,62,1,61,1,58,1,63,1,41,1,30,1,4,1,2,12,1,4,2,7,3,19,4,13,6,7,4,5,6,3,30,2,35,1,37,1,41,1,48,1,51,4,56,1,52,2,51,3,50,2,51,1,50,1,51,1,50,3,51,1,50,4,49,3,50,13,49,115,47,111,46,15,47,6,49,7,47,1,49,1,50,1,49,1,52,2,53,1,51,1,50,3,47,2,46,12,45,3,46,2,45,2,46,5,47,5,51,3,53,3,57,6,56,2,52,1,57,1,54,1,52,7,54,1,55,2,57,4,58,1,59,1,55,12,59,48,62,1,58,1,54,1,41,1,5,1,2,3,1,6,2,5,3,3,4,38,6,2,4,3,6,4,30,2,35,1,37,1,41,1,48,1,51,1,56,3,58,3,56,2,53,3,51,2,50,2,51,5,50,1,49,1,47,3,49,5,47,8,49,13,47,158,46,60,44,8,46,9,47,2,46,1,44,1,45,2,46,8,45,5,40,5,45,2,46,1,47,2,49,5,51,8,47,9,46,2,45,6,46,1,47,3,51,2,53,2,51,2,46,4,45,4,46,4,51,1,53,3,56,9,58,8,59,9,60,37,62,1,60,1,61,1,50,1,30,1,3,1,1,3,2,3,3,3,4,12,6,13,4,3,6,1,4,13,6,2,4,4,6,1,30,1,37,2,48,1,53,1,56,4,58,1,56,1,57,6,51,1,50,8,51,3,50,1,51,1,58,1,60,1,58,2,60,2,56,1,52,1,53,1,52,2,56,2,58,1,56,1,53,1,49,14,47,115,46,123,44,1,46,2,47,2,46,5,45,1,42,1,45,5,40,9,37,2,40,1,42,5,45,1,46,2,47,3,51,2,52,2,53,1,56,2,53,2,56,6,52,9,53,1,52,4,51,1,46,11,45,2,46,3,51,2,53,4,56,2,57,1,56,3,57,9,54,13,59,28,62,3,60,1,55,1,35,2,5,1,6,17,4,10,6,4,30,19,6,3,30,1,35,1,41,1,48,1,56,1,52,4,53,7,51,3,53,9,51,2,49,1,53,1,56,1,49,1,36,2,30,2,5,1,4,7,3,2,5,2,30,1,35,1,44,1,53,1,47,10,44,5,46,235,44,2,46,1,47,7,46,3,44,1,45,1,42,2,40,17,37,4,40,5,45,1,46,2,47,5,51,12,52,1,56,2,52,1,56,1,52,2,57,5,51,3,53,7,51,6,53,2,51,1,54,1,57,2,54,9,57,3,54,41,59,1,58,1,60,1,63,1,58,1,48,1,41,1,37,2,35,12,30,3,35,1,36,3,41,1,44,1,48,1,50,1,51,1,57,3,58,1,52,1,48,6,41,3,37,1,36,2,37,3,41,1,48,1,50,1,53,1,56,2,58,1,56,3,52,12,51,8,49,1,50,1,47,1,49,1,51,1,41,1,30,1,5,1,3,1,2,1,1,15,0,1,1,1,3,1,5,1,32,1,41,1,46,1,49,4,56,2,53,1,49,1,46,115,44,111,43,13,44,8,46,2,47,2,46,4,44,1,43,4,42,1,45,2,43,1,42,3,43,1,45,1,42,4,40,9,37,2,40,3,45,2,46,1,47,1,50,1,51,2,50,4,51,8,52,4,56,1,52,4,57,9,54,3,57,1,56,5,57,15,54,43,59,1,55,1,59,1,60,1,62,16,63,4,60,3,58,1,57,1,54,6,57,3,58,4,57,5,58,3,57,1,53,2,52,17,51,3,49,1,47,3,49,1,47,4,49,1,51,1,41,1,30,1,3,1,2,6,1,16,0,1,1,1,2,1,3,1,4,4,5,2,30,1,32,1,36,1,44,1,46,2,43,1,44,234,43,6,44,2,43,7,44,2,46,4,44,6,46,3,44,4,45,14,40,5,45,1,46,1,45,2,46,1,47,1,51,3,47,7,51,12,52,11,54,5,57,26,54,26,59,9,54,5,52,1,54,2,57,2,54,2,57,14,54,1,57,12,52,1,51,1,52,17,51,8,49,1,53,1,56,1,58,1,56,1,53,1,50,1,48,1,44,1,41,1,35,1,30,1,3,5,2,5,1,25,0,1,1,1,2,1,3,1,5,1,35,1,41,1,42,2,43,2,42,106,43,107,42,18,43,1,42,1,43,2,44,1,46,2,47,6,49,1,47,12,44,5,43,6,45,3,42,18,45,7,46,4,50,11,51,7,52,1,51,1,57,7,54,7,57,1,58,1,56,1,52,23,54,2,52,23,54,3,52,1,57,4,52,4,57,2,54,5,57,2,54,20,52,13,51,9,49,1,47,2,49,1,52,1,53,1,43,1,35,1,30,2,5,1,4,4,3,1,2,2,1,4,2,13,1,6,2,14,3,2,2,1,3,1,32,1,39,1,41,207,42,9,40,16,42,1,40,1,44,1,47,1,44,1,41,1,36,1,35,6,30,1,32,1,35,1,41,1,44,1,49,1,47,1,44,1,43,7,44,2,43,4,44,3,43,6,42,7,45,2,44,7,46,5,47,2,49,1,47,11,50,8,51,14,52,3,57,8,54,17,52,2,54,3,52,3,54,22,52,3,54,1,52,5,54,1,57,20,52,16,51,10,49,3,47,1,49,2,53,1,52,1,44,1,30,1,5,1,3,2,1,5,0,4,1,10,2,4,3,6,4,14,6,6,4,1,6,1,32,1,39,1,40,109,42,102,40,1,39,19,40,2,42,1,35,1,30,1,5,1,3,2,2,2,1,5,0,1,1,1,2,1,3,1,5,1,30,1,36,1,42,2,44,3,43,1,47,2,53,1,47,1,44,4,43,2,42,2,41,3,42,2,43,6,45,4,44,2,47,15,49,2,47,3,50,2,49,9,51,25,52,16,57,6,52,16,54,7,57,27,52,12,51,15,49,1,47,1,49,1,53,2,56,1,49,1,41,1,36,1,32,1,30,1,4,2,1,1,0,5,1,5,2,4,3,5,4,23,6,3,4,3,6,2,30,1,35,1,37,1,41,111,40,112,39,1,42,7,44,1,42,1,37,1,30,1,5,1,2,7,1,10,0,1,2,7,3,1,5,1,30,1,32,1,41,2,44,3,47,3,49,1,53,1,52,1,49,1,47,3,44,2,46,1,44,5,46,2,47,13,49,2,47,4,46,12,45,5,46,2,47,1,50,2,51,6,52,4,51,64,52,9,51,2,50,2,49,3,51,21,49,2,47,1,53,1,50,1,41,2,30,1,5,1,3,2,2,4,1,4,2,4,3,4,4,26,6,2,4,4,6,3,30,1,35,1,36,1,39,3,42,2,39,1,40,2,39,1,41,8,39,4,40,98,39,1,38,3,39,2,38,101,39,1,40,1,37,1,32,2,30,7,5,1,2,7,1,22,0,1,1,1,3,9,5,2,30,1,36,1,44,1,49,1,47,3,44,1,46,1,47,1,46,17,47,6,49,2,47,1,46,1,45,3,44,4,45,1,40,2,45,1,40,6,45,1,46,2,47,3,50,6,51,2,52,2,51,12,52,9,51,1,47,3,51,5,52,8,51,11,52,2,51,6,50,2,47,3,46,6,47,17,49,10,47,1,46,1,44,1,36,1,30,1,5,1,3,1,2,1,1,3,2,3,3,3,4,33,6,2,4,3,6,1,30,1,35,1,36,2,39,1,42,1,43,2,42,1,40,117,39,108,38,1,37,1,36,1,30,1,5,1,3,3,2,9,1,9,0,3,1,17,0,5,1,6,0,1,1,1,3,1,5,1,32,1,41,1,44,1,47,1,49,1,47,1,46,2,44,4,46,11,47,4,49,2,47,2,49,2,47,3,46,4,45,16,40,2,43,3,45,1,44,1,45,4,46,9,47,2,46,3,45,1,44,6,45,1,46,1,47,1,50,5,51,12,50,3,47,1,49,1,47,1,46,1,47,2,46,5,44,2,45,2,44,1,46,3,47,12,49,18,47,1,44,1,41,1,30,1,3,2,2,3,3,7,4,6,6,2,4,1,3,1,4,24,6,1,5,2,30,1,32,1,36,1,39,1,42,3,40,10,39,20,38,1,39,16,38,1,39,16,38,1,39,88,38,1,37,3,38,1,37,5,38,1,37,1,38,1,37,55,38,6,37,3,38,2,37,1,30,1,4,1,3,3,4,2,3,5,2,13,1,2,2,5,1,13,0,9,1,4,0,1,1,1,5,3,30,1,35,1,41,1,46,1,47,17,44,9,47,6,46,1,45,1,44,1,43,1,45,4,40,24,37,8,40,1,42,2,45,1,43,3,45,2,46,1,44,1,47,2,46,10,45,1,44,3,46,5,44,2,45,7,44,4,46,3,47,6,49,14,47,3,48,7,47,1,48,1,46,1,47,1,53,1,35,1,30,3,5,8,30,3,35,1,36,1,37,1,30,1,6,2,3,3,4,8,6,11,30,2,35,1,36,1,37,1,40,3,42,1,40,6,39,20,38,2,37,2,38,1,37,4,38,1,37,3,38,1,37,3,38,2,37,6,38,1,37,9,38,1,37,16,38,1,37,7,38,1,37,8,38,1,37,15,38,2,37,2,38,1,37,4,38,1,37,3,38,1,37,3,38,11,37,1,38,12,37,1,38,12,37,3,36,3,37,4,36,5,37,5,38,4,37,4,38,4,37,1,36,4,38,4,37,4,38,4,37,5,38,4,37,5,38,4,37,2,38,3,36,1,35,2,30,4,6,1,4,5,3,8,4,13,3,6,2,6,1,1,0,2,1,5,2,5,1,5,0,1,1,1,2,1,4,1,30,1,35,2,41,8,42,8,40,7,42,7,40,3,42,7,40,37,37,8,40,4,42,4,45,9,44,4,46,4,44,7,46,12,47,2,49,7,47,1,49,2,56,1,49,1,44,1,43,1,42,2,41,1,43,1,41,1,35,1,30,1,5,5,3,11,5,8,30,3,35,1,36,1,37,2,39,3,41,4,42,4,43,2,42,2,39,1,40,1,39,2,38,6,39,9,38,5,37,3,38,3,37,1,38,3,37,2,38,3,37,1,38,7,37,1,38,7,37,1,38,4,37,1,38,39,37,1,38,9,37,1,38,5,37,1,38,3,37,1,38,7,37,2,38,28,37,1,36,1,37,4,36,1,37,42,36,2,37,2,36,2,37,2,36,3,37,6,36,1,37,1,36,2,37,1,36,7,37,5,36,1,37,1,36,1,37,1,38,1,37,1,36,2,35,1,34,3,30,6,6,3,4,17,6,5,4,3,3,10,2,6,1,8,0,1,2,1,14,1,36,1,40,3,43,1,42,2,41,1,42,1,40,1,42,10,40,60,37,9,40,4,42,1,43,1,42,1,45,2,43,1,45,7,44,8,46,2,48,1,46,8,47,1,44,1,48,2,46,5,44,1,42,1,44,1,47,1,36,1,30,2,5,1,4,7,3,1,2,7,1,7,2,2,3,1,4,1,6,1,5,1,35,1,44,1,42,2,43,2,44,2,43,3,42,3,40,11,39,2,38,1,39,1,38,1,39,5,38,1,39,1,38,1,39,4,38,2,37,11,38,3,37,1,36,3,37,2,36,16,37,1,36,1,37,1,36,3,37,6,36,2,37,66,36,2,37,34,36,17,35,61,36,1,37,1,36,1,37,4,38,1,36,2,35,1,32,4,30,26,6,3,4,7,3,6,2,6,1,3,0,1,1,1,5,2,35,1,37,1,41,2,47,1,44,23,42,24,40,1,37,1,40,1,42,1,45,1,42,4,40,3,45,6,40,2,37,4,40,3,42,1,41,1,42,6,43,11,44,1,47,2,46,2,44,1,48,3,44,1,46,13,44,2,43,4,42,2,40,4,37,1,35,1,5,1,3,2,2,6,3,4,2,3,3,4,4,4,6,3,30,2,35,1,37,1,43,1,44,1,40,17,39,3,38,5,39,2,38,3,39,4,38,2,37,2,38,1,36,3,37,136,36,1,35,4,36,13,35,4,34,9,35,1,34,46,35,29,36,2,38,3,36,1,35,2,30,1,5,4,6,1,4,26,6,8,4,3,3,3,2,5,1,2,2,1,3,1,5,1,30,1,39,1,43,1,39,9,41,14,42,1,43,4,42,4,43,3,42,3,43,2,42,2,41,1,42,1,43,1,47,1,41,1,30,2,5,4,3,1,4,1,5,1,30,1,42,4,47,2,49,1,47,1,44,1,42,3,41,1,44,1,49,1,56,1,49,4,47,1,44,1,43,12,44,1,43,6,42,4,41,4,42,1,41,1,42,1,41,4,42,1,41,1,40,4,39,6,37,1,34,7,30,1,5,2,4,9,6,4,30,1,35,1,36,18,39,5,38,1,39,7,38,59,36,104,35,4,34,1,35,1,34,1,35,24,34,1,35,1,34,1,35,6,34,1,35,15,34,6,35,1,34,31,35,10,36,1,35,4,36,1,35,1,32,3,30,1,5,37,6,2,4,2,3,2,2,2,1,3,0,1,1,1,2,1,5,1,35,1,36,3,39,1,42,1,43,2,42,1,43,2,42,1,41,12,39,8,41,5,42,2,41,1,42,2,49,1,39,1,35,1,30,1,3,1,2,9,1,1,4,2,5,2,4,1,5,1,30,1,5,2,3,3,2,1,3,1,4,1,5,1,30,1,35,1,34,1,35,1,36,1,39,1,41,7,42,3,41,2,42,4,41,1,42,1,43,1,44,6,47,5,44,1,43,2,42,2,40,1,38,4,37,1,36,1,37,1,36,2,37,1,35,4,37,1,36,1,37,1,35,1,36,2,35,1,34,1,35,4,36,1,35,3,36,1,38,3,39,2,38,9,39,4,38,6,36,6,37,30,36,3,35,2,36,31,35,63,34,17,35,30,34,46,33,45,34,5,32,4,34,4,35,3,36,2,35,1,34,2,32,5,30,2,5,22,6,2,4,2,6,8,4,3,3,1,2,1,1,1,2,1,30,3,36,1,35,1,33,1,32,2,30,1,32,1,33,1,35,2,39,2,42,2,39,2,38,20,39,1,35,1,30,1,5,1,3,32,2,1,3,1,4,1,30,1,36,1,38,5,39,1,38,1,39,1,36,6,39,1,36,1,35,1,32,3,30,11,5,4,30,1,34,1,35,3,36,10,35,5,36,1,38,42,36,16,35,1,34,11,35,68,34,1,33,47,34,2,33,3,34,1,33,1,34,1,33,1,34,25,33,21,32,5,33,1,32,10,33,1,32,9,33,1,34,6,33,29,34,2,33,2,32,7,30,2,32,10,34,3,35,2,34,3,35,11,34,1,35,3,34,1,32,26,30,1,5,1,4,1,3,1,2,3,1,2,0,2,1,1,2,2,5,2,30,1,35,22,36,1,32,1,5,2,6,13,4,2,6,6,4,4,6,4,5,2,30,1,32,1,34,2,35,3,36,6,35,1,36,1,35,1,32,2,30,1,5,1,4,1,3,1,2,3,1,14,0,2,1,1,2,1,3,1,4,1,5,1,30,1,32,1,35,5,36,9,38,11,36,2,35,2,36,19,35,1,34,1,35,2,34,4,35,37,34,4,33,2,34,3,33,5,34,3,33,1,34,109,33,14,32,2,31,6,32,12,31,24,32,7,33,2,32,27,33,1,34,1,33,13,34,1,33,4,34,7,33,38,34,4,35,3,34,1,32,1,5,1,3,15,2,1,1,1,2,1,14,2,34,13,35,1,36,6,35,1,36,1,38,2,36,1,34,1,32,9,30,1,5,6,6,1,5,1,30,1,32,1,34,1,35,1,36,6,39,3,38,9,36,1,35,1,33,1,30,1,5,1,3,2,2,7,1,20,0,1,1,1,2,1,3,1,14,15,30,1,34,2,35,40,34,1,33,1,34,1,33,1,34,52,33,4,32,1,31,86,32,3,31,1,32,2,31,2,32,1,31,1,32,1,31,1,32,63,31,1,32,3,31,10,32,4,33,3,32,5,33,4,32,75,33,1,32,2,5,11,6,3,5,3,30,1,32,1,33,28,34,2,36,1,35,5,34,1,33,1,32,7,30,2,14,7,5,4,14,2,30,1,14,6,5,1,4,1,2,4,1,4,2,9,1,4,0,15,1,13,2,1,3,1,5,1,32,2,33,6,34,4,33,4,34,49,33,15,32,1,31,5,32,2,31,5,32,1,31,1,32,114,31,46,29,41,31,1,32,1,31,23,33,4,31,1,33,5,31,1,33,5,32,37,33,1,32,43,33,1,32,1,30,3,5,1,4,5,3,6,2,13,1,18,2,4,3,13,2,18,3,3,4,1,6,2,5,3,30,1,32,31,33,5,32,3,33,7,31,1,33,2,31,1,32,134,31,34,29,1,28,7,29,1,28,8,29,3,28,3,29,3,28,28,29,2,31,4,29,96,31,44,33,1,31,1,30,1,5,2,4,6,3,23,4,9,6,11,4,1,3,7,4,13,6,5,4,2,6,1,4,1,6,2,30,1,29,2,31,4,33,73,31,3,29,1,31,14,29,1,31,93,29,111,28,1,29,125,31,5,30,3,5,6,6,1,4,56,6,4,5,5,30,1,29,57,31,6,29,1,28,3,29,127,28,1,27,20,28,65,27,1,28,2,27,95,28,3,31,4,28,5,29,3,31,1,29,4,31,1,29,40,31,2,29,1,30,1,5,1,4,4,3,6,4,21,6,6,4,8,3,2,4,1,5,1,14,3,30,6,29,14,31,7,28,1,31,1,29,17,28,1,29,81,28,113,27,1,25,27,27,1,25,50,27,21,28,22,27,95,28,5,25,4,14,3,5,22,6,15,5,1,14,1,25,69,28,2,27,1,28,141,27,107,26,35,27,1,26,2,27,2,26,36,27,2,28,1,27,1,28,14,27,3,25,7,14,4,25,8,27,15,28,1,27,1,28,2,27,17,28,1,27,19,25,2,27,18,28,7,27,3,28,46,27,4,25,10,14,1,25,27,27,1,26,1,27,3,26,2,27,13,26,3,27,92,26,107,24,1,26,2,24,1,26,2,24,2,26,1,24,17,26,1,25,35,26,1,27,5,26,1,27,3,26,1,27,2,26,2,25,3,14,14,5,3,4,6,3,4,4,12,5,2,14,1,25,107,27,4,26,1,27,14,26,2,25,6,14,6,25,33,26,12,24,1,26,8,24,1,26,88,24,111,23,5,24,1,26,3,24,1,23,5,14,1,21,1,24,8,26,9,24,1,26,1,24,2,26,5,24,27,26,1,24,2,25,20,14,14,25,7,14,4,25,9,26,22,25,8,26,1,27,29,26,1,24,1,25,2,21,1,14,2,25,70,26,3,24,1,26,22,24,1,23,6,24,10,23,2,24,8,23,1,24,197,23,1,21,2,14,4,5,6,3,3,5,6,14,2,21,4,23,2,24,4,23,2,24,7,23,15,24,3,23,9,24,27,26,1,24,4,23,20,26,2,24,4,25,18,14,2,25,3,24,2,26,2,24,2,26,2,24,6,26,1,24,14,26,1,24,1,21,10,14,1,21,2,24,9,26,7,24,1,23,3,14,7,5,3,14,1,25,16,24,4,23,3,24,5,23,3,24,141,23,9,21,2,22,13,21,1,22,39,21,1,22,42,21,1,22,5,21,1,23,1,21,5,14,2,5,1,14,12,5,3,14,2,21,21,23,5,24,7,23,3,24,4,23,2,24,11,23,2,21,12,14,2,5,4,3,3,2,3,3,1,5,1,14,8,21,7,23,31,24,2,26,10,24,1,26,2,24,16,23,7,24,5,23,1,21,4,14,9,5,1,14,10,5,2,14,1,21,55,23,4,21,1,22,2,21,1,23,1,22,3,23,7,21,2,22,28,21,1,22,69,21,3,22,1,20,134,22,6,21,4,22,2,21,8,14,17,5,7,14,1,16,1,21,2,14,8,5,30,3,2,4,5,5,1,14,1,21,25,23,3,21,9,14,9,5,1,14,2,21,23,23,1,22,3,23,1,21,1,14,11,5,8,14,6,21,11,23,165,22,133,20,15,22,1,21,2,14,25,5,5,4,7,5,11,4,2,5,1,4,4,5,8,14,14,5,4,14,1,21,22,22,1,23,3,21,21,14,2,21,102,22,128,20,15,19,2,18,11,19,2,18,75,19,2,18,16,19,24,20,1,22,2,20,13,22,17,21,15,14,3,5,7,14,1,16,127,22,2,20,18,22,39,20,4,19,5,20,2,19,3,20,6,19,2,18,41,19,1,18,22,19,1,18,6,19,1,18,7,19,2,18,15,19,7,18,8,19,4,18,4,19,9,18,3,19,5,18,4,19,5,18,4,19,5,18,3,19,6,18,3,19,26,18,4,19,9,18,17,19,9,18,5,19,2,18,3,19,3,18,2,19,4,20,5,19,4,20,2,18,4,20,3,18,1,19,1,18,4,20,2,18,1,19,1,18,13,20,1,22,2,20,2,22,1,20,1,22,5,20,1,22,70,20,2,19,53,20,4,19,13,20,1,18,2,20,4,19,8,20,4,19,1,18,9,19,4,18,4,19,6,18,3,19,1,20,5,18,1,19,13,18,6,19,4,18,1,19,5,18,7,19,4,18,2,19,2,18,4,19,8,18,2,19,5,18,5,19,2,18,3,19,13,18,3,19,5,18,4,19,5,18,3,19,5,18,149,17,1,18,6,19,6,18,30,19,4,18,152,19,1,18,10,19,5,18,3,19,10,18,4,17,4,18,4,17,7,18,116,17,1,16,19,15,1,16,29,15,1,16,12,15,1,16,33,15,1,17,11,15,2,17,11,15,1,17,1,15,38,17,1,18,1,19,27,18,1,19,82,18,1,19,79,18,43,17,1,15,1,17,1,15,5,17,63,15,1,16,29,15,1,16,12,15,1,16,154,15,204,17,154,15,1,12,1,11,3,15,3,12,2,15,1,11,2,12,2,15,2,12,2,11,3,15,4,11,4,15,2,11,3,15,3,11,5,15,1,11,4,15,3,11,9,15,1,11,6,15,1,11,5,15,1,11,4,15,3,11,4,15,2,11,4,15,3,11,4,15,2,11,3,15,3,11,5,15,2,11,3,15,3,11,77,15,2,16,7,15,4,17,1,15,4,17,3,15,32,17,2,15,4,17,1,15,10,17,2,15,5,17,4,15,3,17,1,15,2,17,2,15,6,17,2,15,1,17,1,15,3,17,7,15,3,17,2,15,1,17,21,15,1,16,69,15,1,12,2,15,2,12,3,15,4,12,13,15,1,11,4,15,3,11,13,15,2,11,3,15,4,11,12,15,2,11,4,15,3,11,13,15,1,11,4,15,3,11,13,15,2,12,2,13,3,7,2,12,1,11,1,12,1,7,1,12,1,11,2,7,1,8,103,12,1,15,3,12,1,15,8,12,4,13,1,12,3,11,10,12,3,11,5,12,4,11,5,12,3,11,1,12,4,11,3,12,1,13,1,12,3,11,1,12,11,11,4,12,1,13,1,12,3,15,5,13,9,12,8,15,2,12,1,15,3,12,6,15,1,12,2,13,4,15,3,12,2,13,4,15,2,13,2,12,4,15,2,13,2,12,5,15,2,12,2,13,1,12,3,15,2,13,3,12,4,15,2,13,2,12,5,15,2,12,4,13,1,12,2,15,1,13,2,12,1,15,2,12,4,13,2,12,1,15,6,12,1,13,2,12,2,15,6,13,1,12,8,11,5,12,4,11,5,12,3,11,5,12,4,11,10,12,2,13,3,12,2,13,3,7,3,12,1,13,8,7,1,12,4,7,2,12,1,7,2,8,98,12,2,11,1,12,3,13,7,12,1,7,2,13,111,12,1,10,4,7,1,13,8,12,9,7,1,13,3,12,1,13,4,7,4,12,3,7,1,13,3,12,1,13,1,7,4,12,3,7,4,12,2,7,12,12,4,7,8,12,1,13,8,12,4,13,1,10,1,13,1,7,1,13,1,12,3,10,2,13,6,12,1,10,6,13,3,12,9,13,4,12,4,13,4,12,1,13,4,12,3,13,3,12,2,13,4,12,4,13,8,12,5,13,8,12,5,13,4,12,1,13,4,12,3,13,3,12,6,13,1,7,8,12,1,13,4,7,4,12,4,7,1,13,3,12,1,13,4,7,4,12,9,7,4,12,6,7,1,13,1,12,2,11,1,7,1,13,3,7,1,13,1,7,4,12,3,13,1,12,2,11,2,13,100,12,2,7,1,13,5,12,1,7,3,8,3,7,3,12,5,7,2,12,1,7,1,8,2,7,2,12,4,7,3,12,1,7,1,8,3,7,1,8,3,7,1,8,2,7,1,12,1,7,1,8,3,7,1,8,3,7,1,8,3,7,2,8,1,7,1,12,1,7,1,8,3,7,1,8,3,7,1,8,2,7,1,12,2,8,3,7,1,8,3,7,1,8,3,7,1,8,2,7,1,12,1,7,1,8,3,7,1,8,3,7,1,8,3,7,1,8,2,7,1,12,1,7,1,8,1,13,255,12,32,12,1,11,1,12,4,7,2,12,1,7,1,8,2,7,2,12,90,7,1,12,2,7,3,8,5,7,1,8,2,9,4,8,4,7,3,8,3,7,4,8,2,7,4,8,3,7,3,8,2,7,3,8,1,7,3,8,1,7,3,8,1,7,3,8,2,7,3,8,1,7,3,8,1,7,3,8,1,7,4,8,1,7,3,8,1,7,3,8,1,7,3,8,2,7,3,8,1,7,3,8,1,7,3,8,1,7,3,8,2,7,3,8,1,7,3,8,1,7,4,8,255,7,33,7,4,8,3,7,3,8,3,7,89,8,1,7,255,8,255,8,255,8,255,8,255,8,255,8,6,8};
+static const u16 SKY_DAY_PAL[256] = {0xFFFD,0xFFDA,0xFFB7,0xFF93,0xFF71,0xF770,0xFF50,0xDB8D,0xDB8D,0xD78D,0xDB6D,0xDB6D,0xDB6D,0xDB6D,0xE36D,0xDB6D,0xDB6D,0xDB6D,0xDB6D,0xDB6D,0xDB6C,0xDF6C,0xDB6C,0xDF4B,0xDF4B,0xE34B,0xDF4B,0xE32A,0xE329,0xE729,0xEB09,0xE308,0xE708,0xE707,0xE6E6,0xE6E6,0xE6E5,0xEAC4,0xE6C4,0xE6C4,0xEAC4,0xEAC4,0xEAC4,0xEAC3,0xEAA3,0xEAA3,0xEAA3,0xE6A3,0xEAA3,0xE6A3,0xE6A3,0xE6A3,0xE6A3,0xE6A2,0xE682,0xE682,0xE6A2,0xE682,0xE682,0xE682,0xE682,0xE682,0xE682,0xE682,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000};
+static const u8 SKY_NIGHT_RLE[15782] = {1,61,91,62,4,60,3,59,1,62,1,60,2,56,1,54,3,51,1,54,1,56,1,58,1,60,1,61,12,62,29,60,1,62,3,60,2,62,1,56,1,7,1,5,24,3,1,5,1,6,1,40,1,58,8,60,1,63,1,62,70,60,1,62,5,63,1,62,1,60,1,58,1,56,1,54,2,51,1,40,1,7,1,6,2,5,2,4,9,3,2,4,4,3,7,4,1,5,1,6,1,15,28,60,1,62,1,60,5,56,2,54,1,56,1,58,2,60,1,62,1,61,34,60,120,62,1,60,91,62,2,61,2,60,2,58,6,60,1,56,1,55,1,54,3,51,1,54,2,55,1,56,1,58,1,60,21,62,1,61,4,60,2,62,2,63,2,62,1,60,1,59,3,58,1,59,3,60,1,59,1,40,1,6,1,3,1,2,3,3,1,2,19,3,3,2,1,4,1,6,1,46,4,60,1,59,1,60,1,63,1,13,1,40,1,63,67,60,2,62,1,51,1,40,1,29,1,7,2,6,7,5,1,4,5,3,19,4,1,5,1,6,1,7,1,40,1,54,1,60,1,62,27,60,2,62,2,60,1,61,4,62,24,60,2,61,1,60,1,61,5,60,1,62,4,61,1,60,122,62,6,61,6,60,2,61,2,60,4,61,2,60,1,61,1,60,3,61,2,60,4,61,4,60,3,61,2,60,4,61,4,60,3,61,2,60,4,61,6,60,5,61,1,60,9,61,4,60,3,61,17,60,1,63,1,60,1,59,1,56,1,55,3,51,1,46,1,47,2,51,1,55,1,58,1,60,2,61,6,60,11,61,1,60,2,62,1,56,1,42,1,29,1,7,3,6,7,5,3,6,1,4,1,2,4,3,26,2,1,5,1,29,1,56,1,58,3,59,1,60,1,51,1,56,66,60,1,59,1,60,1,46,1,5,1,4,2,3,4,2,2,3,6,4,13,5,6,4,3,5,1,6,1,13,1,58,2,62,1,60,2,59,12,60,3,59,3,60,1,59,7,60,4,59,2,60,3,59,13,60,23,61,2,60,2,63,1,60,1,61,1,60,1,61,6,60,7,61,1,60,4,61,2,60,5,61,2,60,5,61,4,60,4,61,4,60,5,61,4,60,4,61,4,60,5,61,4,60,4,61,5,60,4,61,4,60,4,61,5,60,4,61,4,60,4,61,5,60,5,61,1,60,1,61,1,60,1,61,1,60,7,61,4,60,5,61,1,63,1,62,2,61,5,60,7,61,5,60,8,61,4,60,26,61,4,60,7,61,1,60,1,59,2,60,5,61,1,60,1,59,1,60,1,56,1,36,3,60,1,61,1,60,1,59,1,58,1,56,1,55,1,53,2,51,1,54,1,56,1,58,18,59,1,56,1,36,1,6,1,5,1,4,1,2,12,1,3,2,6,3,25,2,1,1,1,5,1,40,1,56,1,61,1,60,2,58,1,59,4,58,1,56,63,58,1,60,1,55,1,36,1,15,1,13,5,7,2,6,1,5,18,4,2,5,1,6,1,7,1,29,1,36,1,46,1,54,1,59,2,62,1,59,14,58,2,59,1,58,1,56,1,58,2,59,2,58,1,56,2,58,1,59,1,60,1,58,7,56,2,58,2,56,3,59,1,58,2,59,2,58,1,59,11,60,16,59,1,56,1,62,1,36,1,7,1,62,1,56,2,59,4,60,2,59,2,60,7,61,1,60,1,61,4,60,6,61,5,60,4,61,4,60,4,61,5,60,4,61,4,60,4,61,5,60,4,61,4,60,5,61,4,60,4,61,4,60,5,61,4,60,4,61,4,60,5,61,5,60,1,59,19,60,1,63,1,6,1,40,1,63,4,60,2,63,7,60,1,62,27,60,3,61,5,60,1,61,6,60,4,59,5,60,2,59,2,58,8,60,1,61,1,62,1,56,1,29,6,60,5,59,1,58,3,56,3,58,4,59,9,58,1,56,1,55,1,7,1,3,2,2,2,3,4,4,19,3,25,2,1,6,1,29,1,51,1,59,1,61,1,59,1,58,2,56,1,57,1,56,1,63,1,58,40,56,2,58,10,56,3,58,4,56,1,58,4,59,9,62,1,59,1,36,1,13,1,12,7,13,6,7,1,13,1,29,1,36,1,40,1,51,1,60,4,62,2,59,2,58,1,59,1,58,2,56,2,58,6,56,2,55,2,56,1,58,2,56,2,58,1,56,4,58,1,59,1,61,5,62,2,61,7,59,2,61,3,62,1,60,2,59,3,58,6,59,11,58,2,59,6,58,1,59,1,51,1,36,1,60,1,59,10,60,1,61,1,60,2,61,107,60,1,61,1,60,2,59,15,61,1,60,1,51,1,58,1,60,3,61,1,62,1,46,1,51,1,62,4,61,1,60,1,63,1,6,1,40,1,63,1,60,24,61,2,59,2,61,1,60,1,61,2,59,5,61,2,59,2,61,2,59,5,61,2,59,1,62,1,63,10,61,1,62,1,63,5,61,5,58,5,59,4,58,12,59,1,56,1,55,1,7,22,4,8,3,3,2,2,3,18,2,1,1,1,3,1,4,1,6,1,12,1,42,1,51,1,56,2,59,1,62,1,6,1,51,1,60,50,56,4,58,1,56,2,58,1,56,2,58,2,59,3,58,8,56,1,60,1,62,2,60,1,61,1,60,1,59,4,60,2,61,1,60,4,62,1,60,1,58,1,55,2,51,2,46,2,47,6,51,1,47,6,46,1,47,2,51,3,54,4,56,2,59,1,61,2,62,1,59,1,56,1,47,1,40,1,29,2,7,3,6,6,5,4,6,1,7,1,15,1,36,1,46,1,54,1,59,2,62,1,60,1,61,3,59,3,58,7,59,1,61,1,59,2,61,7,59,1,62,1,63,2,59,11,58,2,59,3,61,1,59,5,61,1,59,2,61,2,59,92,61,2,59,1,61,4,59,1,61,2,59,2,61,2,59,2,61,2,59,3,61,1,59,1,62,2,61,3,59,1,62,1,36,1,40,1,62,1,59,1,61,1,59,3,61,1,56,1,59,2,61,2,59,2,61,2,59,3,61,1,59,3,61,1,59,3,61,2,59,2,61,2,59,1,61,3,59,3,61,2,59,2,61,2,59,1,61,2,59,4,58,4,59,2,58,1,62,1,40,1,13,1,62,1,58,6,59,1,58,1,59,1,61,3,59,3,61,10,59,3,58,1,59,1,61,4,59,6,61,1,59,1,58,1,55,1,54,1,15,1,6,1,5,41,4,6,3,5,2,2,1,1,2,4,5,3,6,1,29,1,47,1,58,1,60,1,59,2,55,1,56,2,58,5,59,1,58,5,55,7,56,1,55,1,54,1,55,9,56,1,58,2,56,1,57,2,56,1,55,1,56,4,55,4,54,3,55,1,54,1,53,8,51,1,47,5,46,1,42,3,46,1,47,2,51,2,53,2,51,2,54,3,53,1,51,2,46,1,40,3,36,1,39,2,40,1,42,5,46,1,47,5,51,1,54,1,55,1,56,1,55,1,58,1,56,1,58,2,56,1,58,1,59,1,60,1,61,1,51,1,40,1,13,2,6,1,5,1,4,1,3,1,2,16,1,1,2,1,3,1,4,1,5,2,6,1,7,1,36,1,51,7,59,1,61,5,62,1,61,4,59,1,58,8,59,2,58,12,59,3,61,2,59,7,61,2,59,93,61,1,57,1,58,1,62,1,59,1,58,1,57,3,58,1,57,2,58,1,59,1,58,1,59,1,58,1,59,2,58,1,59,3,58,1,59,1,58,1,59,2,58,1,62,1,61,1,58,3,59,2,58,3,59,1,58,1,59,1,58,1,59,1,58,1,56,1,58,1,59,2,58,2,59,2,58,1,59,1,58,1,59,1,58,1,59,1,58,1,59,1,58,1,59,1,58,1,59,2,58,1,59,3,58,1,59,1,58,1,59,1,58,1,59,5,58,1,55,3,56,4,57,2,56,1,59,1,40,1,36,1,59,1,56,6,57,3,58,1,59,1,58,1,59,11,58,1,57,5,56,1,57,4,56,8,57,2,56,1,58,1,56,1,46,1,29,1,7,1,6,2,5,49,4,1,3,1,2,5,1,2,2,1,4,1,6,1,13,1,46,1,56,1,58,1,54,1,47,1,40,2,36,1,29,1,36,1,40,1,46,1,57,1,59,1,58,2,54,1,55,13,54,3,55,3,56,2,58,1,55,2,54,2,55,2,54,2,55,1,54,1,53,4,54,2,53,5,51,2,47,3,51,2,47,3,46,2,42,7,40,1,42,5,40,2,42,1,40,2,42,3,46,1,47,2,51,4,54,7,55,2,54,1,55,1,56,1,54,1,55,2,54,1,58,1,59,1,55,1,40,1,7,1,6,1,5,1,3,1,2,4,1,20,2,5,1,1,3,1,4,1,6,1,7,1,36,1,51,2,58,1,55,1,53,1,51,1,47,3,51,1,53,1,59,1,61,1,58,2,57,1,58,5,56,1,57,4,56,7,58,6,59,3,58,101,59,2,58,1,55,1,6,1,51,1,58,1,57,4,58,18,59,2,58,14,59,1,63,30,59,1,58,1,56,1,55,1,56,1,55,1,57,9,59,1,58,1,61,1,62,1,58,7,59,1,57,1,56,1,55,1,56,1,57,4,59,25,55,5,54,1,55,1,57,2,59,1,58,1,51,1,42,1,36,1,13,1,7,2,6,4,5,41,4,1,3,6,2,3,1,1,2,1,5,1,6,2,5,1,4,1,3,4,2,1,3,1,4,1,5,1,7,1,40,1,54,1,58,1,54,16,53,7,54,1,53,1,54,1,53,19,54,2,55,3,54,1,53,1,51,2,46,9,40,1,42,4,46,1,47,1,51,2,53,4,54,2,55,1,54,1,55,3,54,2,53,3,51,2,54,2,53,2,54,2,55,1,58,1,56,1,42,1,7,1,5,1,4,4,1,30,2,4,1,1,3,1,5,2,6,2,5,5,4,2,5,1,6,1,39,1,53,1,54,17,55,2,59,3,58,2,59,1,58,1,56,1,58,23,59,2,58,77,59,2,58,1,51,1,58,28,59,2,58,8,59,1,61,1,51,1,7,1,58,17,59,15,55,3,54,3,56,8,55,1,54,13,55,1,57,3,59,7,58,2,59,2,58,1,55,1,54,1,55,1,59,2,58,4,55,1,58,4,55,9,54,1,55,1,57,1,58,3,59,1,57,1,54,1,47,1,46,1,40,2,36,1,15,1,7,1,6,1,5,34,4,4,3,10,2,3,1,7,2,1,1,1,2,1,3,1,5,1,13,1,51,1,53,41,51,2,53,3,54,2,53,3,51,1,47,5,46,2,47,2,51,1,52,2,53,3,54,2,53,3,54,5,51,1,53,3,54,1,51,1,53,1,55,1,59,1,61,1,59,2,57,1,56,1,57,1,59,1,61,1,59,1,51,1,15,1,6,1,4,3,1,39,2,13,1,1,4,1,15,1,51,1,55,1,59,7,55,1,57,1,58,3,59,3,58,4,59,1,58,3,59,1,58,23,59,1,58,2,62,1,58,41,59,1,58,34,59,2,55,1,59,4,57,3,55,1,57,2,55,1,57,2,55,4,57,3,55,1,57,1,55,1,57,3,55,2,57,1,55,2,59,8,55,1,57,1,53,1,13,1,7,1,54,1,56,6,55,5,57,2,55,1,57,5,55,1,54,24,55,1,54,14,55,7,57,8,55,2,54,6,55,5,54,1,55,5,54,7,53,2,51,1,52,1,53,3,54,1,55,1,46,1,7,1,6,1,5,1,4,5,3,52,4,5,3,1,2,1,6,14,51,28,47,3,51,1,53,6,54,7,53,2,51,1,53,21,51,1,55,1,47,1,36,1,7,2,6,3,5,4,6,1,5,1,2,2,1,19,2,10,1,13,2,3,3,1,2,8,3,1,4,1,6,1,36,7,54,12,55,1,57,1,56,2,55,1,57,3,55,22,57,1,55,1,60,2,7,1,60,1,55,39,57,1,55,1,61,1,57,1,55,31,57,1,55,26,57,1,59,1,61,2,57,1,55,1,61,1,47,1,40,1,59,8,57,1,59,1,62,1,59,21,57,1,61,1,59,48,57,2,54,1,55,2,57,2,55,12,54,5,53,3,51,10,53,2,54,1,36,1,5,1,4,10,3,49,4,1,5,2,6,1,7,1,15,1,40,1,54,1,51,13,47,30,46,5,47,4,51,13,47,7,46,6,47,2,51,1,54,1,46,1,6,1,5,1,2,11,1,5,2,19,1,7,2,7,3,2,4,1,3,13,4,1,5,1,6,1,7,1,36,2,55,1,54,1,55,8,54,1,55,1,57,3,54,35,57,1,59,2,46,1,59,40,57,1,59,1,40,1,51,1,59,32,57,1,55,25,57,1,51,1,36,3,57,1,53,1,5,1,29,1,59,1,54,1,57,1,55,1,59,2,57,6,55,3,57,2,55,2,57,2,55,2,57,2,55,3,57,2,55,1,57,1,59,1,36,1,46,1,59,1,54,2,55,5,57,4,55,5,57,20,55,11,57,2,54,2,55,2,54,2,53,2,54,4,53,10,54,1,53,1,51,2,53,2,54,2,53,5,52,3,54,1,46,1,39,1,29,1,12,1,7,3,6,3,5,5,4,9,3,31,4,2,3,2,2,1,5,1,36,1,59,1,57,1,54,1,51,66,46,1,47,1,52,1,53,2,54,2,55,3,53,1,51,2,47,2,46,1,40,1,29,1,5,7,1,14,2,7,1,5,2,5,3,24,4,3,3,1,4,1,6,1,29,1,42,1,54,1,57,1,55,4,54,1,57,1,54,2,53,1,54,1,55,5,57,2,54,29,57,1,59,6,57,2,59,2,57,2,55,36,57,1,55,1,61,1,6,1,36,1,61,1,55,31,57,4,55,1,54,20,55,1,57,1,46,1,13,1,57,2,55,1,51,1,36,1,61,1,53,1,54,1,55,1,54,1,40,1,53,1,55,2,54,1,53,2,54,1,55,3,54,1,55,2,54,1,55,2,54,1,53,1,55,1,54,1,55,1,53,2,54,1,55,2,54,1,61,1,6,1,15,1,59,1,55,1,57,2,54,3,55,3,54,1,55,1,54,4,55,2,54,2,55,3,54,1,55,3,54,1,55,10,54,3,55,5,53,1,52,3,53,1,52,1,51,2,52,1,51,2,47,2,46,3,47,2,51,3,52,1,51,2,52,8,51,2,47,3,51,2,47,2,46,1,47,1,51,2,53,1,54,1,55,2,54,2,51,1,47,1,40,2,39,1,36,1,29,1,15,1,13,1,12,5,7,1,6,1,5,3,4,6,3,24,4,2,5,1,6,1,40,1,47,1,43,1,42,1,43,17,46,32,42,8,46,1,43,1,42,1,43,1,46,1,47,1,52,2,53,1,46,1,40,1,29,1,12,1,7,2,6,7,5,3,4,1,3,1,1,25,2,4,3,26,4,5,3,1,4,2,5,1,6,1,7,1,36,1,47,1,55,1,53,6,51,12,52,6,53,13,55,1,54,8,55,1,54,1,55,1,53,1,47,4,55,1,54,5,55,1,54,1,53,1,54,36,55,1,54,1,62,1,57,33,55,2,53,23,54,1,53,1,55,1,59,1,53,1,54,1,53,1,55,1,59,1,54,3,55,1,53,1,7,1,51,1,55,1,54,2,55,3,54,2,55,2,54,2,55,2,54,2,55,3,54,1,55,3,54,1,53,2,52,1,61,1,55,1,57,1,6,1,29,1,57,5,52,4,53,4,52,4,53,21,54,1,55,1,54,3,55,1,54,3,55,1,54,5,53,2,52,1,46,1,43,1,46,6,42,4,46,3,47,3,51,2,47,6,51,5,47,7,46,2,47,3,51,2,52,5,53,3,54,1,47,1,40,1,36,1,15,3,7,3,6,1,5,20,3,1,5,1,12,1,36,1,43,1,52,1,54,1,46,1,42,1,46,19,43,32,42,5,43,3,42,1,47,2,52,1,46,1,36,1,7,1,6,2,5,1,3,1,2,2,1,3,0,10,1,19,2,4,3,26,4,5,3,2,4,2,5,1,6,1,7,1,12,1,36,1,43,1,52,1,55,1,57,1,54,1,51,1,47,5,51,3,52,3,51,1,52,3,53,2,52,1,53,1,54,2,53,3,54,1,55,18,54,1,53,3,54,1,53,1,57,1,40,1,7,1,57,1,53,47,54,1,55,1,53,1,54,1,55,32,54,27,55,1,54,4,55,2,54,4,55,1,61,25,55,3,53,1,51,1,52,1,54,1,47,1,51,25,53,1,52,1,59,1,6,1,13,1,59,4,53,1,54,4,55,15,53,2,54,2,51,3,47,2,46,2,42,7,40,1,43,1,46,2,47,4,51,4,47,16,46,10,43,1,46,2,47,1,51,4,52,1,53,1,52,1,40,1,13,2,7,8,6,1,5,6,6,1,7,1,13,1,40,1,52,1,47,1,46,1,42,1,40,3,42,19,40,6,42,22,40,4,42,1,40,1,42,3,40,1,46,1,52,1,51,1,36,1,7,1,6,1,4,1,2,1,1,2,0,17,1,15,2,5,3,20,4,8,3,2,4,2,5,2,6,1,7,1,29,1,39,1,43,1,49,1,54,1,55,1,54,1,53,1,51,14,47,3,51,1,52,3,53,2,52,8,53,25,55,1,59,85,55,31,54,1,53,1,54,1,59,4,54,2,53,7,54,23,53,1,54,18,53,1,52,16,47,1,51,4,54,13,52,10,51,3,52,1,51,2,47,5,46,2,42,1,43,5,46,1,47,4,46,6,47,10,46,7,43,11,42,1,46,1,49,2,51,6,52,6,51,1,49,1,51,2,52,1,47,1,46,12,42,50,40,1,46,1,47,1,36,1,6,1,5,1,2,1,1,1,0,12,1,6,2,22,3,3,4,4,3,5,4,4,3,2,2,3,3,2,4,2,5,3,6,1,7,1,13,1,29,1,40,1,43,1,47,2,52,2,53,1,52,1,49,2,47,4,46,4,47,1,46,4,47,1,49,1,47,3,49,7,51,1,47,5,51,4,52,24,54,2,53,85,54,32,53,1,52,1,29,16,53,9,52,2,51,46,52,4,53,8,49,4,51,1,49,16,47,1,49,2,47,2,46,2,47,4,46,1,44,6,46,17,47,4,46,2,43,1,42,1,43,12,42,1,40,1,42,78,40,1,46,1,36,1,6,1,2,1,0,4,1,1,2,1,1,5,2,9,3,21,4,2,3,10,4,2,3,1,2,1,4,2,5,3,6,2,7,1,13,1,33,1,39,1,43,1,47,3,49,1,51,1,49,1,47,2,46,1,43,1,42,3,43,3,46,6,43,6,46,1,47,7,46,12,47,4,49,77,53,1,52,33,53,31,52,1,54,1,46,1,6,1,51,1,53,9,52,2,47,11,49,1,47,1,49,1,59,1,49,2,47,2,49,3,47,20,49,1,52,1,54,20,49,4,51,3,47,5,46,1,49,1,51,1,52,1,49,6,47,2,46,1,43,2,42,7,40,3,42,1,43,7,46,1,43,8,46,2,43,2,46,5,43,11,46,2,43,2,42,5,43,2,42,6,43,4,42,29,40,39,39,1,46,1,7,1,2,1,0,2,1,3,2,4,3,7,4,10,3,7,2,18,3,3,2,1,3,1,4,1,5,1,6,1,29,1,42,1,46,1,47,2,51,1,49,2,47,1,46,2,43,1,42,4,40,5,42,3,43,3,42,1,43,1,47,1,49,1,51,1,52,1,49,2,47,1,46,3,43,1,46,1,49,1,51,4,49,5,46,9,47,1,51,1,49,2,51,76,52,1,54,1,59,5,52,2,53,26,52,1,49,31,52,1,53,1,61,9,52,1,51,1,49,1,48,4,49,2,47,1,46,1,47,3,49,1,47,1,49,1,40,1,7,1,49,2,47,5,49,19,47,1,49,1,40,1,36,1,49,14,47,1,48,4,49,1,46,1,47,1,49,1,52,1,51,1,49,7,47,6,46,3,43,3,42,2,40,1,39,4,36,4,29,2,36,1,39,1,40,3,42,1,40,4,42,1,43,5,42,25,40,9,42,1,40,4,42,2,43,1,42,11,40,3,39,9,40,13,39,31,36,1,40,1,13,1,6,1,5,1,4,2,3,15,2,3,3,4,4,3,5,4,6,2,5,4,4,1,5,1,4,4,3,4,4,4,5,1,6,1,7,1,12,1,33,1,42,1,47,1,46,3,40,1,39,2,40,1,41,11,40,3,42,3,40,1,43,1,47,1,49,1,43,1,29,1,7,2,6,10,5,2,6,1,7,1,29,1,40,2,49,3,47,1,46,1,45,7,46,5,47,1,49,72,52,1,53,1,42,1,15,1,54,4,52,1,46,1,51,26,52,5,49,27,52,1,49,1,47,9,52,5,49,2,52,1,49,1,52,2,49,2,52,2,49,1,52,1,40,1,6,1,52,3,49,3,52,20,49,1,53,1,40,1,7,1,54,30,49,1,48,1,45,8,46,1,43,5,46,1,43,1,42,1,40,3,39,1,37,13,36,2,39,5,40,6,42,17,40,3,39,1,41,7,40,2,41,8,40,4,41,5,40,57,39,1,42,1,46,1,42,1,39,1,29,1,13,3,7,10,6,3,7,1,13,1,15,1,29,2,36,1,37,1,40,1,42,1,43,2,46,1,44,1,46,1,43,1,40,3,36,2,39,1,33,1,29,1,26,2,15,2,29,1,36,1,37,1,40,1,42,1,43,2,46,1,44,1,43,1,42,1,40,1,39,15,40,4,42,4,40,1,43,1,47,1,36,1,7,1,6,1,4,1,2,1,1,14,0,2,1,1,4,1,5,1,7,1,36,1,40,1,46,1,47,1,49,5,52,1,49,2,46,1,45,1,47,3,49,71,52,1,49,1,55,1,36,1,6,1,55,1,49,1,52,1,49,1,54,1,7,1,40,1,53,1,49,24,52,1,47,49,49,1,52,1,5,1,40,1,53,5,49,1,52,1,59,28,49,1,52,1,55,20,49,3,46,5,47,4,46,1,44,8,43,1,42,3,43,1,44,1,45,2,46,5,44,1,42,4,43,1,42,2,43,1,42,1,40,1,41,1,40,1,39,1,37,7,36,2,39,1,41,2,40,3,42,2,40,3,41,17,39,2,37,3,39,1,37,2,36,3,37,72,36,1,39,4,40,11,42,1,40,1,42,2,40,5,39,7,36,6,39,8,40,1,41,1,40,4,39,1,37,5,39,2,40,2,39,9,40,2,39,4,40,1,42,1,43,1,47,1,33,1,6,1,3,1,1,3,0,16,1,3,0,1,1,1,3,1,4,4,5,2,6,1,7,1,8,1,33,1,42,1,47,1,48,8,49,1,47,67,49,1,48,1,53,1,59,1,48,4,49,1,52,30,49,1,47,47,49,1,46,8,49,1,47,29,49,1,47,20,49,1,46,2,44,1,49,3,47,1,48,8,44,5,43,8,42,2,43,2,44,1,43,6,42,2,43,3,42,3,40,1,41,11,39,2,41,3,42,2,40,1,41,4,40,3,41,8,39,4,37,3,39,4,37,83,36,3,33,1,36,2,33,17,36,1,37,3,36,2,37,7,36,17,39,4,41,2,39,1,40,2,43,2,45,1,42,1,40,1,41,1,40,1,39,1,13,1,6,1,3,2,0,24,1,9,0,1,1,1,2,1,4,1,5,1,12,1,40,1,43,3,48,1,46,2,48,1,46,1,47,67,49,1,47,1,46,5,49,1,47,78,49,1,50,50,49,1,48,2,47,2,44,4,45,1,43,3,44,1,45,1,44,3,43,1,44,2,45,1,44,2,42,1,43,1,44,2,47,6,49,1,48,1,44,2,42,3,41,2,40,4,42,2,43,1,44,1,43,5,42,1,45,3,42,5,40,2,42,5,40,3,42,1,40,1,42,3,40,2,41,2,40,4,41,4,39,11,37,16,36,8,33,58,36,4,33,29,36,13,37,9,39,2,37,1,39,1,42,1,43,1,39,1,13,2,6,2,5,2,4,2,3,1,1,2,0,6,1,4,0,14,1,11,2,4,1,1,2,1,7,1,41,1,42,1,44,1,43,5,45,37,49,1,52,1,50,63,49,7,48,3,45,1,48,2,45,1,48,2,45,4,48,3,45,1,48,2,45,2,48,2,45,2,48,2,45,2,48,3,45,2,48,2,45,2,48,2,45,1,49,1,48,2,45,3,48,2,45,2,48,2,45,2,48,2,45,2,48,4,45,25,48,3,45,5,43,3,42,1,43,1,44,3,45,4,44,8,45,1,44,1,48,1,49,1,43,1,39,1,29,1,12,1,7,4,6,2,7,1,8,1,29,1,41,1,48,1,47,1,45,1,43,4,41,2,40,3,41,1,40,1,41,1,40,1,42,1,40,1,6,1,40,1,43,1,42,2,40,3,42,1,40,2,41,3,40,4,41,2,40,3,41,6,39,2,37,1,36,5,37,13,36,3,33,10,36,72,33,8,36,1,33,17,36,15,37,1,36,1,37,2,36,1,37,1,39,1,41,1,40,1,42,1,39,1,7,1,5,1,3,1,1,9,0,12,1,12,2,11,3,3,2,1,1,2,2,1,4,1,7,1,41,1,42,1,45,2,44,6,45,1,44,34,45,1,36,1,43,1,48,54,45,1,43,7,45,1,43,2,45,1,42,1,43,2,45,3,43,1,45,1,43,2,45,2,43,4,45,3,43,1,45,1,43,3,45,1,43,3,45,1,43,3,45,2,43,3,45,1,43,3,45,1,50,1,36,1,6,1,50,1,43,4,45,1,43,3,45,1,43,3,45,1,43,3,45,4,43,25,45,8,43,3,45,2,43,2,44,1,43,11,42,1,43,1,41,1,13,1,6,1,5,1,3,2,1,7,0,1,1,1,2,1,4,1,5,1,6,1,15,1,39,2,41,3,39,1,41,1,42,1,44,1,42,1,41,4,39,1,36,1,39,2,41,2,39,2,41,11,39,2,37,4,36,9,33,4,36,16,33,98,29,23,33,1,29,1,33,1,37,1,41,2,42,1,41,1,36,1,13,1,7,1,6,1,4,6,0,10,1,8,2,6,3,1,2,1,3,4,2,6,3,3,2,2,1,2,2,1,4,1,5,2,6,1,7,1,37,2,42,5,43,1,44,1,43,3,44,3,43,2,42,4,44,3,43,1,44,1,43,2,44,2,43,16,44,1,48,1,5,1,36,1,48,1,43,51,44,1,45,1,43,1,52,1,48,1,43,1,45,3,44,1,43,1,42,2,43,1,42,42,45,1,44,1,42,8,45,2,50,54,45,1,49,1,50,5,48,1,45,1,43,1,37,1,6,1,5,1,1,17,0,1,1,2,4,4,3,1,4,1,5,1,6,1,7,1,33,2,42,2,43,1,45,2,43,1,44,2,42,2,41,1,37,1,33,9,36,17,33,3,36,2,37,1,36,1,37,1,36,4,37,4,36,8,33,93,29,7,33,2,29,11,33,1,29,1,37,2,41,1,29,1,7,1,6,1,5,1,4,1,2,1,1,4,0,7,1,9,2,1,3,3,2,1,3,4,2,12,3,2,2,1,1,1,3,1,4,3,5,1,6,1,7,1,12,1,33,1,41,1,45,1,49,1,48,2,45,2,43,1,44,1,43,1,44,7,45,4,43,30,45,1,54,1,48,54,45,1,50,1,6,1,36,1,50,2,45,2,43,1,45,1,41,1,42,1,44,1,43,2,42,1,44,2,42,38,44,1,45,7,44,1,45,2,36,1,45,5,44,1,43,43,44,2,42,1,43,1,36,1,7,2,6,4,5,1,6,1,5,1,4,31,0,1,3,8,5,2,6,1,7,1,15,1,37,2,41,1,37,2,33,1,29,1,30,1,33,1,29,1,30,2,33,21,29,2,33,3,36,1,37,1,36,3,37,2,36,1,37,5,36,2,33,11,29,2,26,1,29,13,26,13,29,26,26,9,29,2,30,33,29,1,33,1,41,1,33,1,6,1,5,1,2,1,1,3,0,3,1,13,2,1,3,1,2,1,3,2,2,14,3,4,2,3,1,1,2,1,3,1,5,1,6,1,8,1,33,1,39,1,41,1,43,2,45,1,42,3,41,4,42,3,43,43,44,1,42,55,44,1,45,1,36,1,42,1,45,1,44,1,42,2,50,2,42,3,43,1,42,1,50,1,5,1,7,1,50,1,42,44,43,1,42,1,52,1,6,1,7,1,52,1,42,4,43,1,50,1,45,33,43,2,42,6,43,1,42,1,39,1,29,1,6,1,4,1,1,52,0,1,1,1,4,1,6,1,7,1,36,1,41,2,39,1,37,1,33,1,30,2,29,5,30,19,29,2,30,1,33,1,30,3,33,3,36,1,37,2,36,1,33,2,36,10,33,2,30,2,33,18,29,1,30,2,33,6,29,17,26,8,29,2,30,5,33,2,30,2,33,2,30,33,29,1,39,1,7,1,2,3,0,9,1,3,2,1,3,2,4,10,2,13,1,2,2,1,3,1,4,2,5,2,6,1,7,1,29,1,41,1,44,1,42,9,41,1,42,2,41,1,42,1,41,8,42,1,43,1,42,1,43,5,42,1,44,1,43,1,42,1,43,5,42,1,43,4,42,1,41,2,42,2,43,1,42,1,43,5,42,1,43,2,42,1,43,1,42,1,41,2,42,2,43,1,42,1,43,5,42,2,43,1,42,1,43,1,42,1,41,2,42,2,43,1,42,1,43,5,42,2,43,1,42,2,43,3,42,4,43,5,42,2,43,1,42,1,43,4,42,2,43,1,45,1,44,1,42,1,41,1,50,2,7,1,50,1,42,4,43,1,42,2,41,1,42,2,43,2,42,3,43,1,42,7,43,2,42,3,43,1,42,26,41,1,50,1,45,6,41,1,7,1,36,1,42,40,41,1,39,1,37,1,6,11,1,48,0,1,4,2,6,1,7,1,8,1,29,2,39,1,37,2,30,3,33,8,30,1,29,2,30,16,29,1,30,4,33,2,36,1,37,1,36,2,33,1,29,4,30,12,29,1,30,1,29,2,30,10,33,1,36,2,30,3,29,1,30,6,29,4,30,3,29,1,30,3,29,2,30,2,33,6,30,4,33,1,30,6,29,6,26,15,29,2,26,1,15,1,26,7,29,1,38,1,44,1,7,7,5,4,6,3,7,1,13,1,15,1,33,1,7,1,3,4,1,3,2,1,3,2,4,4,5,9,6,1,7,1,12,1,15,1,30,1,37,1,41,1,42,1,45,1,43,2,41,1,39,8,41,6,42,26,41,1,42,81,41,1,42,2,29,1,42,37,41,2,39,5,41,3,39,9,41,1,39,6,41,1,42,1,6,1,29,1,42,37,41,3,39,1,41,1,39,1,13,1,6,1,5,1,4,2,3,1,2,7,1,6,2,17,1,28,0,1,2,1,4,1,6,1,7,1,37,1,33,3,29,1,30,16,33,3,30,2,33,5,30,1,29,1,30,3,33,4,36,1,37,1,36,1,38,3,33,3,30,2,29,3,26,6,15,1,29,1,26,2,29,3,30,5,33,1,29,2,30,1,33,1,30,1,33,1,36,4,33,7,30,13,29,4,26,4,29,5,26,22,15,1,29,1,37,2,39,1,37,1,36,2,33,1,36,1,33,1,37,1,33,1,8,1,6,1,5,1,4,3,3,1,4,1,5,5,6,5,5,1,6,1,7,3,6,4,7,1,12,1,15,1,29,1,37,1,39,3,41,1,42,11,41,1,39,3,37,2,38,4,39,1,38,9,39,112,41,2,42,35,41,3,39,1,38,5,39,1,38,4,37,12,39,4,41,1,45,1,41,1,39,2,41,1,39,10,41,1,39,29,41,1,42,1,41,1,36,1,26,1,13,2,7,1,6,2,5,1,4,1,3,1,2,6,1,20,2,6,1,22,0,1,1,1,5,1,29,1,37,1,30,2,29,2,26,1,29,5,30,6,33,1,35,1,33,1,38,3,33,4,30,3,33,2,36,1,33,8,30,13,29,2,26,2,15,1,27,5,26,13,29,1,30,1,33,5,30,8,29,6,26,18,15,8,13,6,15,3,26,1,29,1,33,1,39,1,26,1,7,1,6,1,5,1,4,5,3,1,4,1,3,17,0,1,2,1,4,1,5,1,12,1,42,1,41,3,39,2,38,2,37,1,35,1,33,6,30,2,33,2,30,4,33,1,36,3,38,1,37,1,38,3,37,1,38,13,39,5,41,2,39,34,41,3,39,3,41,5,39,3,41,4,39,5,41,3,39,12,41,1,39,1,41,3,39,4,41,3,39,5,41,1,39,2,41,1,39,8,41,4,39,24,41,5,39,2,41,5,39,1,38,1,36,1,38,1,36,1,35,4,36,2,38,2,37,2,36,1,37,1,38,13,39,1,38,3,39,1,41,4,39,2,41,2,39,7,41,1,39,5,41,1,39,2,41,1,39,11,41,7,39,7,41,1,39,1,35,1,26,1,8,1,7,2,6,2,5,1,3,4,1,15,2,2,1,2,2,14,1,13,0,1,5,1,8,1,12,1,13,1,29,2,38,1,30,1,26,1,15,1,26,2,15,3,26,5,15,1,26,3,15,1,26,1,15,15,26,1,15,5,26,1,15,1,26,1,27,4,26,1,15,1,26,1,38,2,39,1,38,3,33,2,38,1,33,1,26,5,15,1,26,1,15,4,26,1,15,44,13,4,15,2,26,2,29,4,30,1,7,1,5,1,1,12,0,9,1,1,2,2,5,2,6,1,7,1,12,1,29,1,39,1,41,1,33,2,29,1,27,7,29,7,30,5,33,1,36,4,33,1,36,1,38,3,37,1,38,1,37,2,39,2,38,19,39,8,41,2,39,17,41,84,39,1,41,2,39,4,41,4,39,3,41,1,39,5,41,3,39,1,38,3,37,1,35,4,30,7,33,1,35,1,36,3,33,1,35,2,37,2,39,1,37,1,38,1,37,1,38,1,37,3,38,1,37,1,38,6,39,2,37,4,39,3,41,1,39,3,41,2,39,7,41,1,39,8,41,15,39,2,38,2,37,1,38,1,39,4,41,1,37,1,15,1,7,1,6,1,5,1,4,1,2,8,1,16,2,1,1,4,2,12,1,6,0,2,1,1,2,1,4,1,6,1,7,1,27,1,36,1,26,40,13,2,12,1,13,1,15,1,30,1,26,1,6,2,5,4,3,1,5,1,6,1,7,1,29,1,33,3,30,3,33,1,27,1,15,2,13,1,15,1,26,2,30,1,26,3,13,28,12,1,8,8,12,3,13,2,15,3,26,2,29,1,27,1,33,1,8,3,6,1,7,3,6,1,4,1,2,1,1,1,3,1,4,2,5,4,4,2,5,2,6,1,7,1,12,1,36,1,37,2,38,1,33,1,30,1,26,2,15,5,26,4,27,9,29,4,30,9,33,4,38,1,36,6,38,1,35,1,38,5,39,1,37,1,38,1,37,1,39,3,41,2,39,8,41,2,39,5,41,5,39,4,41,11,39,1,38,4,39,1,38,3,39,1,38,3,39,1,38,12,39,1,38,8,39,1,38,1,39,2,38,4,39,2,38,1,39,2,38,12,39,1,38,7,39,2,38,24,39,2,38,4,39,1,38,2,35,1,33,2,29,2,30,13,29,1,32,2,33,1,35,2,38,1,35,1,38,1,35,1,38,3,35,1,33,1,35,3,38,3,33,1,35,4,38,24,39,1,38,2,39,2,38,8,39,1,38,1,39,2,38,4,37,3,38,1,37,2,38,3,39,1,38,1,30,1,8,1,7,1,6,2,5,2,4,2,2,26,1,5,2,6,1,8,0,1,2,1,6,1,15,1,26,4,13,4,15,2,13,28,12,1,13,2,30,1,15,1,12,1,6,1,2,10,0,1,4,1,5,3,4,1,5,1,6,1,5,1,3,1,2,2,1,1,2,1,3,1,4,1,5,1,6,3,7,1,12,2,13,1,12,5,8,2,12,7,8,2,12,1,13,1,15,1,26,1,27,9,30,1,33,3,30,1,27,3,26,3,15,4,26,1,27,1,33,3,38,4,33,1,30,1,12,1,7,1,12,1,27,2,30,1,29,2,27,1,30,1,35,1,38,1,35,1,38,1,35,1,30,1,15,4,13,5,15,8,26,10,27,3,29,9,30,6,33,1,35,2,33,1,35,1,38,2,35,2,38,1,37,1,38,1,39,3,38,1,39,2,38,7,39,1,38,19,39,2,38,1,37,1,38,1,37,3,38,17,37,5,38,34,37,18,38,1,39,1,38,1,39,8,38,11,39,1,38,1,39,5,38,1,35,2,33,5,30,1,27,4,26,8,27,2,30,1,32,3,33,3,32,1,33,2,32,2,33,2,35,3,33,3,30,3,33,1,35,12,39,1,38,4,39,16,38,4,39,3,38,2,35,1,30,1,27,1,15,3,12,1,15,1,27,2,30,1,33,2,30,1,35,4,39,1,38,1,35,1,27,1,12,3,7,2,6,4,5,9,4,2,5,1,4,1,3,2,2,18,1,6,0,1,6,1,39,1,30,1,26,1,15,1,8,5,7,1,13,2,30,1,29,1,26,1,15,18,12,4,8,1,13,1,7,1,5,1,4,1,1,30,0,2,1,1,2,1,3,1,6,1,13,10,12,1,13,1,15,1,26,2,27,1,15,1,12,1,7,4,6,9,5,3,6,2,7,1,12,1,26,1,30,2,33,1,29,1,26,4,15,2,13,2,15,4,13,2,15,15,13,9,15,3,26,3,15,5,26,1,15,1,26,2,27,1,26,5,27,4,30,2,29,7,30,7,33,1,35,3,33,1,35,4,38,3,35,3,38,4,39,3,38,1,39,5,38,8,39,6,38,1,39,78,38,2,39,11,38,2,39,2,38,4,39,2,38,2,39,4,38,2,33,3,32,5,30,12,27,4,30,5,32,3,30,4,33,2,30,2,32,2,30,4,35,17,38,1,35,2,33,1,32,1,33,1,32,2,33,2,35,3,33,2,35,1,33,2,30,2,33,2,38,1,35,1,33,1,27,1,15,1,12,6,7,1,12,1,13,1,27,4,30,5,27,2,30,1,32,1,35,3,38,1,35,1,33,1,32,1,30,2,27,3,26,1,15,3,26,2,27,1,26,1,13,4,7,8,6,3,5,6,6,2,5,4,6,1,5,1,4,1,2,1,1,6,0,1,1,1,3,1,5,2,6,1,7,1,15,1,13,1,12,1,8,3,12,7,8,2,12,6,8,1,13,1,7,1,5,1,3,1,4,1,2,8,1,1,0,11,1,2,2,1,3,1,4,4,5,2,6,3,7,5,8,4,12,1,15,2,27,1,12,2,6,1,5,1,4,1,2,1,1,19,0,1,1,1,3,1,4,1,5,1,6,1,8,1,32,1,33,1,26,6,15,6,26,1,15,1,13,8,12,10,13,1,15,3,13,8,15,7,26,1,15,2,26,2,27,1,26,5,27,2,30,2,27,4,29,12,30,1,33,2,35,1,33,1,35,1,33,3,35,1,38,1,39,4,38,3,39,6,38,2,39,1,38,3,39,5,38,1,39,22,38,2,35,68,38,1,35,7,38,4,35,2,33,3,35,1,33,1,35,2,33,1,32,8,30,1,27,8,26,1,28,1,30,2,27,1,31,5,33,2,32,6,33,2,35,2,33,4,35,13,38,2,35,2,32,1,33,3,32,1,30,1,32,2,30,1,29,7,30,1,32,1,30,4,27,5,26,1,27,4,26,2,15,2,27,4,26,7,27,1,26,7,15,8,26,6,15,2,26,1,27,7,30,2,32,10,30,1,35,1,12,1,4,1,1,17,0,1,6,1,30,5,8,3,7,6,8,3,7,3,8,1,7,1,13,2,26,1,15,1,8,2,7,6,6,3,5,1,4,1,2,3,3,1,4,2,5,1,7,1,12,1,17,1,30,1,33,1,35,1,33,2,35,1,33,1,30,1,27,1,26,2,13,1,26,2,27,2,30,1,27,2,30,1,13,1,6,1,5,1,1,31,0,1,3,1,6,7,7,6,6,2,7,5,12,16,13,1,15,2,13,11,15,2,26,2,15,2,26,1,15,2,26,1,27,2,26,6,27,3,30,2,32,3,30,1,32,1,33,2,32,4,33,4,35,3,38,1,35,13,38,2,35,8,38,1,35,2,38,1,35,3,38,91,35,4,38,7,35,5,33,1,35,2,32,1,30,1,32,7,30,5,27,3,26,1,27,4,30,4,32,4,30,4,32,4,35,1,32,1,33,4,35,4,38,13,35,1,32,4,27,1,32,3,30,1,27,3,30,4,32,1,30,1,27,2,26,2,15,8,13,1,14,7,13,1,17,1,15,2,26,4,27,6,26,3,15,4,26,1,17,12,13,2,12,1,13,8,12,7,8,1,13,1,8,2,5,9,4,5,5,3,6,1,12,1,13,21,8,3,7,2,8,1,12,1,13,1,26,1,30,1,35,3,33,1,32,1,30,1,27,1,8,5,7,6,6,1,5,12,6,6,5,1,1,50,0,1,4,1,12,1,15,16,12,3,13,8,17,3,15,4,26,2,15,3,26,1,15,4,26,1,15,1,26,8,27,2,30,1,27,3,30,1,32,2,30,4,32,25,35,3,38,2,35,1,38,3,35,4,38,1,35,2,38,1,35,1,33,1,30,1,33,2,32,1,33,1,32,30,33,1,32,35,33,5,35,2,38,3,35,1,33,1,32,5,35,1,38,8,35,2,32,1,31,1,30,3,32,2,31,8,30,1,31,2,30,1,31,4,32,2,30,1,31,3,32,2,31,1,30,3,31,8,32,1,31,1,32,1,34,1,33,12,35,1,33,1,32,2,33,3,35,1,30,4,27,2,30,1,31,2,30,2,27,1,30,4,32,2,28,1,27,1,26,1,17,1,14,1,13,1,12,9,13,2,12,2,13,1,12,1,13,2,14,1,13,3,15,1,26,11,15,2,17,4,13,9,14,1,13,3,14,13,12,2,8,1,12,2,30,2,26,1,15,1,17,1,14,3,13,1,17,1,15,3,26,2,27,2,26,1,12,1,8,13,7,2,8,4,7,2,8,5,7,2,8,1,6,2,5,1,4,2,3,2,2,4,1,62,0,5,1,2,0,3,1,1,2,1,3,2,5,2,6,1,7,1,14,1,13,17,12,3,14,1,13,8,14,2,17,1,13,6,17,8,15,4,26,4,27,1,26,1,27,1,28,6,27,4,30,1,32,6,35,2,32,11,35,1,33,1,35,1,33,8,35,1,38,11,35,1,33,1,32,1,33,8,35,4,33,4,35,2,33,34,35,3,33,3,35,9,33,5,35,1,32,7,35,1,33,1,32,9,35,3,34,1,35,1,34,3,31,1,28,3,32,4,30,2,28,1,30,1,28,2,27,1,28,1,30,1,28,1,27,4,32,2,28,1,31,4,32,2,30,12,32,1,34,2,35,2,34,1,33,9,35,1,33,1,30,2,32,1,34,2,35,2,32,9,30,1,28,5,27,1,26,1,21,1,26,2,13,1,12,1,13,20,12,3,14,1,17,3,13,3,17,4,15,2,17,16,13,13,12,4,8,2,7,8,8,13,7,3,8,21,7,1,12,1,7,1,4,1,1,7,0,6,1,6,2,3,1,16,2,20,1,11,2,8,1,2,2,1,3,1,6,2,7,1,13,1,26,2,27,1,15,1,13,4,8,16,12,5,13,2,12,4,13,1,17,1,15,6,17,5,15,4,17,1,15,4,26,2,27,3,26,4,27,2,28,5,30,1,31,1,32,1,30,5,32,4,35,2,32,1,35,3,32,4,35,6,32,1,33,1,34,9,35,1,33,4,32,2,34,68,33,2,35,1,34,3,35,2,32,1,34,1,35,2,32,4,35,1,34,1,32,2,34,1,35,2,34,1,35,3,34,1,32,1,31,2,28,1,27,1,31,3,32,1,31,2,28,1,27,2,28,3,27,3,28,1,27,1,28,3,31,3,32,1,31,3,32,1,31,2,32,11,31,1,32,3,35,1,34,1,32,6,35,1,34,13,32,3,28,4,32,5,28,1,27,1,21,2,14,23,12,29,14,2,12,7,14,9,12,25,8,1,7,3,8,18,7,4,8,2,12,1,7,4,6,4,5,1,4,3,3,8,2,22,3,4,2,5,3,5,2,5,3,1,2,6,3,2,4,3,5,5,6,1,7,1,8,2,14,1,12,7,8,14,12,4,14,2,12,10,14,1,17,15,15,1,17,1,21,3,26,1,27,4,26,4,27,1,28,3,32,2,30,3,32,1,31,3,32,1,31,2,32,1,34,1,35,1,34,1,32,1,31,1,32,1,35,1,32,1,31,1,30,2,35,10,32,1,34,5,35,3,32,2,27,2,28,2,31,2,28,1,27,3,28,1,27,4,28,4,27,4,28,3,27,6,28,2,27,7,28,2,27,6,28,3,27,23,28,1,32,2,35,1,32,13,35,1,32,3,35,1,34,11,32,1,31,1,28,12,27,1,26,1,27,2,28,4,27,3,28,1,27,1,28,3,31,1,27,3,31,1,27,6,31,3,32,1,31,5,32,2,31,1,28,1,31,3,32,1,30,1,32,2,35,3,32,1,30,1,28,1,27,1,28,2,32,1,30,6,28,1,26,4,17,3,14,1,17,6,14,2,13,1,14,1,17,1,21,1,15,1,21,1,22,1,27,2,22,1,26,1,21,4,26,7,21,1,17,11,14,1,17,2,14,2,12,2,14,3,12,1,14,12,12,2,8,10,12,13,8,2,7,10,8,2,7,2,8,1,7,9,8,1,7,2,8,1,12,1,14,3,17,1,14,2,12,2,7,1,5,1,2,1,1,4,0,4,1,23,2,4,1,8,0,1,1,1,2,1,3,1,4,1,6,7,7,1,8,1,12,1,14,1,17,1,15,2,26,1,21,1,17,2,14,1,12,7,8,22,12,1,14,1,12,1,13,3,14,2,13,7,14,1,17,4,21,2,15,5,26,1,21,1,27,4,28,5,27,3,28,1,31,12,32,2,34,3,35,2,32,21,35,3,34,1,30,1,32,1,34,2,31,1,32,9,31,1,27,1,31,1,32,5,31,1,28,1,27,4,31,10,32,1,31,8,32,1,31,14,32,3,31,6,32,2,31,6,32,2,35,2,34,9,35,1,34,9,35,1,34,6,32,1,31,3,27,1,28,1,31,1,28,13,27,1,28,8,27,1,31,1,32,1,28,2,31,1,32,3,31,3,32,1,31,1,28,2,27,2,28,2,31,11,28,1,32,1,31,2,32,1,31,1,28,1,31,5,28,2,31,1,28,1,31,1,28,1,27,1,26,1,21,8,14,4,12,1,14,2,12,2,8,1,12,1,14,1,17,2,21,1,27,1,28,3,27,3,26,1,22,1,27,1,22,1,21,3,26,2,21,5,17,10,14,14,12,1,8,3,12,9,8,1,9,3,8,1,12,1,8,3,12,2,8,1,12,1,14,1,17,6,14,1,12,8,8,10,7,3,8,2,7,2,8,5,7,1,8,2,7,2,8,1,9,2,7,8,6,2,5,1,4,6,3,1,2,9,3,4,4,16,5,1,6,1,7,1,17,1,12,1,8,1,12,5,8,3,7,3,8,1,7,9,8,5,12,2,8,2,12,1,9,2,8,5,12,1,8,7,12,7,14,1,17,1,21,1,26,1,22,3,27,1,31,1,27,3,22,1,21,2,17,4,21,1,26,4,27,5,28,1,32,4,28,1,27,2,28,2,31,2,27,4,28,2,32,2,34,3,35,2,34,3,35,1,34,3,35,2,34,8,35,2,34,1,32,1,34,1,35,1,34,1,35,10,32,1,28,3,31,2,32,2,30,2,32,1,31,1,28,1,31,55,32,1,35,6,34,1,35,18,34,5,31,2,28,4,32,1,31,4,28,4,22,15,28,1,27,11,28,1,22,7,28,3,27,2,28,3,27,1,28,1,31,1,28,1,27,12,28,2,31,1,28,2,27,5,21,7,17,3,14,2,12,2,14,1,17,1,22,1,27,6,22,1,21,1,26,1,21,2,22,1,26,1,27,1,31,1,28,1,22,1,21,3,17,2,14,3,17,4,14,1,17,3,12,1,9,9,12,1,9,2,12,1,14,1,9,2,12,3,14,2,17,1,21,2,17,2,14,1,12,1,8,1,9,5,8,4,7,8,6,8,7,2,8,5,12,1,9,14,8,5,7,2,8,4,12,5,14,1,17,1,12,1,8,18,7,3,8,1,12,10,14,1,17,3,21,1,15,1,12,3,7,18,8,1,9,1,8,5,9,5,8,1,12,3,9,14,12,4,14,1,17,1,12,3,7,10,6,1,7,7,17,1,21,1,15,1,21,4,22,9,27,3,28,1,27,1,31,1,28,4,27,9,31,1,32,2,31,1,32,5,31,1,27,5,31,5,32,1,34,1,32,2,31,3,28,5,31,4,28,1,31,2,32,2,31,4,28,3,34,1,32,4,28,1,31,1,28,2,32,3,31,3,28,1,31,1,34,1,32,3,31,1,28,1,31,1,28,2,32,3,31,2,28,2,31,1,34,1,32,3,31,1,28,1,31,1,28,2,32,3,31,2,28,2,31,1,34,1,32,1,31,2,34,1,31,2,32,1,34,1,32,1,34,3,32,1,31,3,34,1,31,3,34,1,32,3,34,2,32,11,34,1,32,1,28,3,27,4,28,10,27,2,22,1,27,4,28,4,27,4,28,5,27,4,28,1,27,8,31,8,32,1,34,3,31,2,32,1,31,1,32,2,31,1,28,2,27,3,31,1,27,1,22,3,21,1,22,1,28,1,31,3,35,1,31,1,28,1,21,4,17,3,21,5,27,1,28,1,31,1,22,1,26,1,27,1,22,1,27,1,22,2,21,3,17,1,21,5,17,4,14,16,12,1,10,1,12,1,14,1,12,2,7,3,6,3,5,9,4,4,3,1,2,7,1,1,2,2,3,6,4,6,5,2,6,1,7,6,8,6,7,7,8,9,7,4,8,2,9,2,12,1,9,1,8,1,9,2,12,1,9,8,8,19,7,1,8,1,9,1,10,1,12,2,9,27,8,2,9,1,12,2,9,3,12,1,10,4,12,1,9,9,12,1,14,1,8,1,7,6,6,5,7,1,8,21,17,2,14,1,17,2,22,1,21,2,22,3,21,1,31,1,28,3,27,1,28,3,31,1,28,3,31,1,34,1,31,1,28,3,31,3,27,4,31,2,27,3,22,2,27,2,28,2,31,1,28,1,27,3,28,1,31,2,32,1,28,1,27,1,28,3,27,1,31,1,34,2,32,1,27,1,22,2,27,4,28,1,31,3,27,1,28,1,31,3,32,1,31,3,27,1,28,3,32,1,31,3,27,1,28,1,31,3,32,1,31,3,27,1,28,3,32,1,31,3,27,1,28,1,31,3,32,1,31,4,27,1,31,2,32,3,31,1,32,6,31,1,32,2,34,1,31,1,32,2,34,2,31,2,34,1,32,1,31,3,32,11,31,1,32,7,31,2,32,4,28,3,31,1,32,7,31,2,32,7,31,1,32,7,31,2,32,1,31,1,27,3,28,8,31,1,27,8,31,4,27,1,31,1,21,1,25,1,21,1,31,1,34,1,31,1,28,1,22,1,17,1,14,1,7,4,6,1,7,1,10,1,27,4,28,1,31,1,32,1,31,1,27,1,21,1,25,2,21,1,17,2,14,1,17,1,14,1,17,2,14,3,17,1,21,2,17,3,14,23,12,1,9,2,7,20,6,12,7,9,6,4,7,1,8,1,7,1,8,4,7,1,8,25,7,4,8,3,7,2,8,19,7,5,8,11,7,4,8,2,7,14,8,1,10,3,14,4,8,1,9,2,12,2,9,2,8,3,9,1,8,9,9,1,12,1,14,1,17,6,21,1,17,1,21,4,17,5,14,4,17,1,14,14,17,3,21,1,27,4,21,2,27,2,21,1,27,2,28,1,22,1,27,1,28,4,32,1,28,1,27,7,31,1,32,2,31,2,28,1,27,4,31,1,28,2,31,2,32,5,31,1,28,1,31,1,28,1,27,1,28,3,32,4,31,2,28,54,31,2,28,1,31,1,27,1,28,1,31,1,28,2,31,1,28,2,31,1,28,3,31,1,28,7,31,1,28,4,31,1,28,3,31,1,28,12,31,1,28,16,31,1,28,7,31,1,28,8,31,1,28,12,31,1,28,2,31,1,27,1,21,4,31,1,27,2,28,2,31,4,27,1,26,1,27,1,28,1,8,2,6,1,5,2,4,1,3,1,2,1,1,2,0,1,1,1,2,1,4,3,5,4,6,2,7,1,9,3,21,2,17,1,14,4,17,2,14,3,17,3,14,2,12,8,9,1,12,3,10,1,9,1,8,9,9,1,12,2,14,2,17,2,21,5,17,1,21,1,25,2,28,2,27,2,31,2,32,2,31,4,27,1,17,1,8,5,7,1,8,1,14,1,21,1,31,1,21,4,17,1,16,2,14,1,10,9,8,4,7,18,6,2,7,7,8,2,7,23,8,1,9,1,7,9,6,1,7,1,8,1,9,2,8,1,9,1,14,4,17,1,16,2,14,3,9,1,14,2,17,2,7,2,6,7,5,3,6,1,7,1,8,14,14,1,17,3,14,1,10,7,14,1,16,3,14,3,17,2,21,2,17,1,14,1,17,7,21,2,27,1,21,1,27,1,21,1,27,1,28,6,27,4,21,1,22,3,27,1,21,1,22,7,27,1,28,1,31,1,27,1,31,9,27,1,28,5,27,1,28,3,31,1,28,2,27,1,22,2,27,2,28,1,27,4,31,1,27,1,28,1,27,2,28,23,27,1,28,29,27,3,31,1,28,1,27,2,28,1,31,2,28,2,27,1,28,5,31,1,28,3,31,2,28,1,31,2,28,3,31,2,28,3,31,1,28,3,31,2,28,2,31,1,28,4,31,1,28,2,31,4,28,1,31,2,28,3,31,5,28,2,31,1,28,4,31,2,28,3,31,3,28,1,31,1,28,2,31,10,28,1,31,1,28,6,31,2,28,1,31,3,28,3,31,1,28,1,22,1,25,1,7,5,6,15,5,2,6,1,7,1,17,1,21,1,17,1,14,3,16,2,17,1,16,1,17,1,21,1,23,1,25,2,27,1,25,2,28,1,27,1,25,4,21,5,17,1,16,3,17,2,21,1,25,1,27,2,31,1,27,2,21,2,17,1,16,1,14,2,10,6,8,2,7,11,6,2,5,1,4,1,2,1,1,6,0,1,1,1,2,1,5,1,6,8,7,2,8,1,12,1,9,8,8,3,9,2,12,3,9,10,8,5,9,2,14,2,17,3,14,1,12,4,9,1,12,1,14,1,17,1,14,1,9,17,8,2,9,1,14,1,10,3,14,2,9,3,8,1,7,4,6,2,5,3,4,2,3,1,4,1,5,1,6,2,5,4,4,4,5,2,6,1,7,1,8,1,14,1,12,3,14,2,10,3,14,1,16,7,14,2,10,6,14,1,10,1,14,7,17,3,16,3,14,1,17,3,21,1,17,2,21,3,22,2,21,1,25,2,28,1,27,1,25,3,27,2,21,2,22,1,25,2,28,5,31,1,28,1,27,4,28,1,31,1,28,7,31,3,28,5,31,5,28,2,31,2,27,4,28,4,31,2,28,1,27,1,28,5,31,3,28,5,31,4,28,5,31,3,28,5,31,4,28,5,31,3,28,5,31,4,28,5,31,1,27,1,31,1,25,1,20,1,27,4,28,2,27,1,31,1,28,1,27,4,28,3,27,3,28,1,31,1,28,4,27,1,31,12,28,4,27,1,31,7,28,5,27,3,28,1,31,1,27,4,28,4,27,12,28,1,25,1,22,1,27,2,28,4,31,1,27,4,28,3,27,1,28,1,31,1,28,1,31,1,28,1,27,4,28,1,25,1,22,1,27,2,31,1,32,3,31,1,27,1,25,2,21,4,25,1,27,2,25,1,21,1,17,1,14,1,16,2,17,1,12,2,14,1,10,2,14,1,16,1,12,2,14,1,8,3,7,4,6,9,5,8,4,3,5,5,6,3,7,2,6,3,5,4,4,1,3,1,2,4,1,22,0,5,2,3,3,2,4,1,5,1,7,14,8,3,7,6,8,1,7,1,8,3,7,7,6,4,5,2,4,2,3,2,4,1,5,1,6,1,7,1,9,19,8,2,7,6,8,1,7,1,6,11,5,7,6,6,7,1,8,2,9,4,8,1,9,4,8,3,9,1,12,2,9,1,14,3,12,3,9,2,12,1,14,1,9,1,14,1,9,2,12,1,10,3,12,1,14,1,12,2,9,1,12,3,14,1,16,3,17,7,21,1,17,1,16,3,17,9,21,1,27,1,28,2,27,5,25,5,22,3,25,1,22,4,21,17,25,5,22,4,25,4,21,3,25,1,22,13,25,1,21,4,25,3,21,9,25,1,21,4,25,3,21,9,25,1,21,2,25,1,22,3,21,1,17,1,21,1,25,5,27,1,25,1,21,1,25,1,27,1,25,1,23,4,25,1,21,1,25,1,27,6,25,1,21,4,25,1,23,1,25,2,21,1,25,1,27,1,25,1,23,4,25,1,21,2,25,2,21,1,25,1,27,1,23,1,21,4,25,1,21,1,27,1,25,1,17,1,25,2,27,5,25,1,23,1,21,1,27,1,21,3,25,3,21,10,27,1,25,1,17,1,25,2,27,5,25,1,21,1,23,1,27,3,25,1,27,6,25,16,21,1,22,1,17,1,16,3,17,1,16,1,14,1,11,1,14,3,16,1,17,1,9,2,16,1,7,1,6,7,5,10,4,7,3,7,2,7,3,12,2,1,3,1,2,2,3,1,4,1,5,7,6,16,5,3,6,2,7,21,8,2,7,1,8,2,7,20,6,1,7,29,8,1,9,1,10,9,14,2,17,1,16,2,17,1,16,1,14,1,11,3,9,1,10,1,14,1,16,2,10,4,8,1,9,2,10,1,11,1,10,4,8,1,9,3,14,1,11,4,9,4,14,3,9,6,14,1,16,6,14,5,17,1,21,2,22,2,21,2,22,1,21,1,17,18,21,6,25,1,21,8,25,2,21,1,25,1,21,2,25,1,22,1,25,2,21,2,25,1,27,8,25,1,21,7,25,1,22,2,21,1,25,1,21,1,25,1,23,1,25,3,21,6,25,2,21,8,25,1,21,7,25,1,21,3,25,1,23,4,25,1,21,7,25,1,21,3,25,1,21,1,20,2,21,1,20,1,21,7,25,1,23,1,21,1,24,1,21,1,20,8,25,2,21,1,25,2,21,1,23,4,25,1,21,1,25,1,24,9,25,1,23,11,25,1,24,1,20,1,21,1,20,1,17,4,25,3,21,2,24,1,21,6,25,2,20,10,21,1,20,1,17,4,25,4,21,2,20,1,25,1,21,1,24,15,25,1,21,1,19,1,17,2,16,1,20,3,14,1,16,1,14,3,16,5,14,1,11,3,14,1,10,1,14,1,10,1,14,1,16,1,17,1,16,2,17,1,18,3,17,1,16,1,14,1,10,1,9,3,8,17,7,9,6,11,5,3,6,1,7,1,8,2,14,1,11,1,10,2,14,1,10,6,8,1,9,3,8,1,9,1,8,1,9,1,8,1,10,1,14,1,16,1,14,1,9,26,8,1,10,1,14,1,16,1,14,2,11,1,14,1,16,5,17,1,20,1,11,4,17,2,14,1,9,52,8,2,9,2,10,5,9,5,10,4,9,2,10,1,11,1,14,4,10,2,14,1,11,1,10,1,11,2,10,1,14,1,10,12,14,11,16,1,17,1,21,2,25,1,24,1,19,1,16,2,17,1,21,1,24,1,21,1,16,2,17,1,21,1,25,1,24,2,20,1,25,1,21,1,20,3,25,1,23,9,25,1,21,19,25,1,23,4,25,2,21,1,25,1,20,1,21,1,23,20,25,1,20,2,25,1,21,1,20,1,21,1,25,1,20,1,24,3,25,2,21,1,24,1,21,1,20,12,25,2,21,1,24,1,21,1,20,2,21,3,20,8,21,3,20,1,17,4,21,1,23,4,21,2,20,2,17,3,21,4,20,10,21,1,23,2,21,2,23,9,21,1,20,1,21,1,23,3,21,3,20,2,21,3,20,2,21,3,20,2,21,10,20,5,21,1,23,4,19,3,17,1,16,1,17,15,20,2,17,1,16,3,17,3,10,2,16,2,17,1,16,2,17,2,16,1,17,1,16,1,17,1,14,2,16,1,19,1,17,4,10,1,14,1,16,2,17,1,16,2,10,8,16,2,17,1,20,2,17,4,16,2,17,1,21,2,17,1,16,4,17,2,16,4,17,1,16,1,14,5,16,5,17,1,16,1,9,12,8,3,9,11,8,7,9,37,8,1,10,51,8,1,9,3,10,3,14,16,10,2,14,1,16,1,14,2,16,1,10,1,16,4,10,1,16,3,17,4,16,6,17,4,16,4,17,6,16,3,17,1,16,3,10,5,17,2,16,1,17,3,20,2,21,1,20,2,17,6,21,2,17,1,20,2,21,5,20,4,21,2,23,1,21,2,17,1,20,14,21,1,20,1,17,1,20,2,21,5,20,14,21,1,17,3,20,1,21,2,20,1,17,1,20,4,21,3,20,1,17,4,21,1,23,8,21,4,20,1,23,3,24,1,23,1,24,14,25,1,24,1,21,3,20,1,21,15,25,1,24,1,21,4,20,1,21,2,25,1,23,5,21,7,25,1,24,1,21,2,25,1,17,1,21,1,25,1,21,4,24,2,21,3,24,1,21,1,24,15,25,1,21,7,20,25,21,1,20,11,21,1,20,5,21,1,20,13,16,2,10,1,16,1,11,1,10,5,11,4,10,2,11,1,10,1,11,26,10,33,11,21,10,2,11,4,10,4,11,2,10,1,11,55,10,2,11,7,16,2,11,32,16,24,17,1,14,1,16,1,20,2,21,1,20,4,21,1,24,13,25,2,21,1,22,2,24,1,25,5,24,1,21,1,23,2,24,1,21,1,24,6,25,1,24,2,21,1,25,2,24,1,21,3,20,1,21,1,24,14,25,1,24,2,21,1,25,1,24,1,23,1,21,2,20,1,21,1,24,19,25,1,23,5,21,1,24,6,25,1,24,2,17,1,22,2,19,1,21,7,25,1,23,6,25,2,20,3,25,1,20,1,19,12,25,1,23,1,25,1,20,1,19,4,25,1,19,2,25,1,17,1,20,3,21,2,20,6,25,1,16,1,23,1,20,1,24,1,25,1,19,1,16,1,19,1,20,1,25,1,20,2,21,1,25,1,23,2,21,1,19,1,16,1,24,11,25,1,23,2,25,1,20,8,21,1,20,1,17,3,20,8,21,1,20,1,17,1,21,1,20,1,17,2,14,2,17,1,14,1,16,2,17,1,16,2,14,5,17,4,14,1,17,17,14,1,9,1,8,27,9,1,8,162,9,34,14,17,17,1,21,8,25,3,23,2,25,1,20,1,19,2,21,1,19,1,23,1,20,1,25,3,21,1,25,1,24,1,20,1,21,1,19,1,17,1,20,1,23,4,25,1,20,1,17,1,21,2,25,1,23,4,25,1,20,1,21,3,25,2,23,1,24,4,25,2,23,1,24,1,25,1,17,1,20,3,25,1,24,3,25,1,24,1,16,2,23,4,25,1,24,2,23,10,25,1,17,1,20,2,21,1,24,2,21,2,25,2,23,2,25,1,17,1,21,1,23,4,21,1,23,1,20,2,24,3,23,1,17,1,21,2,20,1,24,1,23,2,21,1,24,3,23,1,20,1,17,1,23,2,20,2,24,1,20,1,23,1,24,3,23,2,17,1,24,1,20,1,21,2,24,1,21,1,24,1,21,3,23,6,17,1,24,2,20,2,24,1,20,2,16,2,17,1,23,2,17,1,21,1,20,1,21,1,24,1,21,1,20,2,24,2,23,1,21,2,17,1,21,1,20,3,24,1,20,2,24,3,23,1,17,3,20,1,24,1,23,2,21,1,24,4,23,1,20,1,24,2,21,2,24,1,21,1,23,1,24,3,23,1,21,1,17,1,25,2,20,2,21,2,20,1,16,2,17,1,20,1,17,2,16,1,19,3,20,1,19,4,16,1,20,3,17,1,16,4,17,1,16,1,14,4,11,3,14,40,11,2,14,5,11,1,10,4,11,3,10,8,11,1,10,7,11,2,10,7,11,1,10,6,11,1,10,5,11,1,10,3,11,2,10,11,11,1,9,2,11,1,10,7,11,1,10,7,11,2,10,6,11,5,10,5,11,1,10,48,11,1,16,30,17,1,21,1,24,1,23,1,21,3,20,3,24,1,21,2,24,1,23,3,21,1,24,1,21,1,20,2,24,3,23,3,17,2,24,2,21,3,17,1,23,1,20,1,21,2,24,1,20,2,24,2,23,1,21,3,17,1,20,3,24,1,21,2,17,1,21,1,20,1,21,2,24,2,21,4,23,1,20,3,17,4,24,3,17,1,21,1,20,3,24,1,21,2,24,3,23,3,17,4,24,3,17,1,24,1,20,1,21,2,24,1,20,2,24,3,23,3,17,1,21,3,24,1,21,2,17,1,21,1,20,1,19,1,21,1,25,2,21,1,25,1,21,1,20,1,17,1,21,1,20,1,23,1,21,1,20,3,21,1,20,1,24,1,25,2,21,1,25,4,24,2,25,1,21,1,25,1,24,1,25,1,20,1,23,1,25,3,24,3,25,1,21,1,25,1,24,1,25,1,20,2,25,3,24,7,25,1,21,1,25,1,24,1,25,1,20,2,17,2,25,1,24,2,25,1,23,1,21,1,25,1,24,1,25,1,20,2,25,3,24,2,25,2,21,3,24,1,20,2,25,3,24,2,25,1,21,1,23,2,22,2,21,3,22,3,20,2,17,1,25,2,22,1,20,1,21,3,22,2,21,1,20,3,17,1,20,3,17,1,14,1,16,9,14,2,11,4,14,1,16,1,11,1,16,1,14,4,16,1,14,5,16,3,14,1,11,6,14,2,11,11,14,2,11,12,14,2,11,1,16,3,14,4,10,3,11,1,10,4,11,3,10,2,11,1,10,2,8,4,10,3,8,1,9,1,10,3,11,1,10,3,8,1,9,3,11,1,10,1,8,2,9,1,10,2,11,5,10,1,8,1,10,3,11,1,9,1,8,3,10,2,11,2,10,1,9,1,10,2,9,1,11,3,10,1,9,1,8,2,9,1,10,2,11,2,10,1,9,1,8,2,10,2,11,3,10,1,9,3,8,1,9,6,10,1,8,1,9,1,8,3,10,1,11,7,14,1,11,4,14,4,16,2,14,2,16,1,11,5,16,8,14,5,16,3,14,1,11,3,14,30,16,1,17,1,21,1,20,3,17,1,16,1,19,1,20,2,21,1,17,1,19,2,20,1,16,1,17,1,21,2,24,1,20,1,25,1,24,1,20,2,21,11,25,1,21,1,25,1,24,1,25,1,20,2,25,3,24,11,25,1,21,1,25,1,24,1,25,2,21,1,25,4,24,10,25,2,21,3,24,1,20,2,25,3,24,11,25,1,21,1,25,1,24,1,25,1,20,2,25,3,24,11,25,2,21,1,24,1,23,1,24,1,23,3,20,1,23,1,21,1,17,2,23,1,24,2,20,2,17,88,25,1,21,4,17,9,25,1,19,1,16,3,17,1,16,2,17,1,20,4,17,6,20,28,17,1,20,12,17,1,20,2,17,1,19,19,17,1,14,2,10,14,17,4,10,1,14,2,10,1,14,2,16,1,14,1,16,3,17,1,16,1,10,3,14,3,16,2,10,1,11,1,14,1,16,3,17,1,16,4,10,1,17,1,16,2,17,2,14,2,10,1,16,3,17,1,16,1,11,1,10,2,14,4,17,2,14,1,11,2,14,4,17,1,11,3,10,1,16,4,17,1,11,1,10,3,14,1,16,4,17,1,16,2,10,1,16,3,17,4,16,4,17,2,16,5,17,1,16,4,17,6,16,44,17,1,20,1,17,1,20,4,17,2,20,1,14,1,10,1,17,2,24,1,20,1,16,1,11,3,16,1,11,2,16,1,21,1,20,1,17,1,20,1,23,1,25,1,24,1,20,2,17,98,25,1,20,1,21,1,24,1,20,1,17,1,24,7,25,1,17,1,20,1,17,1,23,102,25,2,23,6,25,1,23,4,20,9,25,9,20,1,24,4,25,4,20,4,25,1,21,2,20,1,24,3,25,1,24,1,21,4,25,3,20,4,25,2,23,12,25,1,23,2,20,1,23,8,25,1,20,8,25,1,24,7,20,1,25,1,21,3,20,1,21,1,25,1,24,1,20,1,21,2,25,6,20,4,25,1,24,8,20,4,25,1,23,2,20,1,21,4,25,1,21,4,25,2,20,1,24,1,25,1,24,1,25,1,20,1,21,4,25,4,20,4,25,2,21,1,25,1,24,5,20,8,25,1,21,3,20,1,21,4,25,1,20,4,25,1,21,1,20,1,24,1,25,1,24,1,25,7,20,9,25,4,20,4,25,1,21,3,20,1,24,4,25,4,20,4,25,1,23,7,20,1,21,4,25,6,20,1,21,1,25,1,23,1,24,1,23,1,21,3,20,1,21,1,20,1,25,1,27,2,25,1,21,1,20,1,23,1,25,1,24,1,25,2,20,98,25,1,20,1,22,2,20,2,21,4,20,1,21,3,17,2,24,4,20,5,21,2,20,1,21,1,20,2,21,2,20,5,21,2,20,1,21,1,20,3,21,1,20,3,21,2,20,3,21,1,20,3,21,1,20,3,21,1,20,3,21,2,20,3,21,1,20,3,21,1,20,3,21,2,20,2,21,2,20,3,21,1,20,3,21,1,20,3,21,2,20,3,21,1,20,3,21,1,20,1,21,3,20,3,21,2,20,3,21,1,20,1,21,255,20,33,20,4,21,1,22,2,20,1,21,2,20,1,21,2,20,90,21,1,20,1,21,1,24,2,21,1,25,1,21,4,23,1,25,2,20,4,25,3,23,1,24,3,25,1,24,2,23,1,25,1,21,2,25,2,23,4,25,3,23,1,24,1,21,1,25,2,24,1,21,2,25,1,24,1,21,1,24,1,25,2,24,1,21,1,25,2,24,1,21,1,25,2,24,1,21,2,25,1,24,2,21,1,25,2,24,1,21,1,25,2,24,1,21,1,25,2,24,1,21,1,24,1,25,1,24,2,21,1,25,2,24,1,21,1,25,2,24,1,21,2,25,1,24,1,21,1,24,1,25,1,24,2,21,1,25,2,24,1,21,1,25,2,24,1,21,2,25,1,24,1,21,1,24,1,25,1,24,1,23,1,21,1,23,255,20,30,20,4,21,4,25,1,21,1,23,1,24,1,21,1,24,1,25,2,23,1,24,89,25,1,23,255,25,255,25,255,25,255,25,255,25,255,25,6,25};
+static const u16 SKY_NIGHT_PAL[256] = {0xCD6A,0xC949,0xC548,0xC528,0xC128,0xBD06,0xB0C5,0xA883,0xA883,0xA483,0xA482,0xA462,0xA483,0xA483,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA462,0xA062,0xA062,0xA062,0xA062,0xA062,0xA062,0xA062,0xA062,0xA062,0xA062,0x9C42,0x9C42,0x9C41,0x9C41,0x9C41,0x9C41,0x9841,0x9841,0x9841,0x9841,0x9841,0x9841,0x9841,0x9821,0x9821,0x9421,0x9421,0x9421,0x9421,0x9421,0x9420,0x9020,0x9420,0x9020,0x9000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000,0x8000};
+
+static u8  skyBuf[512 * 64];
+static int skyTex[2];                     /* 0 dia, 1 noche */
+
+static void skyDecode(const u8 *rle, int n)
+{
+    int i, o = 0;
+    for (i = 0; i + 1 < n && o < 512 * 64; i += 2) {
+        int c = rle[i];
+        while (c-- > 0 && o < 512 * 64) skyBuf[o++] = rle[i + 1];
+    }
+    while (o < 512 * 64) skyBuf[o++] = 0;
+}
+
+static void initSky(void)
+{
+    vramSetBankA(VRAM_A_TEXTURE);
+    vramSetBankE(VRAM_E_TEX_PALETTE);
+
+    glGenTextures(2, skyTex);
+
+    skyDecode(SKY_DAY_RLE, (int)sizeof(SKY_DAY_RLE));
+    glBindTexture(0, skyTex[0]);
+    glTexImage2D(0, 0, GL_RGB256, TEXTURE_SIZE_512, TEXTURE_SIZE_64, 0, TEXGEN_TEXCOORD, skyBuf);
+    glColorTableEXT(0, 0, 256, 0, 0, SKY_DAY_PAL);
+
+    skyDecode(SKY_NIGHT_RLE, (int)sizeof(SKY_NIGHT_RLE));
+    glBindTexture(0, skyTex[1]);
+    glTexImage2D(0, 0, GL_RGB256, TEXTURE_SIZE_512, TEXTURE_SIZE_64, 0, TEXGEN_TEXCOORD, skyBuf);
+    glColorTableEXT(0, 0, 256, 0, 0, SKY_NIGHT_PAL);
+
+    glBindTexture(0, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cielo: un cilindro con la textura alrededor de la camara (sin posicion), un cono arriba,
+ * y delante el sol, la luna y las estrellas. Todo antes que el mundo: el terreno lo tapa solo. */
+#define SKY_R      70                     /* sol, luna y estrellas */
+#define NUM_STARS  24
+#define DOME_SEGS  12
+#define DOME_SC    16                     /* escala: el cilindro mide 5.0 * 16 = 80 de radio */
+#define DOME_Y0    (-6)                   /* altura de abajo y de arriba del cilindro, y del cenit */
+#define DOME_Y1    62
+#define DOME_YZ    100
+
+/* direccion (dx,dy,dz en f32, longitud ~1) -> posicion en la vista. 0 si queda detras o muy de lado */
+static int skyView(f32 dx, f32 dy, f32 dz, int yaw, int pitch, f32 *ox, f32 *oy, f32 *oz)
+{
+    f32 sy = sinLerp(yaw),   cy = cosLerp(yaw);
+    f32 sp = sinLerp(pitch), cp = cosLerp(pitch);
+    f32 x1 = mulf32(dx, cy) - mulf32(dz, sy);
+    f32 z1 = mulf32(dx, sy) + mulf32(dz, cy);
+    f32 y2 = mulf32(dy, cp) - mulf32(z1, sp);
+    f32 z2 = mulf32(dy, sp) + mulf32(z1, cp);
+
+    if (z2 > -1024) return 0;                          /* menos de ~75 grados del frente: se ve */
+    *ox = x1 * SKY_R;  *oy = y2 * SKY_R;  *oz = z2 * SKY_R;
+    return 1;
+}
+
+static void skyQuad(f32 vx, f32 vy, f32 vz, v16 hw, v16 hh, int r, int g, int b)
+{
+    glPushMatrix();
+    glTranslatef32(vx, vy, vz);
+    glColor(RGB15(r, g, b));
+    glBegin(GL_QUADS);
+    glVertex3v16(-hw, -hh, 0); glVertex3v16(hw, -hh, 0);
+    glVertex3v16(hw, hh, 0);   glVertex3v16(-hw, hh, 0);
+    glEnd();
+    glPopMatrix(1);
+}
+
+/* Una capa del cilindro con su textura (dia o noche). sc = escala (el radio), tint = color de modulacion */
+static void drawDomeLayer(int tex, f32 sc, int yaw, int pitch, int ps, int tr, int tg, int tb)
+{
+    int k;
+    const v16 yb = (v16)((DOME_Y0 * 4096) / DOME_SC), yt = (v16)((DOME_Y1 * 4096) / DOME_SC);
+    f32 sy = sinLerp(yaw), cy = cosLerp(yaw);
+
+    glBindTexture(0, tex);
+    glPushMatrix();
+    glRotateXi(pitch);                        /* mismo giro que el mundo, sin posicion */
+    glRotateYi((-yaw) & 0x7FFF);
+    glScalef32(sc, sc, sc);
+    glColor(RGB15(tr, tg, tb));
+    glBegin(GL_QUADS);
+    for (k = 0; k < DOME_SEGS; k++) {
+        int a0 = k * 32768 / DOME_SEGS, a1 = (k + 1) * 32768 / DOME_SEGS;
+        int u0 = (k < 6) ? k * 512 / 6 : 512 - (k - 6) * 512 / 6;
+        int u1 = (k < 6) ? (k + 1) * 512 / 6 : 512 - (k + 1 - 6) * 512 / 6;
+        int am = a0 + 32768 / (2 * DOME_SEGS);
+        f32 zc = mulf32(sinLerp(am), sy) - mulf32(cosLerp(am), cy);   /* hacia donde mira, -1 = de frente */
+        v16 x0 = (v16)(sinLerp(a0) * 5), z0 = (v16)(-cosLerp(a0) * 5);
+        v16 x1 = (v16)(sinLerp(a1) * 5), z1 = (v16)(-cosLerp(a1) * 5);
+
+        if (ps > -ANG(12) && zc > -2048) continue;                    /* fuera de la vista (si no mira arriba) */
+        glTexCoord2t16(inttot16(u0), inttot16(64)); glVertex3v16(x0, yb, z0);
+        glTexCoord2t16(inttot16(u1), inttot16(64)); glVertex3v16(x1, yb, z1);
+        glTexCoord2t16(inttot16(u1), 0);            glVertex3v16(x1, yt, z1);
+        glTexCoord2t16(inttot16(u0), 0);            glVertex3v16(x0, yt, z0);
+    }
+    glEnd();
+    glPopMatrix(1);
+}
+
+static void drawSky(int yaw, int pitch)
+{
+    int i, th = (int)((long long)(clockMinutes() - 360) * 32768 / 1440);   /* 6:00 sale por un lado, 18:00 se pone */
+    int ps = (pitch > 16384) ? pitch - 32768 : pitch;                       /* negativo = mirando arriba */
+    f32 sx = mulf32(cosLerp(th), floattof32(0.94));
+    f32 sy2 = mulf32(sinLerp(th), floattof32(0.94));
+    f32 dz = floattof32(-0.34);
+    f32 vx, vy, vz;
+
+    /* cilindro: la noche siempre abajo y encima el dia, mas o menos transparente */
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(4));
+    drawDomeLayer(skyTex[1], I2F(DOME_SC), yaw, pitch, ps, 31, 31, 31);
+    if (skyT > 0) {
+        int al = (skyT >= 32) ? 31 : skyT;
+        glPolyFmt(POLY_ALPHA(al) | POLY_CULL_NONE | POLY_ID(5));
+        drawDomeLayer(skyTex[0], floattof32(15.8), yaw, pitch, ps, 31, skyTintG, skyTintB);
+    }
+    glBindTexture(0, 0);                                     /* lo demas va sin textura */
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+
+    /* cono del cenit (solo si miras hacia arriba) */
+    if (ps < -ANG(5)) {
+        int r = (SKY_NT_R * (32 - skyT) + SKY_DT_R * skyT) / 32;
+        int g = (SKY_NT_G * (32 - skyT) + SKY_DT_G * skyT) / 32;
+        int b = (SKY_NT_B * (32 - skyT) + SKY_DT_B * skyT) / 32;
+        int k;
+        const v16 yt = (v16)((DOME_Y1 * 4096) / DOME_SC), yz = (v16)((DOME_YZ * 4096) / DOME_SC);
+        glPushMatrix();
+        glRotateXi(pitch);                    /* mismo giro que el mundo, sin posicion */
+        glRotateYi((-yaw) & 0x7FFF);
+        glScalef32(I2F(DOME_SC), I2F(DOME_SC), I2F(DOME_SC));
+        glColor(RGB15(r, g, b));
+        glBegin(GL_TRIANGLES);
+        for (k = 0; k < DOME_SEGS; k++) {
+            int a0 = k * 32768 / DOME_SEGS, a1 = (k + 1) * 32768 / DOME_SEGS;
+            glVertex3v16((v16)(sinLerp(a0) * 5), yt, (v16)(-cosLerp(a0) * 5));
+            glVertex3v16((v16)(sinLerp(a1) * 5), yt, (v16)(-cosLerp(a1) * 5));
+            glVertex3v16(0, yz, 0);
+        }
+        glEnd();
+        glPopMatrix(1);
+    }
+
+    /* estrellas: solo de noche, y solo las que caen en la vista */
+    if (skyT < 26) {
+        int br = (26 - skyT) * 31 / 26;
+        for (i = 0; i < NUM_STARS; i++) {
+            unsigned h = hash2(i, 5, 91);
+            int az = (int)(h & 0x7FFF);
+            int el = 1200 + (int)((h >> 15) % 6800);
+            f32 ce = cosLerp(el);
+            int c = br - (int)((h >> 9) & 7);
+            if (c < 6) c = 6;
+            if (!skyView(mulf32(sinLerp(az), ce), sinLerp(el), -mulf32(cosLerp(az), ce), yaw, pitch, &vx, &vy, &vz)) continue;
+            glPushMatrix();
+            glTranslatef32(vx, vy, vz);
+            glColor(RGB15(c, c, c));
+            glBegin(GL_TRIANGLES);
+            glVertex3v16(floattov16(-0.32), floattov16(-0.22), 0);
+            glVertex3v16(floattov16(0.32), floattov16(-0.22), 0);
+            glVertex3v16(0, floattov16(0.36), 0);
+            glEnd();
+            glPopMatrix(1);
+        }
+    }
+
+    /* sol */
+    if (sy2 > -floattof32(0.05) && skyView(sx, sy2, dz, yaw, pitch, &vx, &vy, &vz)) {
+        if (sy2 < floattof32(0.3)) skyQuad(vx, vy, vz, floattov16(5.0), floattov16(5.0), 31, 17, 5);   /* alba y ocaso */
+        else                       skyQuad(vx, vy, vz, floattov16(5.0), floattov16(5.0), 31, 30, 14);
+    }
+    /* luna: opuesta al sol */
+    if (-sy2 > -floattof32(0.05) && skyView(-sx, -sy2, -dz, yaw, pitch, &vx, &vy, &vz)) {
+        skyQuad(vx, vy, vz, floattov16(3.6), floattov16(3.6), 27, 28, 31);
+        skyQuad(vx + I2F(1) / 2, vy + floattof32(0.6), vz + floattof32(0.4), floattov16(1.1), floattov16(1.1), 20, 21, 26);   /* un crater */
+    }
+}
+
 /* Dibuja todo un cuadro en 3D (primera persona) */
 static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 {
     int i;
 
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+    glLoadIdentity();
+    drawSky(yaw & 0x7FFF, pitch & 0x7FFF);
     glLoadIdentity();
     glRotateXi(pitch & 0x7FFF);
     glRotateYi((-yaw) & 0x7FFF);
@@ -3012,8 +3267,6 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 
     drawMarket();
     drawHouse();
-    drawFence();
-    drawGate();
 
     for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i]);
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) drawSlime(&slimes[i]);
@@ -3072,7 +3325,8 @@ int main(void)
     consoleDemoInit();                 /* pantalla inferior: texto */
 
     glInit();
-    glEnable(GL_ANTIALIAS);
+    initSky();
+    glEnable(GL_ANTIALIAS | GL_TEXTURE_2D);
     glClearColor(14, 24, 31, 31);
     glClearPolyID(63);
     glClearDepth(0x7FFF);
@@ -3225,6 +3479,7 @@ int main(void)
         if (--spawnTimer <= 0) {
             spawnTimer = 90;
             if (countAlive() < MAX_SLIMES) spawnWild();
+            spawnWildHen();
         }
 
         /* ---- precios y mensajes ---- */
