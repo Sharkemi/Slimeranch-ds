@@ -1,5 +1,11 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 23)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 25)
+ *
+ *  v25: slimes LARGOS (mezclas). Un slime puro que se come el plort de OTRO tipo
+ *  se convierte en largo de los dos tipos (al otro no le pasa nada). Come lo de los dos, da 1 plort de cada tipo
+ *  (4 si come la favorita de alguno: 2 de cada uno), es mas grande y salta alto.
+ *  No cabe en la mochila: la aspiradora lo deja pegado a la boquilla y se suelta disparando.
+ *  La barrera del corral es de un solo sentido: lo disparado entra pero no sale.
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
@@ -36,6 +42,7 @@
  */
 
 #include <nds.h>
+#include <fat.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -399,6 +406,57 @@ static const int slimeCol[NUM_TYPES][3] = {
 static const signed char slimeCat[NUM_TYPES] = { -1, FC_FRUIT, FC_VEG, FC_MEAT, FC_VEG, FC_FRUIT, FC_FRUIT };
 static const signed char slimeFav[NUM_TYPES] = { -1, F_MORA, F_CALABAZA, F_PAVO, F_PEPINO, F_NARANJA, F_LUNA };
 static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 };   /* Lava, Limon y Antiguo saltan alto (x2); la Hada vuela (x1.7 y cae despacio) */   /* comida favorita (da 2 plorts) */
+
+/* ---- Slimes LARGOS (mezcla de dos tipos) ----
+ * Un largo se guarda en el mismo campo "type" del slime: 0..6 son los tipos puros y
+ * LARGO0.. son las 21 parejas posibles (a < b). Asi el Slime no cambia de tamano y
+ * las partidas guardadas de la v24 se siguen cargando igual. */
+#define NUM_PAIRS     (NUM_TYPES * (NUM_TYPES - 1) / 2)   /* 21 combinaciones */
+#define LARGO0        NUM_TYPES
+#define NUM_SKINDS    (NUM_TYPES + NUM_PAIRS)           /* tipos puros + largos */
+#define IS_LARGO(t)   ((t) >= LARGO0)
+#define LARGO_R       floattof32(0.62)      /* radio de choque: ocupa mas lugar */
+#define LARGO_H       floattof32(0.95)
+#define LARGO_JUMP    8192                  /* todos los largos saltan alto (x2): necesitan muros altos */
+#define LARGO_SCALE   floattof32(1.0)       /* tamano de dibujo (un slime normal es 0.75) */
+static unsigned char pairA[NUM_PAIRS], pairB[NUM_PAIRS];
+static int heldLargo = -1;                  /* largo pegado a la boquilla (indice en slimes) o -1 */
+
+static void initPairs(void)
+{
+    int a, b, k = 0;
+    for (a = 0; a < NUM_TYPES; a++)
+        for (b = a + 1; b < NUM_TYPES; b++) { pairA[k] = (unsigned char)a; pairB[k] = (unsigned char)b; k++; }
+}
+
+/* Tipo de slime (puro o largo) de la mezcla de a y b */
+static int largoType(int a, int b)
+{
+    int k;
+    if (a == b) return a;
+    if (a > b) { int t = a; a = b; b = t; }
+    for (k = 0; k < NUM_PAIRS; k++)
+        if (pairA[k] == a && pairB[k] == b) return LARGO0 + k;
+    return a;
+}
+
+/* Las dos partes de un slime: para uno puro, las dos son el mismo tipo */
+static int partA(int t) { return IS_LARGO(t) ? pairA[t - LARGO0] : t; }
+static int partB(int t) { return IS_LARGO(t) ? pairB[t - LARGO0] : t; }
+static int hasPart(int t, int p) { return partA(t) == p || partB(t) == p; }
+static int slimeJumpOf(int t)
+{
+    int j;
+    if (!IS_LARGO(t)) return slimeJump[t];
+    j = slimeJump[partA(t)];
+    if (slimeJump[partB(t)] > j) j = slimeJump[partB(t)];
+    return (j < LARGO_JUMP) ? LARGO_JUMP : j;
+}
+static f32 slimeRad(int t) { return IS_LARGO(t) ? LARGO_R : SLIME_R; }
+static f32 slimeHgt(int t) { return IS_LARGO(t) ? LARGO_H : SLIME_H; }
+
+/* Nombre corto de un slime ("Fresa", "Arandano"...): itemName sin el "Slime " */
+static const char *typeShort(int t) { return itemName[ITEM_SLIME0 + t] + 6; }
 
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
 /* Parcelas como en el mapa del rancho: 2 a la derecha y 4 (2x2) a la izquierda en el pasto, y 2 en la terraza del fondo junto a la casa */
@@ -1115,6 +1173,7 @@ static void initPlots(void)
     for (i = 0; i < NUM_PLOTS; i++) plotType[i] = PLOT_EMPTY;
     memset(siloAmt, 0, sizeof(siloAmt));
     memset(plotUp, 0, sizeof(plotUp));
+    heldLargo = -1;
     siloSel = 0;
     nearSilo = -1;
     menuPlot = -1;
@@ -1476,7 +1535,10 @@ static void drawHud(int region)
         bar[10] = 0;
         iprintf("\x1b[4;2HEnergia [%s]%s", bar, tired ? " !" : "  ");
     }
-    iprintf("\x1b[5;2HMochila (toca un slot):");
+    if (heldLargo >= 0)                                  /* largo pegado: se suelta disparando */
+        iprintf("\x1b[5;1HBoquilla: %s+%s", typeShort(partA(slimes[heldLargo].type)), typeShort(partB(slimes[heldLargo].type)));
+    else
+        iprintf("\x1b[5;2HMochila (toca un slot):");
     for (i = 0; i < NUM_SLOTS; i++) {
         row = 6 + i * 2;
         if (slots[i].count > 0)
@@ -1562,7 +1624,7 @@ static int itemMoving(const Item *it)
 static void collideItems(void)
 {
     int i, j;
-    const f32 minIS = SLIME_R + ITEM_R;
+    f32 minIS;
 
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *a = &items[i];
@@ -1576,9 +1638,10 @@ static void collideItems(void)
             int amoving;
 
             if (!s->active || s->sucked) continue;
+            minIS = slimeRad(s->type) + ITEM_R;      /* los largos son mas anchos */
 
             dy = a->y - s->y;
-            if (dy > SLIME_H || dy < -floattof32(0.3)) continue;
+            if (dy > slimeHgt(s->type) || dy < -floattof32(0.3)) continue;
 
             dx = a->x - s->x;
             dz = a->z - s->z;
@@ -1714,7 +1777,7 @@ static void updateHadas(void)
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
-        if (!s->active || s->type != T_HADA || s->sucked) continue;
+        if (!s->active || !hasPart(s->type, T_HADA) || s->sucked) continue;   /* tambien los largos con Hada */
         if (!day || hadaKept(s)) s->fade = 0;
         else if (++s->fade >= HADA_FADE) s->active = 0;
     }
@@ -1976,9 +2039,21 @@ static void despawnFar(void)
     }
 }
 
+static int dietAllowsPure(int t, int food)
+{
+    return slimeCat[t] < 0 || slimeCat[t] == foodCat[food];
+}
+
+/* Un slime PURO se come el plort de otro tipo (y se vuelve largo). Los largos no comen plorts. */
+static int canEatPlort(int slimeType, int plortType)
+{
+    return !IS_LARGO(slimeType) && plortType != slimeType;
+}
+
+/* Un largo come lo que come cualquiera de sus dos partes */
 static int dietAllows(int slimeType, int food)
 {
-    return slimeCat[slimeType] < 0 || slimeCat[slimeType] == foodCat[food];
+    return dietAllowsPure(partA(slimeType), food) || dietAllowsPure(partB(slimeType), food);
 }
 
 /*
@@ -1995,8 +2070,9 @@ static int findFood(const Slime *s, f32 *dx, f32 *dz)
     for (j = 0; j < MAX_ITEMS; j++) {
         const Item *it = &items[j];
         f32 ex, ez, d2;
-        if (!it->active || it->sucked || !IS_FOOD(it->kind)) continue;
-        if (!dietAllows(s->type, it->kind - ITEM_FOOD0)) continue;
+        if (!it->active || it->sucked) continue;
+        if (IS_PLORT(it->kind)) { if (!canEatPlort(s->type, it->kind - ITEM_PLORT0)) continue; }
+        else if (!IS_FOOD(it->kind) || !dietAllows(s->type, it->kind - ITEM_FOOD0)) continue;
         ex = it->x - s->x;
         ez = it->z - s->z;
         d2 = mulf32(ex, ex) + mulf32(ez, ez);
@@ -2009,7 +2085,7 @@ static int findFood(const Slime *s, f32 *dx, f32 *dz)
 static void collideSlimes(void)
 {
     int i, j;
-    const f32 minD = SLIME_R * 2;
+    f32 minD;
 
     for (i = 0; i < MAX_SLIMES - 1; i++) {
         Slime *a = &slimes[i];
@@ -2021,10 +2097,11 @@ static void collideSlimes(void)
             f32 dx, dz, dy, d2, d, nx, nz, half;
 
             if (!b->active || b->sucked) continue;
+            minD = slimeRad(a->type) + slimeRad(b->type);      /* los largos ocupan mas lugar */
 
             dy = a->y - b->y;
             if (dy < 0) dy = -dy;
-            if (dy > SLIME_H) continue;
+            if (dy > ((IS_LARGO(a->type) || IS_LARGO(b->type)) ? LARGO_H : SLIME_H)) continue;
 
             dx = b->x - a->x;
             dz = b->z - a->z;
@@ -2058,9 +2135,39 @@ static void collideSlimes(void)
     }
 }
 
+/* Corral (solo corrales) en el que esta el punto, o -1 */
+static int corralOnlyAt(f32 x, f32 z)
+{
+    int i;
+    f32 h = I2F(PAD_HALF);
+    for (i = 0; i < NUM_PLOTS; i++) {
+        if (plotType[i] != PLOT_CORRAL) continue;
+        if (x >= I2F(plotCX[i]) - h && x <= I2F(plotCX[i]) + h &&
+            z >= I2F(plotCZ[i]) - h && z <= I2F(plotCZ[i]) + h) return i;
+    }
+    return -1;
+}
+
+/* Mete (x, z) dentro del corral p, a "r" de la barrera. Devuelve 1 en x, 2 en z si choco. */
+static int clampInCorral(int p, f32 *x, f32 *z, f32 r)
+{
+    f32 lim = I2F(PAD_HALF) - FENCE_T - r;
+    f32 cx = I2F(plotCX[p]), cz = I2F(plotCZ[p]);
+    int hit = 0;
+    if (*x < cx - lim) { *x = cx - lim; hit |= 1; }
+    if (*x > cx + lim) { *x = cx + lim; hit |= 1; }
+    if (*z < cz - lim) { *z = cz - lim; hit |= 2; }
+    if (*z > cz + lim) { *z = cz + lim; hit |= 2; }
+    return hit;
+}
+
 static void updateSlimes(void)
 {
     int i;
+    static signed char prevCorral[MAX_SLIMES];   /* corral donde estaba cada slime al empezar el cuadro */
+
+    for (i = 0; i < MAX_SLIMES; i++)
+        prevCorral[i] = (signed char)(slimes[i].active ? corralOnlyAt(slimes[i].x, slimes[i].z) : -1);
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
@@ -2076,7 +2183,7 @@ static void updateSlimes(void)
         } else if (s->y > 0 || s->vy != 0) {
             /* en el aire */
             f32 ox = s->x, oz = s->z;
-            s->vy += (s->type == T_HADA) ? GRAVITY / 3 : GRAVITY;      /* la Hada planea */
+            s->vy += hasPart(s->type, T_HADA) ? GRAVITY / 3 : GRAVITY;      /* la Hada (y sus largos) planea */
             s->y  += s->vy;
             s->x  += s->vx;
             s->z  += s->vz;
@@ -2126,7 +2233,7 @@ static void updateSlimes(void)
                     s->vx = mulf32(sinLerp(s->heading), hs);
                     s->vz = mulf32(cosLerp(s->heading), hs);
                 }
-                s->vy = mulf32(HOP_VY, slimeJump[s->type]);
+                s->vy = mulf32(HOP_VY, slimeJumpOf(s->type));
                 if (s->hunger >= HUNGER_AGIT) s->vy = s->vy * 11 / 10;         /* agitado: salta un poco mas (sin pasar la cerca) */
             }
         }
@@ -2144,7 +2251,15 @@ static void updateSlimes(void)
             clampWorld(&s->x, &s->z);
             s->heading = (s->heading + ANG(180)) & 0x7FFF;
         }
-        pushOutObstacles(&s->x, &s->z, SLIME_R, s->y, (s->thrown && !s->bumped) ? 0 : OB_WALKER);
+        pushOutObstacles(&s->x, &s->z, slimeRad(s->type), s->y, (s->thrown && !s->bumped) ? 0 : OB_WALKER);
+        /* la barrera del corral es de un solo sentido: lo disparado entra, pero no sale
+         * (solo sale por encima si la barrera es baja: muros altos y techo lo evitan) */
+        if (!s->sucked && s->thrown && prevCorral[i] >= 0 && s->y < barrierTop(prevCorral[i]) &&
+            corralOnlyAt(s->x, s->z) != prevCorral[i]) {
+            int hit = clampInCorral(prevCorral[i], &s->x, &s->z, slimeRad(s->type));
+            if (hit & 1) s->vx = -s->vx / 2;               /* rebota contra la barrera */
+            if (hit & 2) s->vz = -s->vz / 2;
+        }
         if (!s->sucked && !s->thrown && s->y <= 0 && !inRanchM(s->x, s->z, 0) &&
             mountDist(F2I(s->x), F2I(s->z)) > 0)
             s->active = 0;                                   /* nunca en las montanas */
@@ -2155,6 +2270,7 @@ static void updateSlimes(void)
 static void updateEating(void)
 {
     int i, j;
+    f32 eatR;
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
@@ -2166,7 +2282,8 @@ static void updateEating(void)
             if (--s->digest == 0 && s->owed > 0) {
                 f32 vx = ((rand() % 9) - 4) * floattof32(0.01);
                 f32 vz = ((rand() % 9) - 4) * floattof32(0.01);
-                if (spawnItem(ITEM_PLORT0 + s->type, s->x, s->y + floattof32(0.4), s->z,
+                int pt = (s->owed & 1) ? partA(s->type) : partB(s->type);   /* un largo alterna sus dos plorts */
+                if (spawnItem(ITEM_PLORT0 + pt, s->x, s->y + floattof32(0.4), s->z,
                               vx, floattof32(0.14), vz)) {
                     s->owed--;
                     if (s->owed > 0) s->digest = PLORT_GAP;
@@ -2180,15 +2297,22 @@ static void updateEating(void)
 
         /* sin hambre suficiente no come, aunque tenga comida enfrente */
         if (s->hunger < HUNGER_EAT) continue;
+        eatR = IS_LARGO(s->type) ? EAT_R + floattof32(0.17) : EAT_R;   /* el largo es mas ancho */
 
         for (j = 0; j < MAX_ITEMS; j++) {
             Item *it = &items[j];
             f32 dx, dz, dy, d2;
             int food;
 
-            if (!it->active || it->sucked || !IS_FOOD(it->kind)) continue;
-            food = it->kind - ITEM_FOOD0;
-            if (!dietAllows(s->type, food)) continue;
+            if (!it->active || it->sucked) continue;
+            if (IS_PLORT(it->kind)) {                            /* plort de otro tipo: se vuelve largo */
+                if (!canEatPlort(s->type, it->kind - ITEM_PLORT0)) continue;
+                food = -1;
+            } else {
+                if (!IS_FOOD(it->kind)) continue;
+                food = it->kind - ITEM_FOOD0;
+                if (!dietAllows(s->type, food)) continue;
+            }
 
             dy = it->y - s->y;
             if (dy < 0) dy = -dy;
@@ -2197,13 +2321,27 @@ static void updateEating(void)
             dx = it->x - s->x;
             dz = it->z - s->z;
             d2 = mulf32(dx, dx) + mulf32(dz, dz);
-            if (d2 > mulf32(EAT_R, EAT_R)) continue;
+            if (d2 > mulf32(eatR, eatR)) continue;
 
             it->active = 0;                  /* se la comio */
             s->hunger -= HUNGER_FOOD;
             if (s->hunger < 0) s->hunger = 0;
             s->digest = DIGEST_FRAMES;
-            s->owed = (slimeFav[s->type] == food) ? 2 : 1;
+            if (food < 0) {
+                /* se comio un plort: se transforma en largo; no suelta plorts por esto */
+                s->type = largoType(s->type, it->kind - ITEM_PLORT0);
+                s->owed = 0;
+                s->fade = 0;
+                if (s->y == 0 && s->vy == 0) s->vy = floattof32(0.22);   /* saltito al crecer */
+                noteText = "Nacio un slime largo!";
+                noteTimer = 150;
+            } else if (IS_LARGO(s->type)) {
+                /* largo: 1 plort de cada parte; con la favorita de cualquiera, 2 de cada una */
+                int fav = (slimeFav[partA(s->type)] == food || slimeFav[partB(s->type)] == food);
+                s->owed = fav ? 4 : 2;
+            } else {
+                s->owed = (slimeFav[s->type] == food) ? 2 : 1;
+            }
             hudDirty = 1;
             break;
         }
@@ -2293,12 +2431,28 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
     nozzlePos(px, py, pz, yaw, pitch, &nx, &ny, &nz);
     gyN = terrainY(nx, nz);
 
+    /* largo pegado a la boquilla: va contigo y tapa la aspiradora hasta que lo dispares */
+    if (heldLargo >= 0) {
+        Slime *h = &slimes[heldLargo];
+        if (!h->active) heldLargo = -1;
+        else {
+            h->x = nx;  h->z = nz;
+            h->y = ny - SLIME_CY - terrainY(nx, nz);
+            if (h->y < 0) h->y = 0;
+            h->vx = h->vy = h->vz = 0;
+            h->thrown = 0;  h->bumped = 0;
+            h->sucked = 1;
+            on = 0;                                       /* con la boquilla tapada no aspira nada mas */
+        }
+    }
+
     /* slimes */
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
         int was = s->sucked;
         f32 dx, dz, d2, d, ty, rem, ay;
 
+        if (i == heldLargo) continue;
         s->sucked = 0;
         if (!on || !s->active || s->ignoreVac > 0) continue;
 
@@ -2336,7 +2490,12 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
         s->sucked = 1;
 
         if (rem <= NOZ_CAPTURE) {
-            if (storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
+            if (IS_LARGO(s->type) && heldLargo < 0) {
+                heldLargo = i;                /* muy grande para la mochila: se queda pegado a la boquilla */
+                s->sucked = 1;
+                nozAbsorb = ABSORB_FRAMES;
+                hudDirty = 1;
+            } else if (!IS_LARGO(s->type) && storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
                 s->active = 0;           /* cupo: se guarda en la mochila */
                 s->sucked = 0;
                 nozAbsorb = ABSORB_FRAMES;
@@ -2409,7 +2568,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
     Slot *sl = &slots[selSlot];
     f32 horiz, x, y, z, vx, vy, vz;
 
-    if (sl->count <= 0) return 0;
+    if (heldLargo < 0 && sl->count <= 0) return 0;
 
     horiz = mulf32(FIRE_SPEED, cosLerp(pitch));
     x  = px - mulf32(sinLerp(yaw), floattof32(0.6));
@@ -2419,6 +2578,31 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
     vx = mulf32(-sinLerp(yaw), horiz);
     vz = mulf32(-cosLerp(yaw), horiz);
     vy = mulf32(-sinLerp(pitch), FIRE_SPEED) + FIRE_LIFT;
+
+    if (heldLargo >= 0 || IS_SLIME(sl->item)) {            /* disparando desde dentro de un corral, el slime sale dentro */
+        int cp = corralOnlyAt(px, pz);
+        if (cp >= 0) clampInCorral(cp, &x, &z, (heldLargo >= 0) ? LARGO_R : SLIME_R);
+    }
+
+    if (heldLargo >= 0) {                                 /* primero sale el largo pegado a la boquilla */
+        Slime *s = &slimes[heldLargo];
+        heldLargo = -1;
+        if (s->active) {
+            s->x = x;  s->z = z;  s->y = y;
+            s->vx = vx;  s->vy = vy;  s->vz = vz;
+            s->heading = yaw & 0x7FFF;
+            s->sucked = 0;
+            s->thrown = 1;
+            s->bumped = 0;
+            s->timer = 60;
+            s->ignoreVac = BUMP_IGNORE;                   /* que no se vuelva a pegar enseguida */
+            nozFire = FIRE_FRAMES;
+            hudDirty = 1;
+            return 1;
+        }
+        hudDirty = 1;
+        if (sl->count <= 0) return 0;
+    }
 
     if (IS_SLIME(sl->item)) {
         for (i = 0; i < MAX_SLIMES; i++) {
@@ -2725,7 +2909,8 @@ static void drawEye(v16 cx)
     glVertex3v16(cx + w, y + h, z); glVertex3v16(cx - w, y + h, z);
 }
 
-static void drawSlimeBody(int r, int g, int b)
+/* Cuerpo del slime: (r,g,b) abajo y (r2,g2,b2) arriba. Un largo lleva un color en cada mitad. */
+static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
 {
     const v16 y1 = floattov16(0.55);
     const v16 yt = floattov16(0.95);
@@ -2743,7 +2928,7 @@ static void drawSlimeBody(int r, int g, int b)
     glEnd();
 
     glBegin(GL_TRIANGLES);
-    setColor(r, g, b);
+    setColor(r2, g2, b2);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
         glVertex3v16((HX[i] * 3) / 4, y1, (HZ[i] * 3) / 4);
@@ -2757,6 +2942,11 @@ static void drawSlimeBody(int r, int g, int b)
     drawEye(floattov16(-0.28));
     drawEye(floattov16(0.28));
     glEnd();
+}
+
+static void drawSlimeBody(int r, int g, int b)
+{
+    drawSlimeBody2(r, g, b, r, g, b);
 }
 
 /* Alas de la Hada: dos triangulos por lado que aletean (se dibujan por los dos lados) */
@@ -2843,9 +3033,28 @@ static void drawSlimeAccent(int type, int phase)
     }
 }
 
+/* Cuerpo y rasgos de un slime (puro o largo), en el espacio del cuerpo. Las alas de la Hada van aparte. */
+static void drawSlimeModel(int type, int phase)
+{
+    int ta = partA(type), tb = partB(type);
+    drawSlimeBody2(slimeCol[ta][0], slimeCol[ta][1], slimeCol[ta][2],
+                   slimeCol[tb][0], slimeCol[tb][1], slimeCol[tb][2]);
+    if (ta == tb) { drawSlimeAccent(ta, phase); return; }
+    /* largo: los rasgos de los dos tipos, uno a cada lado */
+    glPushMatrix();
+    glTranslatef32(-floattof32(0.24), 0, 0);
+    drawSlimeAccent(ta, phase);
+    glPopMatrix(1);
+    glPushMatrix();
+    glTranslatef32(floattof32(0.24), 0, 0);
+    drawSlimeAccent(tb, phase + 5000);
+    glPopMatrix(1);
+}
+
 static void drawSlime(const Slime *s)
 {
-    f32 base = floattof32(0.75);
+    int largo = IS_LARGO(s->type);
+    f32 base = largo ? LARGO_SCALE : floattof32(0.75);
     f32 sx, sy, gy;
     v16 sh;
     f32 shr;
@@ -2871,14 +3080,14 @@ static void drawSlime(const Slime *s)
         sx = mulf32(base, 4096 - (w >> 5));
     }
 
-    shr = floattof32(0.8) - (s->y >> 2);
+    shr = (largo ? floattof32(1.05) : floattof32(0.8)) - (s->y >> 2);
     if (shr < 800) shr = 800;
     sh = (v16)shr;
     drawShadow(s->x, s->z, sh);
 
     gy = terrainY(s->x, s->z);
 
-    if (s->type == T_HADA) {                              /* flota, brilla y titila cuando se esta por ir */
+    if (hasPart(s->type, T_HADA)) {                       /* flota, brilla y titila cuando se esta por ir */
         int savedLight = lightK;
         int bob = sinLerp((tick * 420 + s->wob) & 0x7FFF) >> 5;
         if (s->fade > HADA_FADE - 360 && (tick & 4)) return;
@@ -2888,9 +3097,10 @@ static void drawSlime(const Slime *s)
         glRotateYi(s->heading & 0x7FFF);
         glPushMatrix();
         glScalef32(sx, sy, sx);
-        drawSlimeBody(slimeCol[T_HADA][0], slimeCol[T_HADA][1], slimeCol[T_HADA][2]);
+        drawSlimeModel(s->type, tick * 400 + s->wob);
         glPopMatrix(1);
-        glTranslatef32(0, floattof32(0.45), 0);
+        glTranslatef32(0, mulf32(base, floattof32(0.6)), 0);
+        if (largo) glScalef32(5461, 5461, 5461);          /* alas mas grandes para el largo */
         drawHadaWings(sinLerp((tick * 3000) & 0x7FFF) >> 6);
         glPopMatrix(1);
         lightK = savedLight;
@@ -2901,8 +3111,7 @@ static void drawSlime(const Slime *s)
     glTranslatef32(s->x, gy + s->y + SHADOW_LIFT, s->z);    /* sobre la sombra: no la atraviesa */
     glRotateYi(s->heading & 0x7FFF);
     glScalef32(sx, sy, sx);
-    drawSlimeBody(slimeCol[s->type][0], slimeCol[s->type][1], slimeCol[s->type][2]);
-    drawSlimeAccent(s->type, tick * 400 + s->wob);
+    drawSlimeModel(s->type, tick * 400 + s->wob);
     glPopMatrix(1);
 }
 
@@ -3517,6 +3726,21 @@ static void drawViewmodel(int vac)
     else     drawBox(floattov16(0.10), floattov16(0.10), floattov16(0.06), 6, 10, 18);
     glPopMatrix(1);
 
+    if (heldLargo >= 0 && slimes[heldLargo].active) {     /* largo pegado a la punta: chiquito para no tapar la vista */
+        int t = slimes[heldLargo].type;
+        int w = sinLerp((tick * 700) & 0x7FFF) >> 5;
+        glPushMatrix();
+        glTranslatef32(0, -floattof32(0.16), -floattof32(0.78));
+        glRotateYi((-ANG(13)) & 0x7FFF);                 /* sus ojos (+z) te miran a ti */
+        glScalef32(floattof32(0.30) - (w >> 1), floattof32(0.30) + w, floattof32(0.30) - (w >> 1));
+        drawSlimeModel(t, tick * 400);
+        if (hasPart(t, T_HADA)) {
+            glTranslatef32(0, floattof32(0.6), 0);
+            drawHadaWings(sinLerp((tick * 3000) & 0x7FFF) >> 6);
+        }
+        glPopMatrix(1);
+    }
+
     glPopMatrix(1);
     lightK = savedLight;
 }
@@ -3754,7 +3978,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawGate();
 
     for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i]);
-    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) drawSlime(&slimes[i]);
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i]);   /* el pegado va en la boquilla */
     drawRemotePlayers();
 
     /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla */
@@ -3873,14 +4097,14 @@ static int hasSave = 0;
 static int fsReady = 0;
 static int fsErr = 0;                       /* 1 = falta libfat, 2 = la SD no responde */
 
-/* libfat es opcional: si no esta enlazada (-lfat) el juego compila y simplemente no guarda */
-extern unsigned char fatInitDefault(void) __attribute__((weak));
-
+/* libfat es obligatoria (-lfat en el Makefile, antes de -lnds9).
+ * Antes se declaraba fatInitDefault como simbolo "debil": el enlazador no
+ * lo sacaba de libfat y el juego siempre decia "Falta -lfat". Ahora se llama
+ * normal; si faltara -lfat, la compilacion falla con un error claro. */
 static void initStorage(void)
 {
     fsErr = 0;
-    if (fatInitDefault == 0)       fsErr = 1;
-    else if (!fatInitDefault())    fsErr = 2;
+    if (!fatInitDefault()) fsErr = 2;   /* la SD no responde (DLDI?) */
     fsReady = (fsErr == 0);
 }
 
@@ -3907,8 +4131,11 @@ static void buildSaveBlob(SaveBlob *b)
     memcpy(b->slots, slots, sizeof(slots));
     for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
         const Slime *s = &slimes[i];
-        if (!s->active || s->sucked || !inRanchM(s->x, s->z, 0)) continue;
-        b->slimes[i] = *s;
+        if (i == heldLargo && s->active) {               /* el largo de la boquilla se guarda donde estas */
+            b->slimes[i] = *s;
+            b->slimes[i].sucked = 0;
+        } else if (!s->active || s->sucked || !inRanchM(s->x, s->z, 0)) continue;
+        else b->slimes[i] = *s;
         b->slimes[i].y = 0;
         b->slimes[i].vx = b->slimes[i].vy = b->slimes[i].vz = 0;
         b->slimes[i].thrown = b->slimes[i].bumped = 0;
@@ -3955,13 +4182,15 @@ static void applySaveBlob(const SaveBlob *b)
     }
     for (i = 0; i < MAX_SLIMES; i++) {
         slimes[i] = b->slimes[i];
-        if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_TYPES)) slimes[i].active = 0;
+        if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_SKINDS)) slimes[i].active = 0;   /* tipos puros y largos */
+        slimes[i].sucked = 0;
     }
     for (i = 0; i < MAX_ITEMS; i++) {
         items[i] = b->items[i];
         if (items[i].active && (items[i].kind < 0 || items[i].kind >= NUM_ITEMS)) items[i].active = 0;
     }
     menuPlot = -1;  nearPlot = -1;  nearSilo = -1;  siloSel = 0;  selSlot = 0;
+    heldLargo = -1;
     noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
@@ -4328,6 +4557,7 @@ static void initEngine(void)
 
     glInit();
     initSky();
+    initPairs();                       /* tabla de los 21 largos */
     glEnable(GL_ANTIALIAS | GL_TEXTURE_2D);
     glClearColor(14, 24, 31, 31);
     glClearPolyID(63);
@@ -4518,7 +4748,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         updateSilos();
         updateCorralUpgrades();
         updateCoops();
-        siloExtract(vac);
+        siloExtract(vac && heldLargo < 0);
         updatePlants();
         updateMarket();
         despawnFar();
