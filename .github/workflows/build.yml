@@ -29,7 +29,10 @@ jobs:
           TEMPLATE=$(dirname "$MK")
           echo "Usando plantilla: $TEMPLATE"
           cp -rn "$TEMPLATE"/. .
-
+          dkp-pacman -S --noconfirm libfat-nds || true
+          sed -i 's/^LIBS.*/LIBS := -lfat -lnds9/' Makefile
+          grep -n '^LIBS' Makefile
+          
       - name: Compilar
         run: make TARGET=slimeranch
 
