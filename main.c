@@ -1,5 +1,5 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 7)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 8)
  *
  *  Mundo abierto continuo (sin teletransportes):
  *    - terreno irregular con colinas, rocas y un anillo de montanas
@@ -58,8 +58,8 @@ typedef int f32;
 #define MAX_ITEMS     32                    /* comida y plorts sueltos en el mundo */
 #define MAX_WILD      8                     /* slimes silvestres a la vez */
 #define MAX_OBJS      200                   /* arboles y rocas cargados */
-#define NUM_PLOTS     6                     /* parcelas del rancho */
-#define SPOTS_PER     4                     /* lugares de siembra de un huerto */
+#define NUM_PLOTS     8                     /* parcelas del rancho */
+#define SPOTS_PER     1                     /* un huerto = una sola planta */
 #define NUM_SPOTS     (NUM_PLOTS * SPOTS_PER)
 #define FIRST_WILD    NUM_SPOTS             /* de aqui en adelante: plantas silvestres */
 #define MAX_PLANTS    (NUM_SPOTS + 20)
@@ -87,8 +87,8 @@ typedef int f32;
 #define PLAY_ZH       75
 #define LIMIT         102                   /* tope para el jugador y los objetos */
 
-/* Rancho: rectangulo x de -24 a 24, z de 32 a 80, puerta en el lado norte */
-#define RANCH_HX      24
+/* Rancho: rectangulo x de -30 a 30, z de 32 a 80, puerta en el lado norte */
+#define RANCH_HX      30
 #define RANCH_Z0      32
 #define RANCH_Z1      80
 #define GATE_HALF     2
@@ -106,8 +106,7 @@ typedef int f32;
 #define SELL_R        floattof32(1.5)
 #define SELL_Y0       floattof32(0.4)
 #define SELL_Y1       floattof32(2.6)
-#define SPOT_HALF     floattof32(1.3)       /* medio ancho de un lugar de siembra */
-#define SPOT_OFF      floattof32(2.4)
+#define SPOT_HALF     floattof32(2.0)       /* medio ancho del cuadro de siembra */
 #define PAD_HALF      5                     /* la parcela mide 10 x 10 */
 #define BTN_DZ        floattof32(5.8)       /* el boton esta al norte de la parcela */
 #define BTN_R         floattof32(3.5)       /* distancia para poder activarlo */
@@ -315,8 +314,8 @@ static const int slimeDiet[NUM_TYPES] = { 3, 1, 2 };   /* Rosa: todo, Azul: Baya
 static const int slimeFav[NUM_TYPES]  = { 0, 0, 1 };   /* comida favorita (da 2 plorts) */
 
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
-static const int plotCX[NUM_PLOTS] = { -14, 0, 14, -14, 0, 14 };
-static const int plotCZ[NUM_PLOTS] = {  58, 58, 58,  72, 72, 72 };
+static const int plotCX[NUM_PLOTS] = { -21, -7, 7, 21, -21, -7, 7, 21 };
+static const int plotCZ[NUM_PLOTS] = {  58, 58, 58, 58,  72, 72, 72, 72 };
 static int plotType[NUM_PLOTS];
 static int menuPlot = -1, menuSel = 0, nearPlot = -1;
 static const char *noteText = "";
@@ -327,7 +326,7 @@ static const char *buildName[NUM_BUILDS] = { "Corral", "Huerto", "Silo" };
 static const int   buildCost[NUM_BUILDS] = { 250, 200, 150 };
 static const char *buildDesc[NUM_BUILDS] = {
     "Cerca para tus slimes.",
-    "4 lugares para cultivar.",
+    "1 planta; dispara comida.",
     "Almacen (funcion pronto)."
 };
 
@@ -886,15 +885,15 @@ static void initPlots(void)
     nearPlot = -1;
 }
 
-/* Un huerto trae 4 lugares de siembra */
+/* Un huerto trae un solo cuadro de siembra en el centro */
 static void activateGarden(int plot)
 {
     int q;
     for (q = 0; q < SPOTS_PER; q++) {
         Plant *p = &plants[plot * SPOTS_PER + q];
         p->active = 1;
-        p->x = I2F(plotCX[plot]) + ((q & 1) ? SPOT_OFF : -SPOT_OFF);
-        p->z = I2F(plotCZ[plot]) + ((q & 2) ? SPOT_OFF : -SPOT_OFF);
+        p->x = I2F(plotCX[plot]);
+        p->z = I2F(plotCZ[plot]);
         p->gy = 0;
         p->food = 0;
         p->stage = 0;
@@ -2403,15 +2402,17 @@ static void drawFence(void)
         drawFenceRun(-RANCH_HX, z, 6, 0);
         drawFenceRun( RANCH_HX, z, 6, 0);
     }
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < 5; k++) {
         int x = -RANCH_HX + 6 + 12 * k;
         drawFenceRun(x, RANCH_Z1, 6, 1);
     }
     /* lado norte, con la puerta en medio */
-    drawFenceRun(-19, RANCH_Z0, 5, 1);
-    drawFenceRun(-8,  RANCH_Z0, 6, 1);   /* de -14 a -2 */
-    drawFenceRun(8,   RANCH_Z0, 6, 1);   /* de 2 a 14 */
-    drawFenceRun(19,  RANCH_Z0, 5, 1);
+    drawFenceRun(-24, RANCH_Z0, 6, 1);   /* de -30 a -18 */
+    drawFenceRun(-12, RANCH_Z0, 6, 1);   /* de -18 a -6 */
+    drawFenceRun(-4,  RANCH_Z0, 2, 1);   /* de -6 a -2 */
+    drawFenceRun(4,   RANCH_Z0, 2, 1);   /* de 2 a 6 */
+    drawFenceRun(12,  RANCH_Z0, 6, 1);
+    drawFenceRun(24,  RANCH_Z0, 6, 1);
 }
 
 /* Base cuadrada de una parcela + poste con boton verde (amarillo al activarlo) */
