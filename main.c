@@ -1,6 +1,9 @@
 /*
  * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 33)
  *
+ *  v36: elegir otra opcion en un menu ya no traba: solo se redibujan las filas de la
+ *  opcion que se deja y la que se elige (uiDyn), no el menu entero. Igual la barra de energia.
+ *
  *  v35: plantilla de "menu de lista" (ListMenu, lmDraw, lmHit) para hacer menus nuevos
  *  rapido; los menus de construir y de mejoras ya la usan (se ven igual que antes).
  *
@@ -1732,6 +1735,8 @@ static u16 *uiConMap = NULL;                /* el mapa de la consola en la VRAM 
 static u16 *uiVram = NULL;
 static int  uiDraw = 1;                     /* 0: el dibujo no cambia, no se toca */
 static int  uiSig[24], uiSigLen = -1;       /* "firma" de lo que se ve en el dibujo */
+static u8   uiRowOn[UI_H];                  /* 1 = esta fila se redibuja (redibujo parcial) */
+static int  uiSelY0 = 0, uiSelY1 = 0;       /* filas de la opcion elegida la vez anterior */
 static short uiRun[UI_H][2];                /* tramos de filas que cambiaron (para copiar en el VBlank) */
 static int  uiRuns = 0, uiPending = 0;
 static int  uiTheme = 0;                    /* 0 madera, 1 slime, 2 vacaspirante */
@@ -1823,7 +1828,7 @@ static void uiSetTheme(int t)
 
 static void uiPut(int x, int y, int c)
 {
-    if (uiDraw && (unsigned)x < UI_W && (unsigned)y < UI_H) uiBuf[y * UI_W + x] = C_(c);
+    if (uiDraw && (unsigned)x < UI_W && (unsigned)y < UI_H && uiRowOn[y]) uiBuf[y * UI_W + x] = C_(c);
 }
 
 static void uiFill(int x0, int y0, int x1, int y1, int c)       /* x1, y1 sin incluir */
@@ -1835,7 +1840,7 @@ static void uiFill(int x0, int y0, int x1, int y1, int c)       /* x1, y1 sin in
     if (x1 > UI_W) x1 = UI_W;
     if (y1 > UI_H) y1 = UI_H;
     if (x1 <= x0) return;
-    for (y = y0; y < y1; y++) memset(uiBuf + y * UI_W + x0, C_(c), x1 - x0);
+    for (y = y0; y < y1; y++) if (uiRowOn[y]) memset(uiBuf + y * UI_W + x0, C_(c), x1 - x0);
 }
 
 /* Rectangulo con esquinas redondas (radio r), borde de bw pixeles y una franja "shade" arriba (-1 = sin).
@@ -1855,7 +1860,7 @@ static void uiRRect(int x0, int y0, int x1, int y1, int fill, int border, int r,
         int edge = (y < y0 + bw || y >= y1 - bw);
         int in = edge ? border : (shade >= 0 && y < y0 + bw + 2) ? shade : fill;
         u8 *row;
-        if ((unsigned)y >= UI_H) continue;
+        if ((unsigned)y >= UI_H || !uiRowOn[y]) continue;
         row = uiBuf + y * UI_W;
         if (dy == 0) {                                        /* fila sin esquina: tres tramos */
             uiSpan(row, x0, x0 + bw, border);
@@ -1928,7 +1933,11 @@ static void uiBackground(void)
     int x, y, pat = uiThemes[uiTheme].pat;
     u8 *save;
     if (!uiDraw) return;
-    if (uiBackOf == uiTheme) { memcpy(uiBuf, uiBack, sizeof uiBuf); return; }   /* ya hecho: se copia */
+    if (uiBackOf == uiTheme) {                                /* ya hecho: se copia (solo las filas que tocan) */
+        for (y = 0; y < UI_H; y++) if (uiRowOn[y]) memcpy(uiBuf + y * UI_W, uiBack + y * UI_W, UI_W);
+        return;
+    }
+    memset(uiRowOn, 1, sizeof uiRowOn);                       /* fondo nuevo: todo */
     for (y = 0; y < UI_H; y++) {
         u8 *row = uiBuf + y * UI_W;
         int g = y * 8 / UI_H;
@@ -2063,26 +2072,70 @@ static int uiLogoC[4];
 static void uiLogoPut(int x, int y, int k) { if (k < 3) uiPut(x, y, uiLogoC[k]); }
 static void uiLogo(int x, int y, const char *s, int sc, int top, int bottom, int edge)
 {
+    int k, any = 0;
+    if (!uiDraw) return;
+    for (k = y - 3; k < y + 7 * sc + 6; k++) if ((unsigned)k < UI_H && uiRowOn[k]) any = 1;
+    if (!any) return;                                         /* el logo no esta en las filas a redibujar */
     uiLogoC[0] = top;  uiLogoC[1] = bottom;  uiLogoC[2] = edge;
     logoPaint(x, y, s, sc, uiLogoPut);
 }
 
-/* Empieza una pantalla. Los numeros son todo lo que cambia el DIBUJO (no el texto):
- * si son iguales a los de la vez anterior, el dibujo se queda como esta (uiDraw = 0). */
+/* Empieza una pantalla.
+ *  uiDyn(k, valor, y0, y1): una parte que cambia seguido (la opcion elegida, la barra de energia...)
+ *      y las filas de pantalla que ocupa. Se llama ANTES de uiBegin, una vez por parte (k = 0, 1...).
+ *  uiBegin(n, ...): todo lo demas que cambia el DIBUJO (no el texto).
+ *  - si algo de uiBegin cambio, se redibuja todo;
+ *  - si solo cambio alguna parte de uiDyn, solo se redibujan sus filas (las de antes y las de ahora);
+ *  - si nada cambio, el dibujo no se toca (uiDraw = 0). */
+#define UI_DYN 4
+static int uiDynN = 0, uiDynV[UI_DYN], uiDynY0[UI_DYN], uiDynY1[UI_DYN];
+static int uiDynLV[UI_DYN], uiDynLY0[UI_DYN], uiDynLY1[UI_DYN];
+static void uiSetRows(int y0, int y1)
+{
+    int y;
+    if (y0 < 0) y0 = 0;
+    if (y1 > UI_H) y1 = UI_H;
+    for (y = y0; y < y1; y++) uiRowOn[y] = 1;
+}
+static void uiDyn(int k, int value, int y0, int y1)
+{
+    if (k >= UI_DYN) return;
+    uiDynV[k] = value;  uiDynY0[k] = y0;  uiDynY1[k] = y1;
+    if (k >= uiDynN) uiDynN = k + 1;
+}
 static void uiBegin(int n, ...)
 {
-    int sig[24], i;
+    int sig[24], i, same;
     va_list ap;
     va_start(ap, n);
-    for (i = 0; i < n && i < 22; i++) sig[i] = va_arg(ap, int);
+    for (i = 0; i < n && i < 21; i++) sig[i] = va_arg(ap, int);
     va_end(ap);
     sig[i++] = uiTheme;
+    sig[i++] = uiDynN;
     n = i;
-    uiDraw = (n != uiSigLen || memcmp(sig, uiSig, n * sizeof(int)) != 0);
+    same = (n == uiSigLen && memcmp(sig, uiSig, n * sizeof(int)) == 0);
+    if (!same) {                                              /* otra pantalla o cambio algo: todo */
+        uiDraw = 1;
+        memset(uiRowOn, 1, sizeof uiRowOn);
+    } else {
+        uiDraw = 0;
+        memset(uiRowOn, 0, sizeof uiRowOn);
+        for (i = 0; i < uiDynN; i++)
+            if (uiDynV[i] != uiDynLV[i] || uiDynY0[i] != uiDynLY0[i] || uiDynY1[i] != uiDynLY1[i]) {
+                uiDraw = 1;                                   /* solo las filas de esta parte */
+                uiSetRows(uiDynLY0[i], uiDynLY1[i]);
+                uiSetRows(uiDynY0[i], uiDynY1[i]);
+            }
+    }
+    for (i = 0; i < uiDynN; i++) { uiDynLV[i] = uiDynV[i];  uiDynLY0[i] = uiDynY0[i];  uiDynLY1[i] = uiDynY1[i]; }
+    uiDynN = 0;
     memcpy(uiSig, sig, n * sizeof(int));
     uiSigLen = n;
     for (i = 0; i < 32 * 24; i++) uiMap[i] = ' ';             /* el texto siempre se rehace (es barato) */
 }
+/* Filas de una tarjeta (uiCard) cuyo texto va en la fila "row" */
+#define CARD_Y0(row)  ((row) * 8 - 3)
+#define CARD_Y1(row)  ((row) * 8 + 11)
 static void uiForget(void) { uiSigLen = -1; }               /* la proxima vez se redibuja todo */
 
 /* Termina una pantalla (durante el cuadro): busca que filas del dibujo cambiaron */
@@ -2093,9 +2146,9 @@ static void uiEnd(void)
     if (uiDraw) {
         while (y < UI_H) {
             int y0;
-            if (!memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) { y++; continue; }
+            if (!uiRowOn[y] || !memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) { y++; continue; }
             y0 = y;
-            while (y < UI_H && memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) y++;
+            while (y < UI_H && uiRowOn[y] && memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) y++;
             memcpy(uiShadow + y0 * UI_W, uiBuf + y0 * UI_W, (y - y0) * UI_W);
             uiRun[uiRuns][0] = (short)y0;  uiRun[uiRuns][1] = (short)(y - y0);  uiRuns++;
         }
@@ -2103,6 +2156,7 @@ static void uiEnd(void)
     }
     DC_FlushRange(uiMap, sizeof uiMap);
     uiDraw = 1;
+    memset(uiRowOn, 1, sizeof uiRowOn);                       /* lo que se dibuje fuera de uiBegin: todo */
     uiPending = 1;
 }
 
@@ -2148,6 +2202,7 @@ static void uiInit(void)
     REG_BG3X_SUB = 0;  REG_BG3Y_SUB = 0;
     uiVram = (u16 *)bgGetGfxPtr(bg);
     memset(uiShadow, 0xFF, sizeof uiShadow);                  /* la primera vez se copia todo */
+    memset(uiRowOn, 1, sizeof uiRowOn);
     uiSetTheme(0);
     uiBegin(1, -1);
     uiBackground();
@@ -2213,7 +2268,11 @@ static void lmDraw(const ListMenu *m)
         mask = mask * 5 + m->state[i];
         if (m->icon[i]) { mask += 4; iconCol = 5; }
     }
-    uiBegin(6, 100 + m->id, m->big, m->count, m->sel, mask, (int)(m->icon[0] != NULL));
+    {
+        int sr = TOUCH_Y0 / 8 + 1 + m->sel * 2;              /* fila de la opcion elegida */
+        uiDyn(0, m->sel, CARD_Y0(sr), CARD_Y1(sr));
+        uiBegin(5, 100 + m->id, m->big, m->count, mask, (int)(m->icon[0] != NULL));
+    }
     uiBackground();
     hudTop();
     uiText(2, 1, TX_ACCENT, "%s", m->title);
@@ -2328,8 +2387,16 @@ static void drawHud(int region)
     {
         int mode = nearSilo >= 0 ? 2 : (region == 1 && nearPlot < 0 && !nearHouse) ? 3 : 4;
 #define SLOT_ICON(k) (slots[k].count > 0 ? slots[k].item : -1)
-        uiBegin(11, 1, selSlot, SLOT_ICON(0), SLOT_ICON(1), SLOT_ICON(2), SLOT_ICON(3), heldLargo >= 0,
-                energy * 76 / ENERGY_MAX, tired, mode, mode == 2 ? siloSel : 0);
+        int y0, y1;
+        if (mode == 2) {                                     /* en el silo, lo que se elige es la casilla del silo */
+            y0 = (19 + (siloSel & 3)) * 8 - 1;  y1 = y0 + 11;
+        } else {
+            y0 = CARD_Y0(6 + selSlot * 2);  y1 = CARD_Y1(6 + selSlot * 2);
+        }
+        uiDyn(0, mode == 2 ? siloSel : selSlot, y0, y1);
+        uiDyn(1, energy * 76 / ENERGY_MAX + (tired << 8), 16, 24);           /* la barra de energia */
+        uiBegin(8, 1, mode == 2 ? selSlot : -1, SLOT_ICON(0), SLOT_ICON(1), SLOT_ICON(2), SLOT_ICON(3),
+                heldLargo >= 0, mode);
 #undef SLOT_ICON
     }
     uiBackground();
@@ -6014,7 +6081,8 @@ static void titlePrint(int sel, const char *msg)
 {
     static const char *const opt[3] = { "Nueva partida", "Continuar", "Multijugador (pronto)" };
     int i;
-    uiBegin(3, 4, sel, hasSave);
+    uiDyn(0, sel, 57 + sel * 24, 57 + sel * 24 + 22);
+    uiBegin(2, 4, hasSave);
     uiBackground();
     uiLogo(29, 5, "SLIME RANCH", 3, UC_SEL, UC_BORDER, UC_PANEL);
     uiLogo(116, 31, "DS", 2, UC_SEL, UC_BORDER, UC_PANEL);
@@ -6313,7 +6381,9 @@ static void roomPrint(const char *const *opt, int sel, const char *msg)
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
     int i;
-    uiBegin(3, 5, sel, energy * 140 / ENERGY_MAX);
+    uiDyn(0, sel, CARD_Y0(8 + sel * 2), CARD_Y1(8 + sel * 2));
+    uiDyn(1, energy * 140 / ENERGY_MAX, 24, 32);                            /* la barra de energia */
+    uiBegin(1, 5);
     uiBackground();
     uiPanel(3, 3, 253, 37);
     uiIcon(8, 8, IC_HOUSE, houseC);
