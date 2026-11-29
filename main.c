@@ -1,5 +1,16 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 27)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 30)
+ *
+ *  v30: sonido de verdad. Efectos y musica salen de archivos .pcm en la carpeta
+ *  slimeranch_audio de la SD (16 bits, mono, 16384 Hz; se hacen con herramientas/audio2ds.py).
+ *  Los efectos se cargan a la memoria; la musica se va leyendo de la SD poco a poco.
+ *  Si falta un archivo, ese sonido usa el chip como en v29 (o no suena, si es musica).
+ *
+ *  v29: efectos de sonido provisionales hechos con el chip de sonido de la DS
+ *  (ondas cuadradas y ruido, sin archivos). Se cambiaran por WAV con maxmod.
+ *
+ *  v28: los slimes rebotan en las montanas (antes desaparecian), lo que disparas sale
+ *  de la boquilla (misma trayectoria) y los largos son mas grandes.
  *
  *  v27: la aspiradora es el modelo 3D de Emi (vacaspirante, convertido con herramientas/obj2ds.py)
  *  y los slimes tienen la parte de abajo redonda.
@@ -52,6 +63,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <malloc.h>                    /* memalign */
 
 /* Las versiones nuevas de libnds ya no traen el tipo f32 (punto fijo 20.12) */
 #ifndef F32_DEFINIDO
@@ -423,10 +435,10 @@ static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 }; 
 #define LARGO0        NUM_TYPES
 #define NUM_SKINDS    (NUM_TYPES + NUM_PAIRS)           /* tipos puros + largos */
 #define IS_LARGO(t)   ((t) >= LARGO0)
-#define LARGO_R       floattof32(0.62)      /* radio de choque: ocupa mas lugar */
-#define LARGO_H       floattof32(0.95)
+#define LARGO_R       floattof32(0.80)      /* radio de choque: ocupa mas lugar */
+#define LARGO_H       floattof32(1.20)
 #define LARGO_JUMP    8192                  /* todos los largos saltan alto (x2): necesitan muros altos */
-#define LARGO_SCALE   floattof32(1.0)       /* tamano de dibujo (un slime normal es 0.75) */
+#define LARGO_SCALE   floattof32(1.30)      /* tamano de dibujo: casi el doble que un slime normal (0.75) */
 static unsigned char pairA[NUM_PAIRS], pairB[NUM_PAIRS];
 static int heldLargo = -1;                  /* largo pegado a la boquilla (indice en slimes) o -1 */
 
@@ -984,6 +996,198 @@ static void bumpAway(f32 x, f32 z, f32 px, f32 pz, f32 fx, f32 fz, f32 *vx, f32 
 /* ------------------------------------------------------------------ */
 /* Jugador                                                             */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Sonido (provisional): el chip de la DS genera ondas cuadradas y     */
+/* ruido. Cada efecto es un "barrido" de tono con volumen que se apaga.*/
+/* ------------------------------------------------------------------ */
+
+#define SFX_VOICES  6
+#define SFX_NOISE   (-1)                    /* en "duty": ruido en vez de onda cuadrada */
+typedef struct {
+    int ch;                                 /* canal del chip (-1 = libre) */
+    int len, t, delay;                      /* duracion, cuadro actual y espera antes de sonar */
+    int f0, f1;                             /* tono inicial y final (Hz) */
+    int vol, pan, duty;
+} SfxVoice;
+static SfxVoice sfxV[SFX_VOICES];
+static int sfxOn = 0;
+static int vacCh = -1;                      /* zumbido de la aspiradora (en bucle) */
+static int vacHum = 0;
+
+static void sfxInit(void)
+{
+    int i;
+    soundEnable();
+    for (i = 0; i < SFX_VOICES; i++) { sfxV[i].ch = -1; sfxV[i].len = 0; }
+    vacCh = -1;
+    sfxOn = 1;
+}
+
+static void sfxStart(SfxVoice *v)
+{
+    if (v->duty == SFX_NOISE) v->ch = soundPlayNoise((u16)v->f0, (u8)v->vol, (u8)v->pan);
+    else                      v->ch = soundPlayPSG((DutyCycle)v->duty, (u16)v->f0, (u8)v->vol, (u8)v->pan);
+}
+
+/* Un barrido de tono: de f0 a f1 Hz en "len" cuadros, volumen 0..127 que se va apagando */
+static void sfxPlay(int duty, int f0, int f1, int len, int vol, int delay, int pan)
+{
+    int i, best = 0;
+    SfxVoice *v;
+    if (!sfxOn || vol <= 0) return;
+    for (i = 0; i < SFX_VOICES; i++) {
+        if (sfxV[i].len == 0) { best = i; break; }
+        if (sfxV[i].t > sfxV[best].t) best = i;          /* todas ocupadas: reemplaza la mas vieja */
+    }
+    v = &sfxV[best];
+    if (v->len && v->ch >= 0) soundKill(v->ch);
+    v->ch = -1;  v->len = len;  v->t = 0;  v->delay = delay;
+    v->f0 = f0;  v->f1 = f1;  v->vol = vol;  v->pan = pan;  v->duty = duty;
+    if (delay == 0) sfxStart(v);
+}
+
+/* Igual, pero en un lugar del mundo: mas bajito lejos de ti (nada a mas de 16) */
+static void sfxAt(f32 x, f32 z, int duty, int f0, int f1, int len, int vol)
+{
+    f32 dx = x - gpx, dz = z - gpz;
+    int d;
+    if (dx > I2F(16) || dx < -I2F(16) || dz > I2F(16) || dz < -I2F(16)) return;
+    d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
+    if (d >= 16) return;
+    sfxPlay(duty, f0, f1, len, vol * (16 - d) / 16, 0, 64);
+}
+
+static void sfxUpdate(void)
+{
+    int i;
+    for (i = 0; i < SFX_VOICES; i++) {
+        SfxVoice *v = &sfxV[i];
+        if (v->len == 0) continue;
+        if (v->delay > 0) { if (--v->delay == 0) sfxStart(v); continue; }
+        if (++v->t >= v->len) {
+            if (v->ch >= 0) soundKill(v->ch);
+            v->ch = -1;  v->len = 0;
+            continue;
+        }
+        if (v->ch >= 0) {
+            soundSetFreq(v->ch, (u16)(v->f0 + (v->f1 - v->f0) * v->t / v->len));
+            soundSetVolume(v->ch, (u8)(v->vol * (v->len - v->t) / v->len));
+        }
+    }
+}
+
+/* Zumbido mientras aspiras: ruido suave que ondula */
+static void sfxVacuum(int on)
+{
+    if (!sfxOn) return;
+    if (on && vacCh < 0) { vacCh = soundPlayNoise(5200, 22, 72); vacHum = 0; }
+    else if (!on && vacCh >= 0) { soundKill(vacCh); vacCh = -1; }
+    if (vacCh >= 0) {
+        vacHum++;
+        soundSetFreq(vacCh, (u16)(5200 + (sinLerp((vacHum * 900) & 0x7FFF) >> 4)));
+    }
+}
+
+static void sfxStopAll(void)
+{
+    int i;
+    sfxVacuum(0);
+    for (i = 0; i < SFX_VOICES; i++) {
+        if (sfxV[i].len && sfxV[i].ch >= 0) soundKill(sfxV[i].ch);
+        sfxV[i].ch = -1;  sfxV[i].len = 0;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Sonido de verdad (v30): archivos .pcm de la carpeta slimeranch_audio */
+/* (16 bits, mono, 16384 Hz, sin cabecera). Los efectos se cargan a la  */
+/* memoria al arrancar (ver audioInit, mas abajo).                      */
+/* ------------------------------------------------------------------ */
+#define SND_RATE      16384                 /* con este valor la DS toca justo a la velocidad del archivo */
+#define SND_MAXBYTES  (128 * 1024)          /* un efecto no puede pasar de 4 segundos */
+enum { SN_ASPIRAR, SN_ABSORBE, SN_ABSORBE_LARGO, SN_DISPARO, SN_VENDER1, SN_VENDER2,
+       SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_COUNT };
+static const char *const sndFile[SN_COUNT] = {
+    "sfx_aspirar", "sfx_absorbe", "sfx_absorbe_largo", "sfx_disparo", "sfx_vender1", "sfx_vender2",
+    "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2" };
+static s16 *sndData[SN_COUNT];              /* NULL = no esta en la SD: se usa el chip */
+static u32  sndBytes[SN_COUNT];
+static int  sndLoaded = 0;
+static int  vacSmp = -1;                    /* canal del zumbido grabado de la aspiradora */
+static int  sellAlt = 0, hopCool = 0;
+
+/* Toca un efecto grabado (vol y pan 0..127, freq 16384 = tono normal). Devuelve 0 si no esta. */
+static int sndPlayF(int id, int vol, int pan, int freq)
+{
+    if (!sndData[id]) return 0;
+    if (!sfxOn || vol <= 0) return 1;
+    soundPlaySample(sndData[id], SoundFormat_16Bit, sndBytes[id], (u16)freq,
+                    (u8)mini(vol, 127), (u8)pan, false, 0);
+    return 1;
+}
+#define sndPlay(id, vol, pan)  sndPlayF(id, vol, pan, SND_RATE)
+
+/* Cuanto se oye algo del mundo (0..128, 0 = muy lejos) y de que lado (pan) */
+static int sndPlace(f32 x, f32 z, int range, int *pan)
+{
+    f32 dx = x - gpx, dz = z - gpz, d, side;
+    if (dx > I2F(range) || dx < -I2F(range) || dz > I2F(range) || dz < -I2F(range)) return 0;
+    d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+    if (d >= I2F(range)) return 0;
+    side = (d > 256) ? divf32(mulf32(dz, camFX) - mulf32(dx, camFZ), d) : 0;   /* -1 izquierda .. 1 derecha */
+    *pan = 64 + ((side * 44) >> 12);
+    return (int)((I2F(range) - d) * 128 / I2F(range));
+}
+
+/* Efecto grabado en un lugar del mundo. Devuelve 0 si no esta (para usar el chip). */
+static int sndAt(int id, f32 x, f32 z, int vol, int range)
+{
+    int pan = 64, k;
+    if (!sndData[id]) return 0;
+    k = sndPlace(x, z, range, &pan);
+    if (k > 0) sndPlayF(id, vol * k / 128, pan, SND_RATE);
+    return 1;
+}
+
+/* Brinquito de un slime: los largos suenan mas grave. Pocos a la vez para no saturar. */
+static void sndHop(const Slime *s, int idx)
+{
+    int pan = 64, k;
+    if (hopCool > 0 || !sndData[SN_SALTO1]) return;
+    k = sndPlace(s->x, s->z, 12, &pan);
+    if (k <= 0) return;
+    sndPlayF(SN_SALTO1 + ((idx + tick) & 1), 45 * k / 128, pan,
+             IS_LARGO(s->type) ? SND_RATE * 3 / 4 : SND_RATE - 1200 + (idx * 613 & 2047));
+    hopCool = 5;
+}
+
+/* Zumbido mientras aspiras: el grabado (en bucle) o el de chip */
+static void sndVacuum(int on)
+{
+    if (!sndData[SN_ASPIRAR]) { sfxVacuum(on); return; }
+    if (!sfxOn) return;
+    if (on && vacSmp < 0)
+        vacSmp = soundPlaySample(sndData[SN_ASPIRAR], SoundFormat_16Bit, sndBytes[SN_ASPIRAR],
+                                 SND_RATE, 55, 64, true, 0);
+    else if (!on && vacSmp >= 0) { soundKill(vacSmp); vacSmp = -1; }
+}
+
+static void sndStopAll(void)
+{
+    sndVacuum(0);
+    sfxStopAll();
+}
+
+/* Los efectos del juego: el grabado si esta en la SD; si no, el de chip */
+#define SFX_ABSORB()      do { if (!sndPlay(SN_ABSORBE, 90, 64))        sfxPlay(DutyCycle_25, 420, 1250, 7, 70, 0, 72); } while (0)
+#define SFX_STICK()       do { if (!sndPlay(SN_ABSORBE_LARGO, 110, 64)) sfxPlay(DutyCycle_50, 170, 80, 12, 100, 0, 72); } while (0)
+#define SFX_FIRE()        do { if (!sndPlay(SN_DISPARO, 100, 64)) { sfxPlay(DutyCycle_25, 950, 260, 7, 80, 0, 72); sfxPlay(SFX_NOISE, 9000, 3000, 4, 40, 0, 72); } } while (0)
+#define SFX_SELL()        do { sellAlt ^= 1; if (!sndPlay(SN_VENDER1 + sellAlt, 95, 64)) { sfxPlay(DutyCycle_12, 1319, 1319, 7, 70, 0, 64); sfxPlay(DutyCycle_12, 1760, 1760, 12, 70, 6, 64); } } while (0)
+#define SFX_JUMP()        sfxPlay(DutyCycle_50, 260, 520, 8, 45, 0, 64)
+#define SFX_BUY()         do { sfxPlay(DutyCycle_25, 784, 784, 6, 70, 0, 64); sfxPlay(DutyCycle_25, 1047, 1047, 6, 70, 5, 64); sfxPlay(DutyCycle_25, 1568, 1568, 10, 70, 10, 64); } while (0)
+#define SFX_ERROR()       sfxPlay(DutyCycle_50, 180, 140, 14, 70, 0, 64)
+#define SFX_BLIP()        do { if (!sndPlay(SN_SELECCION, 70, 64))      sfxPlay(DutyCycle_12, 1500, 1500, 3, 40, 0, 64); } while (0)
 
 static int moveOffset(int u, int r)
 {
@@ -2177,9 +2381,13 @@ static void updateSlimes(void)
 {
     int i;
     static signed char prevCorral[MAX_SLIMES];   /* corral donde estaba cada slime al empezar el cuadro */
+    static f32 prevX[MAX_SLIMES], prevZ[MAX_SLIMES];   /* y su posicion (para rebotar en las montanas) */
 
-    for (i = 0; i < MAX_SLIMES; i++)
+    for (i = 0; i < MAX_SLIMES; i++) {
         prevCorral[i] = (signed char)(slimes[i].active ? corralOnlyAt(slimes[i].x, slimes[i].z) : -1);
+        prevX[i] = slimes[i].x;
+        prevZ[i] = slimes[i].z;
+    }
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
@@ -2247,6 +2455,7 @@ static void updateSlimes(void)
                 }
                 s->vy = mulf32(HOP_VY, slimeJumpOf(s->type));
                 if (s->hunger >= HUNGER_AGIT) s->vy = s->vy * 11 / 10;         /* agitado: salta un poco mas (sin pasar la cerca) */
+                sndHop(s, i);
             }
         }
     }
@@ -2272,9 +2481,24 @@ static void updateSlimes(void)
             if (hit & 1) s->vx = -s->vx / 2;               /* rebota contra la barrera */
             if (hit & 2) s->vz = -s->vz / 2;
         }
-        if (!s->sucked && !s->thrown && s->y <= 0 && !inRanchM(s->x, s->z, 0) &&
-            mountDist(F2I(s->x), F2I(s->z)) > 0)
-            s->active = 0;                                   /* nunca en las montanas */
+        /* las montanas de los limites: el slime rebota (antes desaparecia) */
+        if (!s->sucked && !inRanchM(s->x, s->z, 0) && mountDist(F2I(s->x), F2I(s->z)) > 0) {
+            if (inRanchM(prevX[i], prevZ[i], 0) || mountDist(F2I(prevX[i]), F2I(prevZ[i])) == 0) {
+                s->x = prevX[i];  s->z = prevZ[i];           /* vuelve a donde estaba y sale rebotado */
+                s->vx = -s->vx / 2;
+                s->vz = -s->vz / 2;
+                s->heading = (s->heading + ANG(180)) & 0x7FFF;
+            } else {
+                /* ya estaba metido (raro): se acerca a ti, que siempre estas en terreno libre */
+                f32 dx = gpx - s->x, dz = gpz - s->z;
+                f32 d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+                if (d > floattof32(0.2)) {
+                    s->x += mulf32(divf32(dx, d), floattof32(0.2));
+                    s->z += mulf32(divf32(dz, d), floattof32(0.2));
+                }
+                s->vx = s->vz = 0;
+            }
+        }
     }
 }
 
@@ -2297,6 +2521,7 @@ static void updateEating(void)
                 int pt = (s->owed & 1) ? partA(s->type) : partB(s->type);   /* un largo alterna sus dos plorts */
                 if (spawnItem(ITEM_PLORT0 + pt, s->x, s->y + floattof32(0.4), s->z,
                               vx, floattof32(0.14), vz)) {
+                    sfxAt(s->x, s->z, DutyCycle_25, 700, 1100, 5, 60);            /* pop del plort */
                     s->owed--;
                     if (s->owed > 0) s->digest = PLORT_GAP;
                 } else {
@@ -2309,7 +2534,7 @@ static void updateEating(void)
 
         /* sin hambre suficiente no come, aunque tenga comida enfrente */
         if (s->hunger < HUNGER_EAT) continue;
-        eatR = IS_LARGO(s->type) ? EAT_R + floattof32(0.17) : EAT_R;   /* el largo es mas ancho */
+        eatR = IS_LARGO(s->type) ? EAT_R + floattof32(0.35) : EAT_R;   /* el largo es mas ancho */
 
         for (j = 0; j < MAX_ITEMS; j++) {
             Item *it = &items[j];
@@ -2336,6 +2561,8 @@ static void updateEating(void)
             if (d2 > mulf32(eatR, eatR)) continue;
 
             it->active = 0;                  /* se la comio */
+            if (!sndAt(SN_COMER, s->x, s->z, 100, 16))
+                sfxAt(s->x, s->z, SFX_NOISE, 2500, 800, 5, 70);                  /* nom */
             s->hunger -= HUNGER_FOOD;
             if (s->hunger < 0) s->hunger = 0;
             s->digest = DIGEST_FRAMES;
@@ -2346,6 +2573,9 @@ static void updateEating(void)
                 s->fade = 0;
                 if (s->y == 0 && s->vy == 0) s->vy = floattof32(0.22);   /* saltito al crecer */
                 noteText = "Nacio un slime largo!";
+                sfxAt(s->x, s->z, DutyCycle_25, 523, 523, 6, 90);               /* arpegio: se vuelve largo */
+                sfxPlay(DutyCycle_25, 659, 659, 6, 80, 6, 64);
+                sfxPlay(DutyCycle_25, 784, 1047, 12, 80, 12, 64);
                 noteTimer = 150;
             } else if (IS_LARGO(s->type)) {
                 /* largo: 1 plort de cada parte; con la favorita de cualquiera, 2 de cada una */
@@ -2570,6 +2800,45 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
 }
 
 /*
+ * Efecto de disparo: lo disparado sale de verdad desde delante de tus ojos (asi la
+ * trayectoria no cambia), pero se DIBUJA saliendo de la boquilla y en pocos cuadros
+ * se junta con su trayectoria real. Solo cambia el dibujo, no la fisica.
+ */
+#define SHOT_FX      4
+#define SHOT_FRAMES  8
+typedef struct { int isSlime, idx, t; f32 ox, oy, oz; } ShotFx;
+static ShotFx shotFx[SHOT_FX];
+
+static void addShotFx(int isSlime, int idx, f32 fromX, f32 fromY, f32 fromZ, f32 x, f32 yAbs, f32 z)
+{
+    int k, best = 0;
+    for (k = 0; k < SHOT_FX; k++) if (shotFx[k].t < shotFx[best].t) best = k;
+    shotFx[best].isSlime = isSlime;  shotFx[best].idx = idx;  shotFx[best].t = SHOT_FRAMES;
+    shotFx[best].ox = fromX - x;  shotFx[best].oy = fromY - yAbs;  shotFx[best].oz = fromZ - z;
+}
+
+static void updateShotFx(void)
+{
+    int k;
+    for (k = 0; k < SHOT_FX; k++) if (shotFx[k].t > 0) shotFx[k].t--;
+}
+
+/* Cuanto mover el dibujo de un slime o un objeto recien disparado (0 si no aplica) */
+static void shotOffset(int isSlime, int idx, f32 *dx, f32 *dy, f32 *dz)
+{
+    int k;
+    *dx = *dy = *dz = 0;
+    for (k = 0; k < SHOT_FX; k++) {
+        f32 f;
+        if (shotFx[k].t <= 0 || shotFx[k].isSlime != isSlime || shotFx[k].idx != idx) continue;
+        f = shotFx[k].t * 4096 / SHOT_FRAMES;             /* 1 al salir .. 0 al juntarse */
+        f = mulf32(f, f);                                 /* se junta suave al final */
+        *dx = mulf32(shotFx[k].ox, f);  *dy = mulf32(shotFx[k].oy, f);  *dz = mulf32(shotFx[k].oz, f);
+        return;
+    }
+}
+
+/*
  * Dispara lo que haya en el slot elegido (slime, comida o plort) hacia donde
  * apuntas (yaw = giro, pitch = inclinacion; pitch positivo = mirando abajo).
  * py = altura absoluta de tus pies. Devuelve 1 si disparo.
@@ -2578,9 +2847,10 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 {
     int i, ok = 0;
     Slot *sl = &slots[selSlot];
-    f32 horiz, x, y, z, vx, vy, vz;
+    f32 horiz, x, y, z, vx, vy, vz, nx, ny, nz;
 
     if (heldLargo < 0 && sl->count <= 0) return 0;
+    nozzlePos(px, py, pz, yaw, pitch, &nx, &ny, &nz);   /* de aqui se ve salir (solo el dibujo) */
 
     horiz = mulf32(FIRE_SPEED, cosLerp(pitch));
     x  = px - mulf32(sinLerp(yaw), floattof32(0.6));
@@ -2608,6 +2878,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
             s->bumped = 0;
             s->timer = 60;
             s->ignoreVac = BUMP_IGNORE;                   /* que no se vuelva a pegar enseguida */
+            addShotFx(1, (int)(s - slimes), nx, ny - SLIME_CY, nz, x, terrainY(x, z) + y, z);
             nozFire = FIRE_FRAMES;
             hudDirty = 1;
             return 1;
@@ -2631,6 +2902,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
             s->vx = vx; s->vy = vy; s->vz = vz;
             s->timer  = 60;
             s->thrown = 1;
+            addShotFx(1, i, nx, ny - SLIME_CY, nz, x, terrainY(x, z) + y, z);
             ok = 1;
             break;
         }
@@ -2638,7 +2910,10 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
         {
             int idx = spawnItemIdx(sl->item, x, y, z, vx, vy, vz);
             ok = (idx >= 0);
-            if (ok) items[idx].thrown = 1;
+            if (ok) {
+                items[idx].thrown = 1;
+                addShotFx(0, idx, nx, ny - ITEM_CY, nz, x, terrainY(x, z) + y, z);
+            }
         }
     }
 
@@ -3097,7 +3372,7 @@ static void drawSlime(const Slime *s)
 {
     int largo = IS_LARGO(s->type);
     f32 base = largo ? LARGO_SCALE : floattof32(0.75);
-    f32 sx, sy, gy;
+    f32 sx, sy, gy, ox, oy, oz;
     v16 sh;
     f32 shr;
 
@@ -3123,12 +3398,13 @@ static void drawSlime(const Slime *s)
         sx = mulf32(base, 4096 - (w >> 5));
     }
 
-    shr = (largo ? floattof32(1.05) : floattof32(0.8)) - (s->y >> 2);
+    shr = (largo ? floattof32(1.35) : floattof32(0.8)) - (s->y >> 2);
     if (shr < 800) shr = 800;
     sh = (v16)shr;
     drawShadow(s->x, s->z, sh);
 
     gy = terrainY(s->x, s->z);
+    shotOffset(1, (int)(s - slimes), &ox, &oy, &oz);     /* recien disparado: se ve saliendo de la boquilla */
 
     if (hasPart(s->type, T_HADA)) {                       /* flota, brilla y titila cuando se esta por ir */
         int savedLight = lightK;
@@ -3136,7 +3412,7 @@ static void drawSlime(const Slime *s)
         if (s->fade > HADA_FADE - 360 && (tick & 4)) return;
         lightK = 32;
         glPushMatrix();
-        glTranslatef32(s->x, gy + s->y + SHADOW_LIFT + floattof32(0.45) + bob, s->z);
+        glTranslatef32(s->x + ox, gy + s->y + SHADOW_LIFT + floattof32(0.45) + bob + oy, s->z + oz);
         glRotateYi(s->heading & 0x7FFF);
         glPushMatrix();
         glScalef32(sx, sy, sx);
@@ -3151,7 +3427,7 @@ static void drawSlime(const Slime *s)
     }
 
     glPushMatrix();
-    glTranslatef32(s->x, gy + s->y + SHADOW_LIFT, s->z);    /* sobre la sombra: no la atraviesa */
+    glTranslatef32(s->x + ox, gy + s->y + SHADOW_LIFT + oy, s->z + oz);    /* sobre la sombra: no la atraviesa */
     glRotateYi(s->heading & 0x7FFF);
     glScalef32(sx, sy, sx);
     drawSlimeModel(s->type, tick * 400 + s->wob);
@@ -3236,13 +3512,15 @@ static void drawHenShape(int heading, int food)
 
 static void drawItem(const Item *it)
 {
+    f32 ox, oy, oz;
     if (culled(it->x, it->z, 1)) return;
     fogFor(it->x, it->z);
 
     drawShadow(it->x, it->z, floattov16(0.25));
+    shotOffset(0, (int)(it - items), &ox, &oy, &oz);     /* recien disparado: se ve saliendo de la boquilla */
 
     glPushMatrix();
-    glTranslatef32(it->x, terrainY(it->x, it->z) + it->y + SHADOW_LIFT, it->z);
+    glTranslatef32(it->x + ox, terrainY(it->x, it->z) + it->y + SHADOW_LIFT + oy, it->z + oz);
 
     if (IS_PLORT(it->kind)) {
         int t = it->kind - ITEM_PLORT0;
@@ -4351,7 +4629,7 @@ static void drawViewmodel(int vac)
         int t = slimes[heldLargo].type;
         int w = sinLerp((tick * 700) & 0x7FFF) >> 4;
         glPushMatrix();
-        glTranslatef32(0, -floattof32(0.46), -floattof32(0.99));   /* su espalda toca la boquilla */
+        glTranslatef32(0, -floattof32(0.75), -floattof32(1.25));   /* su espalda toca la boquilla */
         glRotateYi((-ANG(10)) & 0x7FFF);                 /* sus ojos (+z) te miran a ti */
         glScalef32(LARGO_SCALE - (w >> 1), LARGO_SCALE + w, LARGO_SCALE - (w >> 1));
         drawSlimeModel(t, tick * 400);
@@ -4734,6 +5012,176 @@ static void initStorage(void)
     fsReady = (fsErr == 0);
 }
 
+/* ------------------------------------------------------------------ */
+/* Carga de los efectos y musica que se lee de la SD poco a poco (v30) */
+/* ------------------------------------------------------------------ */
+/* La musica no cabe en la memoria (1-2 MB cada cancion), asi que se toca */
+/* desde un "anillo" de 1 segundo: el chip lo repite sin parar y nosotros */
+/* vamos escribiendo lo que sigue de la cancion detras de lo que ya sono. */
+#define MUS_N       16384                   /* muestras en el anillo (1 segundo) */
+#define MUS_MARGIN  1024                    /* nunca escribir tan cerca de lo que esta sonando */
+#define MUS_STEP    4096                    /* lo maximo que se lee de la SD en un cuadro */
+#define MUS_VOL     60                      /* volumen de la musica (0..127) */
+#define MUS_HOLD    90                      /* cuadros que hay que estar en otra zona para cambiar de cancion */
+enum { MUS_RANCHO, MUS_DIA, MUS_NOCHE, MUS_COUNT };
+static const char *const musFile[MUS_COUNT] = { "musica_rancho", "musica_pradera_dia", "musica_pradera_noche" };
+static s16  musBuf[MUS_N] __attribute__((aligned(32)));
+static FILE *musF = NULL;
+static int  musHave[MUS_COUNT];
+static int  musCur = -1, musWant = -1, musCh = -1, musVol = 0, musSetVol = -1;
+static int  musCand = -1, musCandT = 0;
+static volatile u32 musVbl = 0;             /* cuenta los VBlank (60 por segundo), aunque el juego vaya lento */
+static u32  musVbl0 = 0;                    /* musVbl cuando empezo a sonar el anillo */
+static u32  musWritten = 0;                 /* muestras escritas al anillo desde que empezo */
+static char sndDir[40] = "";                /* carpeta donde se encontraron los audios */
+
+static void musVblank(void) { musVbl++; }
+
+static FILE *sndOpen(const char *name)
+{
+    char path[96];
+    snprintf(path, sizeof path, "%s%s.pcm", sndDir, name);
+    return fopen(path, "rb");
+}
+
+/* Muestras que ya toco el chip. Un VBlank dura exactamente 560190/2048 muestras a 16384 Hz. */
+static u32 musPlayed(void)
+{
+    return (u32)((unsigned long long)(musVbl - musVbl0) * 560190u / 2048u);
+}
+
+/* Escribe al anillo las siguientes n muestras de la cancion (al acabar, vuelve al principio) */
+static void musFill(u32 n)
+{
+    while (n > 0) {
+        u32 pos = musWritten % MUS_N, k = MUS_N - pos, got;
+        if (k > n) k = n;
+        got = (u32)fread(&musBuf[pos], 2, k, musF);
+        if (got < k) {
+            fseek(musF, 0, SEEK_SET);                         /* fin de la cancion: otra vez */
+            if (got == 0) {
+                got = (u32)fread(&musBuf[pos], 2, k, musF);
+                if (got == 0) { memset(&musBuf[pos], 0, k * 2); got = k; }   /* archivo roto: silencio */
+            }
+        }
+        DC_FlushRange(&musBuf[pos], got * 2);                 /* que el procesador de sonido vea lo nuevo */
+        musWritten += got;
+        n -= got;
+    }
+}
+
+static void musStop(void)
+{
+    if (musCh >= 0) { soundKill(musCh); musCh = -1; }
+    if (musF) { fclose(musF); musF = NULL; }
+}
+
+static void musStart(int t)
+{
+    musStop();
+    musCur = t;
+    musVol = 0;  musSetVol = -1;
+    if (t < 0 || !sfxOn || !musHave[t]) return;
+    musF = sndOpen(musFile[t]);
+    if (!musF) { musHave[t] = 0; return; }
+    memset(musBuf, 0, sizeof musBuf);
+    DC_FlushRange(musBuf, sizeof musBuf);
+    musWritten = 0;
+    musFill(MUS_N - MUS_MARGIN);
+    musCh = soundPlaySample(musBuf, SoundFormat_16Bit, MUS_N * 2, SND_RATE, 0, 64, true, 0);
+    musSetVol = 0;
+    musVbl0 = musVbl;
+    if (musCh < 0) musStop();
+}
+
+/* Que cancion toca: en el rancho (o el menu/la casa) la del rancho; fuera, la de dia o la de noche */
+static void musicChoose(int t)
+{
+    if (musWant < 0 || t == musWant) { musWant = t; musCand = -1; musCandT = 0; return; }
+    if (t != musCand) { musCand = t; musCandT = 0; }
+    if (++musCandT >= MUS_HOLD) { musWant = t; musCand = -1; musCandT = 0; }
+}
+
+/* Cada cuadro: sube/baja el volumen al cambiar de cancion y rellena el anillo */
+static void musicUpdate(void)
+{
+    if (musWant != musCur) {                                  /* se apaga la vieja y entra la nueva */
+        musVol -= 3;
+        if (musVol <= 0 || musCh < 0) musStart(musWant);
+    } else if (musVol < MUS_VOL) {
+        musVol += 2;
+        if (musVol > MUS_VOL) musVol = MUS_VOL;
+    }
+    if (musCh < 0) return;
+    if (musVol != musSetVol) { soundSetVolume(musCh, (u8)(musVol < 0 ? 0 : musVol)); musSetVol = musVol; }
+    {
+        u32 played = musPlayed();
+        int need = (int)(played + MUS_N - MUS_MARGIN - musWritten);
+        if (need > MUS_N - MUS_MARGIN) {                      /* el juego se trabo (guardar, dormir...): */
+            musWritten = played;                              /* se salta lo que no dio tiempo */
+            need = MUS_N - MUS_MARGIN;
+        } else if (need > MUS_STEP) need = MUS_STEP;
+        if (need >= 2048) musFill((u32)need);
+    }
+}
+
+/* Lo que hay que llamar cada cuadro en todos los menus y en el juego */
+static void audioFrame(void)
+{
+    sfxUpdate();
+    if (hopCool > 0) hopCool--;
+    musicUpdate();
+}
+
+/* Busca la carpeta slimeranch_audio y carga los efectos. Va despues de initStorage. */
+static void audioInit(void)
+{
+    static const char *const dirs[3] = { "slimeranch_audio/", "/slimeranch_audio/", "/_nds/slimeranch_audio/" };
+    int d, i;
+    sndLoaded = 0;
+    for (i = 0; i < MUS_COUNT; i++) musHave[i] = 0;
+    sndDir[0] = 0;
+    if (!fsReady) return;
+    for (d = 0; d < 3 && !sndDir[0]; d++) {
+        strcpy(sndDir, dirs[d]);
+        for (i = 0; i < SN_COUNT + MUS_COUNT; i++) {
+            FILE *f = sndOpen(i < SN_COUNT ? sndFile[i] : musFile[i - SN_COUNT]);
+            if (f) { fclose(f); break; }
+        }
+        if (i == SN_COUNT + MUS_COUNT) sndDir[0] = 0;          /* aqui no hay nada */
+    }
+    if (!sndDir[0]) return;
+
+    for (i = 0; i < SN_COUNT; i++) {
+        FILE *f = sndOpen(sndFile[i]);
+        long n;
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);  n = ftell(f);  fseek(f, 0, SEEK_SET);
+        if (n > SND_MAXBYTES) n = SND_MAXBYTES;
+        n &= ~3L;                                             /* el chip toca de 4 en 4 bytes */
+        if (n >= 64) {
+            sndData[i] = (s16 *)memalign(32, (size_t)n);
+            if (sndData[i] && fread(sndData[i], 1, (size_t)n, f) == (size_t)n) {
+                DC_FlushRange(sndData[i], (u32)n);
+                sndBytes[i] = (u32)n;
+                sndLoaded++;
+            } else if (sndData[i]) { free(sndData[i]); sndData[i] = NULL; }
+        }
+        fclose(f);
+    }
+    for (i = 0; i < MUS_COUNT; i++) {
+        FILE *f = sndOpen(musFile[i]);
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        musHave[i] = (ftell(f) >= 8192);
+        fclose(f);
+    }
+    irqSet(IRQ_VBLANK, musVblank);
+    irqEnable(IRQ_VBLANK);
+}
+
+static int musCount(void) { return musHave[0] + musHave[1] + musHave[2]; }
+
 static u32 blobSum(const void *p, u32 n)
 {
     const u8 *b = (const u8 *)p;
@@ -4907,6 +5355,8 @@ static void titlePrint(int sel, const char *msg)
     iprintf("\x1b[14;3H%cMultijugador (pronto)", sel == 2 ? '>' : ' ');
     iprintf("\x1b[19;2HArriba/Abajo + A, o toca");
     if (!fsReady) iprintf("\x1b[21;2H%s", fsErr == 1 ? "Falta -lfat: no se podra guardar" : "La SD no responde: sin guardado");
+    else if (!sndDir[0]) iprintf("\x1b[21;2HSin carpeta slimeranch_audio");
+    else iprintf("\x1b[21;2HAudio: %d/%d efectos, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
     if (msg[0]) iprintf("\x1b[23;2H%s", msg);
 }
 
@@ -4963,6 +5413,8 @@ static int titleMenu(void)
         yaw = (ANG(180) + (sinLerp((f * 90) & 0x7FFF) >> 4)) & 0x7FFF;
         camFX = -sinLerp(yaw);  camFZ = -cosLerp(yaw);
         renderScene(cx, I2F(2), cz, yaw, ANG(14), 0);
+        musicChoose(MUS_RANCHO);
+        audioFrame();
         glFlush(2);
         swiWaitForVBlank();
     }
@@ -5154,6 +5606,7 @@ static int roomMenu(void)
         if (msgT > 0 && --msgT == 0) { msg = "";  dirty = 1; }
 
         drawRoomScene(f);
+        audioFrame();
         glFlush(2);
         swiWaitForVBlank();
 
@@ -5185,6 +5638,7 @@ static void initEngine(void)
     glInit();
     initSky();
     initPairs();                       /* tabla de los 21 largos */
+    sfxInit();
     glEnable(GL_ANTIALIAS | GL_TEXTURE_2D);
     glClearColor(14, 24, 31, 31);
     glClearPolyID(63);
@@ -5198,6 +5652,7 @@ static void initEngine(void)
 
     initTerrain();
     initStorage();
+    audioInit();
     refreshSaveInfo();
 }
 
@@ -5251,7 +5706,11 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (menuPlot >= 0) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
 
         updateEnergy((menuPlot < 0) && (held & KEY_START) != 0, (u != 0 || r != 0));
-        movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
+        {
+            int wasGrounded = grounded;
+            movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
+            if (wasGrounded && !grounded && pvy > 0) SFX_JUMP();          /* salto (no al caer de un borde) */
+        }
         gpx = px;
         gpz = pz;
         players[localPlayer].active = 1;  players[localPlayer].x = px;  players[localPlayer].y = py;
@@ -5305,6 +5764,7 @@ static int runGame(f32 px, f32 pz, int yaw)
                     noteTimer = 0;
                     hudDirty = 1;
                 } else if (nearHouse) {
+                    sndStopAll();
                     if (roomMenu() == ROOM_TITLE) return 0;      /* el cuarto: dormir, guardar o volver al menu */
                     hudDirty = 1;
                     lastRegion = -1;
@@ -5326,7 +5786,7 @@ static int runGame(f32 px, f32 pz, int yaw)
                     int idx = isUp ? ((touch.py >= 24 && touch.py < 24 + 16 * menuCount) ? (touch.py - 24) / 16 : -1) : slotAtY(touch.py);
                     int y0 = isUp ? 128 : 112;
                     if (idx >= 0 && idx < (isUp ? menuCount : NUM_BUILDS)) {
-                        if (idx != menuSel) { menuSel = idx; menuConfirm = 0; hudDirty = 1; }
+                        if (idx != menuSel) { menuSel = idx; menuConfirm = 0; hudDirty = 1; SFX_BLIP(); }
                     } else if (touch.py >= y0 && touch.py < y0 + 24 && touchFrames == 2) {
                         int act = isUp ? menuAct[menuSel] : 0;
                         int res;
@@ -5339,6 +5799,8 @@ static int runGame(f32 px, f32 pz, int yaw)
                         } else {
                             res = isUp ? tryUpgrade(menuPlot, act) : tryBuy(menuPlot, menuSel);
                         }
+                        if (res == 0) SFX_BUY();
+                        else if (res > 0) SFX_ERROR();
                         if (res == 0) {
                             noteText = !isUp ? "Construccion lista!" : act == ACT_DEMOLISH ? "Parcela demolida" :
                                        act == ACT_DELCROP ? "Cultivo quitado" : "Mejora lista!";
@@ -5357,16 +5819,22 @@ static int runGame(f32 px, f32 pz, int yaw)
                 } else {
                     int idx = slotAtY(touch.py);
                     if (idx >= 0) {
-                        if (idx != selSlot) { selSlot = idx; hudDirty = 1; }
+                        if (idx != selSlot) { selSlot = idx; hudDirty = 1; SFX_BLIP(); }
                     } else if (fireTimer == 0) {
-                        if (fireItem(px, py, pz, yaw, pitch)) fireTimer = FIRE_COOLDOWN;
+                        if (fireItem(px, py, pz, yaw, pitch)) { fireTimer = FIRE_COOLDOWN; SFX_FIRE(); }
                     }
                 }
             }
         }
 
         /* ---- slimes, comida, plantas y aspiradora ---- */
-        vacuum(px, py, pz, yaw, pitch, turn, vac);
+        {
+            int wasHeld = heldLargo, wasAbs = nozAbsorb;
+            vacuum(px, py, pz, yaw, pitch, turn, vac);
+            if (heldLargo >= 0 && wasHeld < 0) SFX_STICK();
+            else if (nozAbsorb == ABSORB_FRAMES && wasAbs != ABSORB_FRAMES) SFX_ABSORB();
+        }
+        sndVacuum(vac && heldLargo < 0);
         updateSlimes();
         updateHadas();
         updateEating();
@@ -5375,13 +5843,21 @@ static int runGame(f32 px, f32 pz, int yaw)
         updateSilos();
         updateCorralUpgrades();
         updateCoops();
-        siloExtract(vac && heldLargo < 0);
+        {
+            int wasAbs = nozAbsorb;
+            siloExtract(vac && heldLargo < 0);
+            if (nozAbsorb == ABSORB_FRAMES && wasAbs != ABSORB_FRAMES) SFX_ABSORB();
+        }
         updatePlants();
         updateMarket();
+        if (saleFlash == 20) SFX_SELL();
         despawnFar();
 
         if (nozAbsorb > 0) nozAbsorb--;
         if (nozFire > 0) nozFire--;
+        updateShotFx();
+        musicChoose(region ? MUS_RANCHO : (skyT >= 16 ? MUS_DIA : MUS_NOCHE));
+        audioFrame();
 
         /* slimes silvestres: aparecen lejos y desaparecen al alejarte */
         if (--spawnTimer <= 0) {
