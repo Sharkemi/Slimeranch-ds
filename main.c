@@ -1,5 +1,12 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 31)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 33)
+ *
+ *  v33: el menu de inicio muestra un rincon de la pradera al azar, con slimes saltando y la
+ *  camara meciendose despacio (sin aspiradora ni mira). Cada 25 s cambia de rincon.
+ *
+ *  v32: la pantalla de abajo tiene decorado: paneles, tarjetas, iconos, barra de energia,
+ *  logo y texto de colores. Debajo del texto hay un dibujo (BG3 de 8 bits). Tres estilos
+ *  (Madera, Slime, Vacaspirante) que se cambian en la casa y se guardan en slimeranch.cfg.
  *
  *  v31: los objetos (comida, plorts, gallinas) tampoco salen del corral ni del gallinero: la barrera los deja
  *  entrar disparados pero no salir; para sacarlos hay que llevarlos en la mochila.
@@ -67,6 +74,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <malloc.h>                    /* memalign */
 
 /* Las versiones nuevas de libnds ya no traen el tipo f32 (punto fijo 20.12) */
@@ -276,12 +284,12 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define PITCH_LIM     ANG(55)
 
 /* Zona tactil de los slots: cada uno ocupa 16 px de alto, desde y = 40 */
-#define TOUCH_Y0      40
+#define TOUCH_Y0      44                    /* la tarjeta del slot 1 (fila 6) */
+#define UP_ROW0       6                     /* menu de mejoras: primera tarjeta y boton */
+#define UP_BTN_ROW    19
 #define TOUCH_H       16
 
 /* Marco del boton de disparo en la pantalla inferior (30 caracteres) */
-#define BOX_LINE      "+----------------------------+"
-#define BOX_TEXT      "|   TOCA AQUI PARA DISPARAR  |"
 
 /* ------------------------------------------------------------------ */
 /* Datos                                                               */
@@ -1700,106 +1708,539 @@ static void siloExtract(int vac)
     hudDirty = 1;
 }
 
+/* ------------------------------------------------------------------ */
+/* Pantalla de abajo con decorado (v32)                                */
+/* Debajo del texto hay un dibujo de 256x192 (capa BG3 de la pantalla  */
+/* de abajo, 8 bits por pixel). Se pinta en la memoria (uiBuf) y luego */
+/* se copia de golpe a la VRAM con uiFlip(). El texto sigue siendo la  */
+/* consola de siempre, en una rejilla de 32 x 24 letras de 8x8.        */
+/* ------------------------------------------------------------------ */
+#define UI_W  256
+#define UI_H  192
+static u8   uiBuf[UI_W * UI_H] __attribute__((aligned(32)));
+static u16 *uiVram = NULL;
+static int  uiTheme = 0;                    /* 0 madera, 1 slime, 2 vacaspirante */
+#define UI_THEMES 3
+
+/* Colores del dibujo. Cada numero "logico" va a una entrada de la paleta que no usa el texto
+ * (el texto usa las entradas 15, 31, 47... = 16*p + 15). */
+#define C_(n)  ((u8)(1 + (n) + ((n) + 1) / 15))
+enum {
+    UC_BG0 = 0,  UC_BGL0 = 8,                 /* fondo: 8 tonos de arriba a abajo y 8 un poco mas claros */
+    UC_PANEL = 16, UC_BORDER, UC_SHADE, UC_CARD, UC_SEL, UC_BTN, UC_BTNB, UC_BAR, UC_BARBK, UC_TAB,
+    UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
+    UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59, UC_N = 68
+};
+/* Colores del texto: "\x1b[3Nm" elige el N */
+#define TX_NORMAL  "\x1b[30m"
+#define TX_ACCENT  "\x1b[31m"
+#define TX_DIM     "\x1b[32m"
+#define TX_ONSEL   "\x1b[33m"
+#define TX_ONTAB   "\x1b[34m"
+#define TX_WARN    "\x1b[35m"
+#define TX_GOOD    "\x1b[36m"
+#define TX_WHITE   "\x1b[37m"
+
+typedef struct {
+    const char *name;
+    u8 pat;                                   /* 0 pasto, 1 burbujas, 2 cuadricula */
+    u8 bg0[3], bg1[3], panel[3], border[3], shade[3], card[3], sel[3], btn[3], btnb[3], bar[3], deco[3], deco2[3];
+    u8 txt[8][3];                             /* normal, resaltado, tenue, sobre seleccion, sobre pestana, aviso, bien, blanco */
+} UiTheme;
+
+static const UiTheme uiThemes[UI_THEMES] = {
+    { "Madera", 0,
+      {12, 21, 9}, {7, 15, 6}, {11, 7, 4}, {26, 21, 12}, {15, 9, 5}, {14, 9, 5}, {29, 23, 8},
+      {26, 9, 7}, {31, 26, 15}, {15, 27, 12}, {30, 26, 18}, {5, 12, 4},
+      { {31, 30, 27}, {31, 26, 12}, {26, 23, 18}, {7, 4, 2}, {8, 4, 2}, {31, 12, 10}, {16, 30, 12}, {31, 31, 31} } },
+    { "Slime", 1,
+      {18, 15, 26}, {11, 17, 27}, {5, 5, 11}, {31, 17, 25}, {7, 8, 15}, {7, 7, 15}, {31, 17, 25},
+      {31, 13, 22}, {31, 27, 30}, {15, 30, 25}, {28, 27, 31}, {31, 31, 31},
+      { {31, 31, 31}, {31, 25, 29}, {23, 24, 30}, {6, 2, 6}, {6, 2, 6}, {31, 14, 14}, {14, 31, 22}, {31, 31, 31} } },
+    { "Vacaspirante", 2,
+      {1, 3, 6}, {1, 2, 4}, {2, 4, 8}, {8, 27, 30}, {3, 6, 11}, {2, 5, 10}, {8, 27, 30},
+      {4, 15, 20}, {15, 30, 31}, {12, 30, 20}, {31, 31, 31}, {3, 5, 8},
+      { {27, 31, 31}, {31, 27, 12}, {15, 22, 25}, {1, 3, 5}, {1, 3, 5}, {31, 12, 10}, {12, 31, 20}, {31, 31, 31} } }
+};
+
+static void uiPal(int n, int r, int g, int b)
+{
+    if (r > 31) r = 31;
+    if (g > 31) g = 31;
+    if (b > 31) b = 31;
+    BG_PALETTE_SUB[C_(n)] = RGB15(r, g, b);
+}
+#define uiPal3(n, c)  uiPal(n, (c)[0], (c)[1], (c)[2])
+
+/* Pone los colores del estilo elegido (dibujo y texto) */
+static void uiSetTheme(int t)
+{
+    const UiTheme *th;
+    int i;
+    uiTheme = (t < 0 || t >= UI_THEMES) ? 0 : t;
+    th = &uiThemes[uiTheme];
+    for (i = 0; i < 8; i++) {
+        int r = th->bg0[0] + (th->bg1[0] - th->bg0[0]) * i / 7;
+        int g = th->bg0[1] + (th->bg1[1] - th->bg0[1]) * i / 7;
+        int b = th->bg0[2] + (th->bg1[2] - th->bg0[2]) * i / 7;
+        uiPal(UC_BG0 + i, r, g, b);
+        uiPal(UC_BGL0 + i, r + (th->pat == 2 ? 2 : 1), g + 2, b + (th->pat == 2 ? 3 : 1));
+    }
+    uiPal3(UC_PANEL, th->panel);   uiPal3(UC_BORDER, th->border);  uiPal3(UC_SHADE, th->shade);
+    uiPal3(UC_CARD, th->card);     uiPal3(UC_SEL, th->sel);        uiPal3(UC_BTN, th->btn);
+    uiPal3(UC_BTNB, th->btnb);     uiPal3(UC_BAR, th->bar);        uiPal3(UC_TAB, th->border);
+    uiPal3(UC_DECO, th->deco);     uiPal3(UC_DECO2, th->deco2);
+    uiPal(UC_BARBK, 3, 3, 4);      uiPal(UC_WHITE, 31, 31, 31);    uiPal(UC_BLACK, 0, 0, 0);
+    uiPal(UC_COIN, 31, 26, 7);     uiPal(UC_COINL, 31, 31, 25);    uiPal(UC_COIND, 23, 16, 2);
+    uiPal(UC_BOLT, 31, 28, 10);    uiPal(UC_MOUTH, 12, 3, 6);      uiPal(UC_OFF, 12, 12, 13);
+    for (i = 0; i < NUM_TYPES; i++) {
+        uiPal(UC_SLIME0 + i, slimeCol[i][0], slimeCol[i][1], slimeCol[i][2]);
+        uiPal(UC_SLIMED0 + i, slimeCol[i][0] / 2, slimeCol[i][1] / 2, slimeCol[i][2] / 2);
+    }
+    for (i = 0; i < NUM_FOODS; i++) {
+        uiPal(UC_FOOD0 + i, foodCol[i][0], foodCol[i][1], foodCol[i][2]);
+        uiPal(UC_FOODD0 + i, foodCol[i][0] * 6 / 10, foodCol[i][1] * 6 / 10, foodCol[i][2] * 6 / 10);
+    }
+    for (i = 0; i < 8; i++)                                   /* texto: paletas 0..7 de la consola */
+        BG_PALETTE_SUB[i * 16 + 15] = RGB15(th->txt[i][0], th->txt[i][1], th->txt[i][2]);
+    BG_PALETTE_SUB[15 * 16 + 15] = RGB15(th->txt[0][0], th->txt[0][1], th->txt[0][2]);   /* el color de siempre */
+    BG_PALETTE_SUB[0] = RGB15(0, 0, 0);
+}
+
+static void uiPut(int x, int y, int c)
+{
+    if ((unsigned)x < UI_W && (unsigned)y < UI_H) uiBuf[y * UI_W + x] = C_(c);
+}
+
+static void uiFill(int x0, int y0, int x1, int y1, int c)       /* x1, y1 sin incluir */
+{
+    int y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > UI_W) x1 = UI_W;
+    if (y1 > UI_H) y1 = UI_H;
+    if (x1 <= x0) return;
+    for (y = y0; y < y1; y++) memset(uiBuf + y * UI_W + x0, C_(c), x1 - x0);
+}
+
+/* Rectangulo con esquinas redondas (radio r), borde de bw pixeles y una franja "shade" arriba (-1 = sin) */
+static void uiRRect(int x0, int y0, int x1, int y1, int fill, int border, int r, int bw, int shade)
+{
+    int x, y, ri = r - bw;
+    for (y = y0; y < y1; y++) {
+        int dy = (y < y0 + r) ? (y0 + r - y) : (y >= y1 - r) ? (y - (y1 - 1 - r)) : 0;
+        if ((unsigned)y >= UI_H) continue;
+        for (x = x0; x < x1; x++) {
+            int dx = (x < x0 + r) ? (x0 + r - x) : (x >= x1 - r) ? (x - (x1 - 1 - r)) : 0;
+            int d2 = dx * dx + dy * dy, c;
+            if ((unsigned)x >= UI_W) continue;
+            if (d2 > r * r + r) continue;                                     /* fuera de la esquina */
+            if (x < x0 + bw || x >= x1 - bw || y < y0 + bw || y >= y1 - bw ||
+                (dx && dy && d2 > ri * ri + ri)) c = border;
+            else c = (shade >= 0 && y < y0 + bw + 2) ? shade : fill;
+            uiBuf[y * UI_W + x] = C_(c);
+        }
+    }
+}
+
+/* Dibujito de 8x8: '.' transparente, '1'..'4' = colores c[0]..c[3] */
+static void uiIcon(int x, int y, const char *const pat[8], const int c[4])
+{
+    int i, j;
+    for (j = 0; j < 8; j++)
+        for (i = 0; i < 8 && pat[j][i]; i++)
+            if (pat[j][i] >= '1' && pat[j][i] <= '4') uiPut(x + i, y + j, c[pat[j][i] - '1']);
+}
+
+static const char *const IC_SLIME[8] = { "..1111..", ".111111.", "11111111", "13411341", "11111111", "11122111", ".111111.", "........" };
+static const char *const IC_PLORT[8] = { "...3....", "..131...", ".11311..", "1111111.", ".11111..", "..111...", "...1....", "........" };
+static const char *const IC_FRUIT[8] = { "....4...", "...4....", ".1131...", "1113111.", "1111111.", "1111112.", ".11112..", "........" };
+static const char *const IC_VEG[8]   = { ".....44.", "....44..", "...111..", "..1131..", ".1111...", "1121....", "12......", "........" };
+static const char *const IC_MEAT[8]  = { "..111...", ".11311..", ".111111.", "..11112.", "...112..", "...33...", "..3..3..", "........" };
+static const char *const IC_COIN[8]  = { "..111...", ".12111..", "1211111.", "1111111.", "1111111.", ".11113..", "..333...", "........" };
+static const char *const IC_BOLT[8]  = { "....11..", "...11...", "..11....", ".11111..", "...11...", "..11....", ".11.....", "........" };
+static const char *const IC_CLOCK[8] = { "..111...", ".1...1..", "1..2..1.", "1..22.1.", "1.....1.", ".1...1..", "..111...", "........" };
+static const char *const IC_HOUSE[8] = { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12321..", ".12321..", "........" };
+
+static void uiSlimeIcon(int x, int y, int type)
+{
+    int c[4];
+    c[0] = UC_SLIME0 + type;  c[1] = UC_MOUTH;  c[2] = UC_WHITE;  c[3] = UC_BLACK;
+    uiIcon(x, y, IC_SLIME, c);
+}
+
+/* Icono de un objeto de la mochila (slime, comida o plort) */
+static void uiItemIcon(int x, int y, int item)
+{
+    int c[4];
+    if (IS_SLIME(item)) { uiSlimeIcon(x, y, item - ITEM_SLIME0); return; }
+    if (IS_PLORT(item)) {
+        c[0] = UC_SLIME0 + item - ITEM_PLORT0;  c[1] = UC_SLIMED0 + item - ITEM_PLORT0;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
+        uiIcon(x, y, IC_PLORT, c);
+        return;
+    }
+    c[0] = UC_FOOD0 + item - ITEM_FOOD0;  c[1] = UC_FOODD0 + item - ITEM_FOOD0;  c[2] = UC_WHITE;  c[3] = UC_BAR;
+    if (FOOD_IS_MEAT(item - ITEM_FOOD0)) { c[2] = UC_WHITE; uiIcon(x, y, IC_MEAT, c); }
+    else if (FOOD_IS_FRUIT(item - ITEM_FOOD0)) uiIcon(x, y, IC_FRUIT, c);
+    else uiIcon(x, y, IC_VEG, c);
+}
+
+static void uiCoin(int x, int y)
+{
+    static const int c[4] = { UC_COIN, UC_COINL, UC_COIND, UC_COIND };
+    uiIcon(x, y, IC_COIN, c);
+}
+
+/* El fondo de todo: degradado y el adorno de cada estilo */
+static void uiBackground(void)
+{
+    int x, y, pat = uiThemes[uiTheme].pat;
+    for (y = 0; y < UI_H; y++) {
+        u8 *row = uiBuf + y * UI_W;
+        int g = y * 8 / UI_H;
+        u8 a = C_(UC_BG0 + g), b = C_(UC_BGL0 + g);
+        if (pat == 0) {                                       /* pasto: cuadros de 8x8 */
+            for (x = 0; x < UI_W; x++) row[x] = (((x >> 3) + (y >> 3)) & 1) ? a : b;
+        } else if (pat == 2) {                                /* cuadricula cada 16 */
+            if ((y & 15) == 0) memset(row, b, UI_W);
+            else for (x = 0; x < UI_W; x++) row[x] = (x & 15) ? a : b;
+        } else memset(row, a, UI_W);
+    }
+    if (pat == 0) {                                           /* matitas abajo */
+        for (x = 0; x < UI_W; x += 5) {
+            int h = 2 + (x * 7) % 4;
+            for (y = 0; y < h; y++) uiPut(x, UI_H - 1 - y, UC_DECO2);
+        }
+    } else if (pat == 1) {                                    /* burbujas */
+        static const short bub[7][3] = { {20, 30, 6}, {236, 60, 9}, {12, 150, 5}, {244, 170, 7}, {128, 186, 4}, {60, 100, 3}, {200, 120, 4} };
+        int k;
+        for (k = 0; k < 7; k++) {
+            int bx = bub[k][0], by = bub[k][1], r = bub[k][2];
+            for (y = by - r; y <= by + r; y++)
+                for (x = bx - r; x <= bx + r; x++) {
+                    int d2 = (x - bx) * (x - bx) + (y - by) * (y - by);
+                    if (d2 <= r * r && d2 > (r - 1) * (r - 1)) uiPut(x, y, UC_DECO);
+                }
+            uiPut(bx - r / 2, by - r / 2, UC_WHITE);
+        }
+    }
+}
+
+/* Un panel con el adorno del estilo */
+static void uiPanel(int x0, int y0, int x1, int y1)
+{
+    int pat = uiThemes[uiTheme].pat;
+    uiRRect(x0, y0, x1, y1, UC_PANEL, UC_BORDER, 4, 2, UC_SHADE);
+    if (pat == 0) {                                           /* clavitos */
+        uiFill(x0 + 4, y0 + 4, x0 + 6, y0 + 6, UC_DECO);  uiFill(x1 - 6, y0 + 4, x1 - 4, y0 + 6, UC_DECO);
+        uiFill(x0 + 4, y1 - 6, x0 + 6, y1 - 4, UC_DECO);  uiFill(x1 - 6, y1 - 6, x1 - 4, y1 - 4, UC_DECO);
+    } else if (pat == 1) {                                    /* gotitas de slime bajo el borde */
+        int x, k;
+        for (x = x0 + 10; x < x1 - 10; x += 23) {
+            int L = 3 + (x * 5) % 5;
+            for (k = 0; k < L; k++) {
+                uiPut(x, y1 - 1 + k, UC_BORDER);
+                if (k < L - 1) { uiPut(x - 1, y1 - 1 + k, UC_BORDER); uiPut(x + 1, y1 - 1 + k, UC_BORDER); }
+            }
+        }
+    } else {                                                  /* esquinas de pantalla */
+        int k;
+        for (k = 0; k < 7; k++) {
+            uiPut(x0 + k, y0 + 2, UC_DECO);  uiPut(x0 + 2, y0 + k, UC_DECO);
+            uiPut(x1 - 1 - k, y0 + 2, UC_DECO);  uiPut(x1 - 3, y0 + k, UC_DECO);
+            uiPut(x0 + k, y1 - 3, UC_DECO);  uiPut(x0 + 2, y1 - 1 - k, UC_DECO);
+            uiPut(x1 - 1 - k, y1 - 3, UC_DECO);  uiPut(x1 - 3, y1 - 1 - k, UC_DECO);
+        }
+    }
+}
+
+/* Pestana para el titulo de un panel: la caja va aqui y el texto se escribe encima con uiText(..., TX_ONTAB, ...) */
+static void uiTab(int col, int row, int len)
+{
+    uiRRect(col * 8 - 5, row * 8 - 3, (col + len) * 8 + 5, row * 8 + 9, UC_TAB, UC_BORDER, 3, 1, -1);
+}
+
+/* Tarjeta de una fila de lista (el texto va en la fila "row"); sel = elegida */
+static void uiCard(int row, int x0, int x1, int sel)
+{
+    uiRRect(x0, row * 8 - 3, x1, row * 8 + 11, sel ? UC_SEL : UC_CARD, sel ? UC_SEL : UC_SHADE, 3, 1, -1);
+}
+
+/* Boton grande (el texto va en la fila "row") */
+static void uiButton(int row, int x0, int x1)
+{
+    uiRRect(x0, row * 8 - 7, x1, row * 8 + 15, UC_BTN, UC_BTNB, 6, 2, -1);
+}
+
+/* Barra de 0..num/den */
+static void uiBar(int x0, int y0, int x1, int y1, int num, int den, int col)
+{
+    int w;
+    uiRRect(x0, y0, x1, y1, UC_BARBK, UC_BORDER, 2, 1, -1);
+    if (den <= 0) return;
+    w = (x1 - x0 - 4) * num / den;
+    if (w > 0) uiFill(x0 + 2, y0 + 2, x0 + 2 + w, y1 - 2, col);
+}
+
+/* Letras grandes del titulo (5x7, propias), con contorno */
+static const char *const LOGO_CH = "SLIMERANCHD";
+static const unsigned char LOGO_FONT[11][7] = {
+    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},   /* S */
+    {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},   /* L */
+    {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F},   /* I */
+    {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},   /* M */
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},   /* E */
+    {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},   /* R */
+    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},   /* A */
+    {0x11, 0x19, 0x15, 0x15, 0x13, 0x11, 0x11},   /* N */
+    {0x0F, 0x10, 0x10, 0x10, 0x10, 0x10, 0x0F},   /* C */
+    {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},   /* H */
+    {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}    /* D */
+};
+static int logoBit(const char *s, int sc, int px, int py)    /* pixel (px,py) del texto escalado */
+{
+    int ci = px / (6 * sc), gx = (px % (6 * sc)) / sc, gy = py / sc;
+    const char *p;
+    if (px < 0 || py < 0 || gy >= 7 || gx >= 5 || ci >= (int)strlen(s) || s[ci] == ' ') return 0;
+    p = strchr(LOGO_CH, s[ci]);
+    if (!p) return 0;
+    return (LOGO_FONT[p - LOGO_CH][gy] >> (4 - gx)) & 1;
+}
+/* Pinta un texto con las letras del logo. put(x, y, que): 0 relleno de arriba, 1 relleno de abajo, 2 contorno, 3 sombra */
+static void logoPaint(int x, int y, const char *s, int sc, void (*put)(int, int, int))
+{
+    int w = (int)strlen(s) * 6 * sc, h = 7 * sc, px, py;
+    for (py = -2; py < h + 5; py++)
+        for (px = -2; px < w + 4; px++) {
+            if (logoBit(s, sc, px, py)) put(x + px, y + py, py < h / 2 ? 0 : 1);
+            else if (logoBit(s, sc, px - 2, py) || logoBit(s, sc, px + 2, py) || logoBit(s, sc, px, py - 2) ||
+                     logoBit(s, sc, px, py + 2) || logoBit(s, sc, px - 1, py - 1) || logoBit(s, sc, px + 1, py + 1) ||
+                     logoBit(s, sc, px - 1, py + 1) || logoBit(s, sc, px + 1, py - 1) || logoBit(s, sc, px - 2, py - 2) ||
+                     logoBit(s, sc, px, py - 3))
+                put(x + px, y + py, 2);
+            else if (logoBit(s, sc, px - 2, py - 5) || logoBit(s, sc, px - 3, py - 4))
+                put(x + px, y + py, 3);
+        }
+}
+static int uiLogoC[4];
+static void uiLogoPut(int x, int y, int k) { if (k < 3) uiPut(x, y, uiLogoC[k]); }
+static void uiLogo(int x, int y, const char *s, int sc, int top, int bottom, int edge)
+{
+    uiLogoC[0] = top;  uiLogoC[1] = bottom;  uiLogoC[2] = edge;
+    logoPaint(x, y, s, sc, uiLogoPut);
+}
+
+/* Copia el dibujo a la pantalla */
+static void uiFlip(void)
+{
+    if (!uiVram) return;
+    DC_FlushRange(uiBuf, sizeof uiBuf);
+    dmaCopy(uiBuf, uiVram, sizeof uiBuf);
+}
+
+/* Texto en (columna, fila) con un color de texto */
+static void uiText(int col, int row, const char *color, const char *fmt, ...)
+{
+    char buf[40];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    iprintf("\x1b[%d;%dH%s%s" TX_NORMAL, row, col, color, buf);
+}
+
+/* Pantalla de abajo: modo 5 (texto en BG0 y el dibujo en BG3). Reemplaza a consoleDemoInit. */
+static void uiInit(void)
+{
+    int bg;
+    videoSetModeSub(MODE_5_2D);
+    vramSetBankC(VRAM_C_SUB_BG);
+    consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 22, 3, false, true);   /* lo mismo que consoleDemoInit */
+    bg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 4, 0);                        /* 64 KB desde 64 KB: no pisa el texto */
+    bgSetPriority(bg, 3);
+    REG_BG3PA_SUB = 1 << 8;  REG_BG3PB_SUB = 0;  REG_BG3PC_SUB = 0;  REG_BG3PD_SUB = 1 << 8;
+    REG_BG3X_SUB = 0;  REG_BG3Y_SUB = 0;
+    uiVram = (u16 *)bgGetGfxPtr(bg);
+    uiSetTheme(0);
+    uiBackground();
+    uiFlip();
+}
+
+/* Panel de arriba de las pantallas del juego: titulo/hora (fila 1) y dinero (fila 2) */
+static void hudTop(void)
+{
+    uiPanel(3, 3, 253, 29);
+    uiCoin(8, 16);
+    uiText(2, 2, TX_NORMAL, "$%d", money);
+}
+
+/* Menu de mejoras de una parcela ocupada */
+static void drawUpgradeMenu(void)
+{
+    int i;
+    hudTop();
+    uiText(2, 1, TX_ACCENT, "%s", plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
+                                  plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" : "OPCIONES DE LA PARCELA");
+    uiText(16, 2, TX_DIM, "SELECT: cerrar");
+    uiPanel(3, 37, 253, 143);
+    uiTab(2, 4, 8);
+    uiText(2, 4, TX_ONTAB, "OPCIONES");
+    for (i = 0; i < menuCount; i++) {
+        int act = menuAct[i], row = UP_ROW0 + i * 2, sel = (i == menuSel);
+        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
+        uiCard(row, 9, 247, sel);
+        uiText(3, row, tc, "%s", upName[act]);
+        if (act <= ACT_SOIL && (plotUp[menuPlot] & (1 << act)))
+            uiText(24, row, sel ? TX_ONSEL : TX_GOOD, "listo");
+        else if (act == ACT_DELCROP && plants[menuPlot * SPOTS_PER].stage == 0)
+            uiText(23, row, sel ? TX_ONSEL : TX_DIM, "(vacio)");
+        else {
+            uiCoin(192, row * 8);
+            uiText(25, row, tc, "%d", upCost[act]);
+        }
+    }
+    uiButton(UP_BTN_ROW, 28, 228);
+    if (menuConfirm) uiText(4, UP_BTN_ROW, TX_WHITE, "OTRA VEZ PARA CONFIRMAR");
+    else             uiText(7, UP_BTN_ROW, TX_WHITE, "TOCA PARA COMPRAR");
+    uiPanel(3, 171, 253, 190);
+    if (noteTimer > 0) uiText(2, 22, TX_WARN, "%.28s", noteText);
+    else               uiText(2, 22, TX_DIM, "%.28s", upDesc[menuAct[menuSel]]);
+}
+
+/* Menu de construccion de una parcela libre */
+static void drawBuildMenu(void)
+{
+    static const char *const bIcon[NUM_BUILDS][8] = {
+        { "1......1", "1......1", "12222221", "1......1", "1......1", "12222221", "1......1", "........" },   /* cerca */
+        { "...3....", "..333...", "...3.3..", "..3.333.", ".333.3..", "22222222", "22222222", "........" },   /* matas */
+        { "..1111..", ".122221.", ".122221.", ".111111.", ".122221.", ".122221.", ".111111.", "........" },   /* silo */
+        { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12221..", ".12221..", "........" } }; /* casita */
+    int i;
+    hudTop();
+    uiText(2, 1, TX_ACCENT, "PARCELA LIBRE");
+    uiText(16, 2, TX_DIM, "SELECT: cerrar");
+    uiPanel(3, 37, 253, 110);
+    uiTab(2, 4, 9);
+    uiText(2, 4, TX_ONTAB, "CONSTRUIR");
+    for (i = 0; i < NUM_BUILDS; i++) {
+        int row = 6 + i * 2, sel = (i == menuSel);
+        int c[4];
+        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
+        uiCard(row, 9, 247, sel);
+        c[0] = UC_BORDER; c[1] = UC_COIND; c[2] = UC_BAR; c[3] = UC_BAR;
+        if (sel) { c[0] = UC_SHADE; c[1] = UC_SHADE; c[2] = UC_SHADE; }
+        uiIcon(24, row * 8, bIcon[i], c);
+        uiText(5, row, tc, "%s", buildName[i]);
+        uiCoin(192, row * 8);
+        uiText(25, row, tc, "%d", buildCost[i]);
+    }
+    uiButton(15, 28, 228);
+    uiText(7, 15, TX_WHITE, "TOCA PARA COMPRAR");
+    uiPanel(3, 139, 253, 189);
+    uiText(2, 18, TX_NORMAL, "%.28s", buildDesc[menuSel]);
+    uiText(2, 20, TX_DIM, "Pronto: Incinerador/Estanque");
+    if (noteTimer > 0) uiText(2, 22, TX_WARN, "%.28s", noteText);
+}
+
+/* Lo de siempre: hora, dinero, energia, mochila y ayuda */
 static void drawHud(int region)
 {
-    int i, row;
+    int i;
+    static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
+    static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
+
     consoleClear();
-
-    if (menuPlot >= 0 && plotType[menuPlot] != PLOT_EMPTY) {   /* opciones de una parcela ocupada */
-        iprintf("\x1b[1;3H%s", plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
-                               plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" : "OPCIONES DE LA PARCELA");
-        iprintf("\x1b[2;2HDinero: $%d", money);
-        for (i = 0; i < menuCount; i++) {
-            int act = menuAct[i];
-            row = 3 + i * 2;
-            if (act <= ACT_SOIL && (plotUp[menuPlot] & (1 << act)))
-                iprintf("\x1b[%d;1H%c%-12s listo", row, (i == menuSel) ? '>' : ' ', upName[act]);
-            else if (act == ACT_DELCROP && plants[menuPlot * SPOTS_PER].stage == 0)
-                iprintf("\x1b[%d;1H%c%-12s (vacio)", row, (i == menuSel) ? '>' : ' ', upName[act]);
-            else
-                iprintf("\x1b[%d;1H%c%-12s $%d", row, (i == menuSel) ? '>' : ' ', upName[act], upCost[act]);
-        }
-        iprintf("\x1b[16;1H%s", BOX_LINE);
-        iprintf("\x1b[17;1H%s", menuConfirm ? "| OTRA VEZ PARA CONFIRMAR    |" : "|   TOCA AQUI PARA COMPRAR   |");
-        iprintf("\x1b[18;1H%s", BOX_LINE);
-        iprintf("\x1b[20;2H%s", upDesc[menuAct[menuSel]]);
-        iprintf("\x1b[22;2HSELECT: cerrar el menu");
-        if (noteTimer > 0) iprintf("\x1b[23;2H%s", noteText);
-        return;
-    }
-    if (menuPlot >= 0) {                                 /* menu de construccion */
-        iprintf("\x1b[1;4HPARCELA LIBRE");
-        iprintf("\x1b[2;2HDinero: $%d", money);
-        iprintf("\x1b[4;2HQue quieres construir?");
-        for (i = 0; i < NUM_BUILDS; i++) {
-            row = 6 + i * 2;
-            iprintf("\x1b[%d;1H%c%-8s $%d", row, (i == menuSel) ? '>' : ' ', buildName[i], buildCost[i]);
-        }
-        iprintf("\x1b[13;2HPronto: Incinerador, Estanque");
-        iprintf("\x1b[14;1H%s", BOX_LINE);
-        iprintf("\x1b[15;1H%s", "|   TOCA AQUI PARA COMPRAR   |");
-        iprintf("\x1b[16;1H%s", BOX_LINE);
-        iprintf("\x1b[18;2H%s", buildDesc[menuSel]);
-        iprintf("\x1b[20;2HSELECT: cerrar el menu");
-        if (noteTimer > 0) iprintf("\x1b[22;2H%s", noteText);
+    uiBackground();
+    if (menuPlot >= 0) {
+        if (plotType[menuPlot] != PLOT_EMPTY) drawUpgradeMenu();
+        else drawBuildMenu();
+        uiFlip();
         return;
     }
 
-    iprintf("\x1b[1;4HSLIME RANCH DS   %02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
-    iprintf("\x1b[2;2H%-13s Dinero: $%d", zoneName[zone], money);
-    iprintf("\x1b[3;2HSlimes con hambre: %d", countHungry());
+    /* arriba: hora, zona, dinero, energia y slimes con hambre */
+    hudTop();
+    uiIcon(8, 8, IC_CLOCK, clockC);
+    uiText(2, 1, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
+    uiText(9, 1, TX_ACCENT, "%s", zoneName[zone]);
+    uiIcon(72, 16, IC_BOLT, boltC);
+    uiBar(82, 16, 162, 24, energy, ENERGY_MAX, tired ? UC_BTN : UC_BAR);
     {
-        int n = (energy * 10 + ENERGY_MAX - 1) / ENERGY_MAX, k;
-        char bar[11];
-        for (k = 0; k < 10; k++) bar[k] = (k < n) ? '#' : '.';
-        bar[10] = 0;
-        iprintf("\x1b[4;2HEnergia [%s]%s", bar, tired ? " !" : "  ");
+        int hc = countHungry();
+        uiSlimeIcon(168, 16, 0);
+        uiText(22, 2, hc ? TX_WARN : TX_DIM, "%2d hambre", hc);
     }
-    if (heldLargo >= 0)                                  /* largo pegado: se suelta disparando */
-        iprintf("\x1b[5;1HBoquilla: %s+%s", typeShort(partA(slimes[heldLargo].type)), typeShort(partB(slimes[heldLargo].type)));
-    else
-        iprintf("\x1b[5;2HMochila (toca un slot):");
+
+    /* la mochila */
+    uiPanel(3, 37, 253, 110);
+    if (heldLargo >= 0) {                                /* largo pegado: se suelta disparando */
+        char nm[24];
+        snprintf(nm, sizeof nm, "BOQUILLA: %s+%s", typeShort(partA(slimes[heldLargo].type)), typeShort(partB(slimes[heldLargo].type)));
+        uiTab(2, 4, (int)strlen(nm));
+        uiText(2, 4, TX_ONTAB, "%s", nm);
+    } else {
+        uiTab(2, 4, 7);
+        uiText(2, 4, TX_ONTAB, "MOCHILA");
+    }
     for (i = 0; i < NUM_SLOTS; i++) {
-        row = 6 + i * 2;
-        if (slots[i].count > 0)
-            iprintf("\x1b[%d;1H%c[%d] %-14s %2d/%d", row, (i == selSlot) ? '>' : ' ',
-                    i + 1, itemName[slots[i].item], slots[i].count, STACK_MAX);
-        else
-            iprintf("\x1b[%d;1H%c[%d] ----", row, (i == selSlot) ? '>' : ' ', i + 1);
+        int row = 6 + i * 2, sel = (i == selSlot);
+        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
+        uiCard(row, 9, 247, sel);
+        uiText(2, row, tc, "%d", i + 1);
+        if (slots[i].count > 0) {
+            uiItemIcon(32, row * 8, slots[i].item);
+            uiText(5, row, tc, "%s", itemName[slots[i].item]);
+            uiText(24, row, tc, "%2d/%d", slots[i].count, STACK_MAX);
+        } else
+            uiText(5, row, sel ? TX_ONSEL : TX_DIM, "vacio");
     }
-    iprintf("\x1b[14;1H%s", BOX_LINE);
-    iprintf("\x1b[15;1H%s", BOX_TEXT);
-    iprintf("\x1b[16;1H%s", BOX_LINE);
-    if (nearSilo >= 0) {                                 /* panel del silo */
-        iprintf("\x1b[17;2HSILO  SELECT: elegir  R: sacar");
-        iprintf("\x1b[18;1H%-30s", itemName[ITEM_FOOD0 + siloSel]);
-        for (i = 0; i < SILO_KINDS; i++) {                    /* 4 columnas x 4 filas: 9 comidas y 7 plorts */
-            const char *nm = (i < NUM_FOODS) ? foodShort[i] : plortShort[i - NUM_FOODS];
-            iprintf("\x1b[%d;%dH%c%-4.4s%2d", 19 + (i & 3), (i >> 2) * 8, (i == siloSel) ? '>' : ' ',
-                    nm, siloAmt[nearSilo][i]);
+
+    /* el boton */
+    uiButton(15, 28, 228);
+    if (heldLargo >= 0) uiText(7, 15, TX_WHITE, "TOCA PARA SOLTARLO");
+    else                uiText(7, 15, TX_WHITE, "TOCA PARA DISPARAR");
+
+    /* abajo: silo, precios o controles */
+    uiPanel(3, 139, 253, 189);
+    if (nearSilo >= 0) {                                 /* panel del silo: 4 columnas x 4 filas (9 comidas y 7 plorts) */
+        if (noteTimer > 0) uiText(2, 18, TX_WARN, "%.28s", noteText);
+        else {
+            uiText(2, 18, TX_ACCENT, "SILO");
+            uiText(7, 18, TX_NORMAL, "%.13s", itemName[ITEM_FOOD0 + siloSel]);
+            uiText(21, 18, TX_DIM, "R:sacar");
         }
-        if (noteTimer > 0)
-            iprintf("\x1b[23;2H%s", noteText);
+        for (i = 0; i < SILO_KINDS; i++) {
+            const char *nm = (i < NUM_FOODS) ? foodShort[i] : plortShort[i - NUM_FOODS];
+            int col = 2 + (i >> 2) * 7, row = 19 + (i & 3), sel = (i == siloSel);
+            if (sel) uiRRect(col * 8 - 2, row * 8 - 1, (col + 6) * 8 + 2, row * 8 + 9, UC_SEL, UC_SEL, 2, 1, -1);
+            uiText(col, row, sel ? TX_ONSEL : TX_DIM, "%-4.4s", nm);            /* nombre tenue y cantidad resaltada */
+            uiText(col + 4, row, sel ? TX_ONSEL : (siloAmt[nearSilo][i] ? TX_ACCENT : TX_DIM), "%2d", siloAmt[nearSilo][i]);
+        }
+        uiFlip();
         return;
     }
-    iprintf("\x1b[18;2HD-pad: mover   L: saltar");
-    iprintf("\x1b[19;2HY/A: girar   X/B: mirar");
-    iprintf("\x1b[20;2HR: aspirar  START: correr");
-    if (nearPlot >= 0) {
-        if (plotType[nearPlot] == PLOT_EMPTY)
-            iprintf("\x1b[21;2HSELECT: construir aqui");
-        else
-            iprintf("\x1b[21;2H%s  SELECT: opciones", plotName[plotType[nearPlot]]);
-    } else if (nearHouse) {
-        iprintf("\x1b[21;2HTu casa  SELECT: entrar");
-    } else if (region == 1) {
-        iprintf("\x1b[21;1HVenta Fr$%d Ar$%d Am$%d La$%d", price[0], price[1], price[2], price[3]);
-        iprintf("\x1b[22;1HLi$%d An$%d Ha$%d", price[4], price[5], price[6]);
+    if (region == 1 && nearPlot < 0 && !nearHouse) {   /* en el rancho: precios de los plorts */
+        uiText(2, 18, TX_ACCENT, "Precio de los plorts:");
+        for (i = 0; i < NUM_TYPES; i++) {
+            int col = 2 + (i & 3) * 7, row = 19 + (i >> 2);
+            uiItemIcon(col * 8, row * 8, ITEM_PLORT0 + i);
+            uiText(col + 1, row, TX_NORMAL, "$%d", price[i]);
+        }
+    } else {
+        uiText(2, 18, TX_DIM, "D-pad mover    L saltar");
+        uiText(2, 19, TX_DIM, "Y/A girar      X/B mirar");
+        uiText(2, 20, TX_DIM, "R aspirar      START correr");
+        if (nearPlot >= 0) {
+            if (plotType[nearPlot] == PLOT_EMPTY) uiText(2, 21, TX_ACCENT, "SELECT: construir aqui");
+            else uiText(2, 21, TX_ACCENT, "%s  SELECT: opciones", plotName[plotType[nearPlot]]);
+        } else if (nearHouse)
+            uiText(2, 21, TX_ACCENT, "Tu casa  SELECT: entrar");
     }
     if (noteTimer > 0)
-        iprintf("\x1b[23;2H%s", noteText);
+        uiText(2, 22, TX_WARN, "%.28s", noteText);
     else if (saleMsgTimer > 0)
-        iprintf("\x1b[23;2HVendiste %s: +$%d", itemName[ITEM_PLORT0 + lastSaleType], lastSale);
+        uiText(2, 22, TX_GOOD, "Vendiste %s: +$%d", itemName[ITEM_PLORT0 + lastSaleType] + 6, lastSale);
+    uiFlip();
 }
 
 /* ------------------------------------------------------------------ */
@@ -4912,11 +5353,13 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i]);   /* el pegado va en la boquilla */
     drawRemotePlayers();
 
-    /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla */
+    /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla (vac = -1: sin ellas, en el menu de inicio) */
     fogK = 0;
     glLoadIdentity();
-    drawViewmodel(vac);
-    drawCrosshair();
+    if (vac >= 0) {
+        drawViewmodel(vac);
+        drawCrosshair();
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -5345,6 +5788,26 @@ static void refreshSaveInfo(void)
     hasSave = fsReady ? readSaveFile(SAVE_PATH, &saveBlob) : 0;
 }
 
+#define CFG_PATH "slimeranch.cfg"
+static void uiLoadTheme(void)
+{
+    FILE *f;
+    int t = 0;
+    if (fsReady && (f = fopen(CFG_PATH, "rb")) != NULL) {
+        int c = fgetc(f);
+        if (c >= 'A' && c < 'A' + UI_THEMES) t = c - 'A';
+        fclose(f);
+    }
+    uiSetTheme(t);
+}
+static void uiSaveTheme(void)
+{
+    FILE *f;
+    if (!fsReady || (f = fopen(CFG_PATH, "wb")) == NULL) return;
+    fputc('A' + uiTheme, f);
+    fclose(f);
+}
+
 /* Mundo de una partida nueva */
 static void newGameWorld(void)
 {
@@ -5373,42 +5836,123 @@ static void newGameWorld(void)
 
 static void titlePrint(int sel, const char *msg)
 {
+    static const char *const opt[3] = { "Nueva partida", "Continuar", "Multijugador (pronto)" };
+    int i;
     consoleClear();
-    iprintf("\x1b[2;7HSLIME RANCH DS");
-    iprintf("\x1b[4;5Hprototipo homebrew 3D");
-    iprintf("\x1b[8;3H%cNueva partida", sel == 0 ? '>' : ' ');
-    if (hasSave) iprintf("\x1b[11;3H%cContinuar", sel == 1 ? '>' : ' ');
-    else         iprintf("\x1b[11;3H%cContinuar (sin partida)", sel == 1 ? '>' : ' ');
-    iprintf("\x1b[14;3H%cMultijugador (pronto)", sel == 2 ? '>' : ' ');
-    iprintf("\x1b[19;2HArriba/Abajo + A, o toca");
-    if (!fsReady) iprintf("\x1b[21;2H%s", fsErr == 1 ? "Falta -lfat: no se podra guardar" : "La SD no responde: sin guardado");
-    else if (!sndDir[0]) iprintf("\x1b[21;2HSin carpeta slimeranch_audio");
-    else iprintf("\x1b[21;2HAudio: %d/%d efectos, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
-    if (msg[0]) iprintf("\x1b[23;2H%s", msg);
+    uiBackground();
+    uiLogo(29, 5, "SLIME RANCH", 3, UC_SEL, UC_BORDER, UC_PANEL);
+    uiLogo(116, 31, "DS", 2, UC_SEL, UC_BORDER, UC_PANEL);
+    uiText(6, 6, TX_DIM, "prototipo homebrew 3D");
+    for (i = 0; i < 3; i++) {
+        int y = 57 + i * 24, s = (i == sel);
+        uiRRect(12, y, 244, y + 22, s ? UC_SEL : UC_CARD, s ? UC_SEL : UC_BORDER, 5, 2, -1);
+        if (i == 0) uiSlimeIcon(36, y + 5, 0);
+        else if (i == 1) { static const int hc[4] = { UC_BORDER, UC_PANEL, UC_COIN, UC_COIN }; uiIcon(36, y + 5, IC_HOUSE, hc); }
+        else { uiSlimeIcon(32, y + 5, 1); uiSlimeIcon(40, y + 5, 2); }
+        uiText(6, 8 + i * 3, s ? TX_ONSEL : (i == 1 && !hasSave) || i == 2 ? TX_DIM : TX_NORMAL, "%s%s",
+               opt[i], (i == 1 && !hasSave) ? " (sin partida)" : "");
+    }
+    uiPanel(3, 139, 253, 189);
+    uiText(4, 18, TX_DIM, "Arriba/Abajo + A, o toca");
+    if (!fsReady) uiText(2, 20, TX_WARN, "%s", fsErr == 1 ? "Falta -lfat: no se guarda" : "La SD no responde: sin guardar");
+    else if (!sndDir[0]) uiText(2, 20, TX_DIM, "Sin carpeta slimeranch_audio");
+    else uiText(2, 20, TX_DIM, "Audio: %d/%d sfx, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
+    if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
+    uiFlip();
+}
+
+/* Busca un rincon de la pradera para el menu de inicio: centro libre y un arco de ~70 grados
+ * sin montanas, arboles ni rocas por donde se mece la camara (a TITLE_R del centro).
+ * Devuelve el centro y el angulo del medio del arco; pone ahi unos slimes de la zona. */
+#define TITLE_R      8
+#define TITLE_SLIMES 7
+#define TITLE_SWITCH 1500                   /* cuadros en cada rincon (25 s) */
+#define TITLE_SWING  ANG(25)                /* la camara se mece +-25 grados */
+static int titleDirFree(f32 cx, f32 cz, int dir, f32 g0)    /* dir 0..15: camara en ese angulo */
+{
+    int i, yaw = dir * 2048;
+    f32 px = cx + sinLerp(yaw) * TITLE_R, pz = cz + cosLerp(yaw) * TITLE_R;
+    if (mountDist(F2I(px), F2I(pz)) > 0 || inRanchM(px, pz, 4)) return 0;
+    if (abs(terrainY(px, pz) - g0) > I2F(2)) return 0;
+    for (i = 0; i < numObjs; i++) {
+        f32 dx = objs[i].x - px, dz = objs[i].z - pz, ox = objs[i].x - cx, oz = objs[i].z - cz;
+        f32 lim = objs[i].r + floattof32(1.2);
+        if (mulf32(dx, dx) + mulf32(dz, dz) < mulf32(lim, lim)) return 0;          /* la camara choca */
+        /* algo entre la camara y el centro: distancia a la linea */
+        {
+            f32 ux = -sinLerp(yaw), uz = -cosLerp(yaw);                             /* de la camara al centro */
+            f32 t = mulf32(-dx, ux) + mulf32(-dz, uz);
+            if (t > I2F(1) && t < I2F(TITLE_R - 1)) {
+                f32 qx = -dx - mulf32(ux, t), qz = -dz - mulf32(uz, t);
+                if (mulf32(qx, qx) + mulf32(qz, qz) < mulf32(objs[i].r + floattof32(0.4), objs[i].r + floattof32(0.4))) return 0;
+            }
+        }
+        (void)ox; (void)oz;
+    }
+    return 1;
+}
+static void titleView(f32 *ox, f32 *oz, int *oyaw)
+{
+    int tries, i;
+    for (tries = 0; tries < 80; tries++) {
+        int x = -110 + rand() % 221, z = -130 + rand() % 150, zn, d, best = -1;
+        f32 cx = I2F(x), cz = I2F(z), g0;
+        if (tries == 79) { cx = 0; cz = I2F(10); }            /* plan B: el camino a la puerta del rancho */
+        zn = zoneAt(F2I(cx), F2I(cz));
+        if (tries < 79 && (zn == Z_RANCH || inRanchM(cx, cz, 14) || mountDist(F2I(cx), F2I(cz)) > 0)) continue;
+        g0 = terrainY(cx, cz);
+        chunkCX = cx >> CHUNK_SHIFT;  chunkCZ = cz >> CHUNK_SHIFT;
+        rebuildChunks(chunkCX, chunkCZ);
+        for (i = 0; i < numObjs; i++) {                       /* el centro, libre */
+            f32 dx = objs[i].x - cx, dz = objs[i].z - cz;
+            if (mulf32(dx, dx) + mulf32(dz, dz) < I2F(9)) break;
+        }
+        if (i < numObjs && tries < 79) continue;
+        for (d = 0; d < 16 && best < 0; d++) {                /* 3 direcciones seguidas libres */
+            int k = (d + rand()) & 15;
+            if (titleDirFree(cx, cz, (k + 15) & 15, g0) && titleDirFree(cx, cz, k, g0) && titleDirFree(cx, cz, (k + 1) & 15, g0))
+                best = k;
+        }
+        if (best < 0) {
+            if (tries < 79) continue;
+            best = 8;                                          /* plan B: mirando al norte */
+        }
+        *ox = cx;  *oz = cz;  *oyaw = best * 2048;
+        for (i = 0; i < MAX_SLIMES; i++) slimes[i].active = 0;
+        for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
+        heldLargo = -1;
+        for (i = 0; i < TITLE_SLIMES; i++) {
+            int ang = rand() & 0x7FFF, r = 1 + rand() % 5;
+            initSlime(&slimes[i], zoneSlime[zn == Z_RANCH ? Z_REEF : zn][rand() & 1], cx + sinLerp(ang) * r, cz + cosLerp(ang) * r);
+            slimes[i].hunger = 0;
+        }
+        return;
+    }
 }
 
 /* Devuelve TITLE_NEW o TITLE_CONT */
 static int titleMenu(void)
 {
-    int sel = hasSave ? 1 : 0, dirty = 1, touchFrames = 0, msgT = 0, f = 0;
+    int sel = hasSave ? 1 : 0, dirty = 1, touchFrames = 0, msgT = 0, f = 0, fade = 0;
     const char *msg = "";
-    f32 cx = 0, cz = I2F(44);
-    int cxc = cx >> CHUNK_SHIFT, czc = cz >> CHUNK_SHIFT;
+    f32 cx = 0, cz = I2F(10);
+    int yaw0 = ANG(180);
 
-    gpx = cx;  gpz = cz;
-    chunkCX = cxc;  chunkCZ = czc;
-    rebuildChunks(cxc, czc);
+    dayClock = DAY_FRAMES * 13 / 24 - 1;                      /* siempre de dia */
+    updateDayNight();
+    titleView(&cx, &cz, &yaw0);
 
     while (1) {
         u32 held, down;
         int yaw;
+        f32 px, pz;
         scanKeys();
         held = keysHeld();
         down = keysDown();
         tick++;  f++;
 
-        if (down & KEY_DOWN) { sel = (sel + 1) % 3; dirty = 1; }
-        if (down & KEY_UP)   { sel = (sel + 2) % 3; dirty = 1; }
+        if (down & KEY_DOWN) { sel = (sel + 1) % 3; dirty = 1; SFX_BLIP(); }
+        if (down & KEY_UP)   { sel = (sel + 2) % 3; dirty = 1; SFX_BLIP(); }
         if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
         if (touchFrames == 2) {
             touchPosition t;
@@ -5433,13 +5977,30 @@ static int titleMenu(void)
         if (msgT > 0 && --msgT == 0) { msg = "";  dirty = 1; }
         if (dirty) { titlePrint(sel, msg);  dirty = 0; }
 
-        /* al fondo: el rancho de dia, con la camara moviendose despacio */
+        /* cada ~25 s: la pantalla se oscurece y pasa a otro rincon de la pradera */
+        if (f % TITLE_SWITCH >= TITLE_SWITCH - 20) {
+            fade = f % TITLE_SWITCH - (TITLE_SWITCH - 20) + 1;
+            setBrightness(1, -(fade * 16 / 20));
+            if (fade == 20) titleView(&cx, &cz, &yaw0);
+        } else if (fade > 0) {
+            fade--;
+            setBrightness(1, -(fade * 16 / 20));
+        }
+
+        /* la camara se mece despacio por el arco libre, mirando al centro */
         dayClock = DAY_FRAMES * 13 / 24 - 1;
         updateDayNight();
+        yaw = (yaw0 + mulf32(sinLerp((f * 40) & 0x7FFF), TITLE_SWING)) & 0x7FFF;
+        px = cx + sinLerp(yaw) * TITLE_R;
+        pz = cz + cosLerp(yaw) * TITLE_R;
+        gpx = px;  gpz = pz;
+        if ((px >> CHUNK_SHIFT) != chunkCX || (pz >> CHUNK_SHIFT) != chunkCZ) {
+            chunkCX = px >> CHUNK_SHIFT;  chunkCZ = pz >> CHUNK_SHIFT;
+            rebuildChunks(chunkCX, chunkCZ);
+        }
         updateSlimes();
-        yaw = (ANG(180) + (sinLerp((f * 90) & 0x7FFF) >> 4)) & 0x7FFF;
         camFX = -sinLerp(yaw);  camFZ = -cosLerp(yaw);
-        renderScene(cx, I2F(2), cz, yaw, ANG(14), 0);
+        renderScene(px, terrainY(px, pz) + floattof32(0.6), pz, yaw, ANG(8), -1);
         musicChoose(MUS_RANCHO);
         audioFrame();
         glFlush(2);
@@ -5567,9 +6128,46 @@ static void sleepThroughNight(void)
     for (k = 0; k < d / 300 && k < 60; k++) recoverPrices();
 }
 
+/* Pantalla de abajo del cuarto */
+#define ROOM_OPTS 5
+static void roomPrint(const char *const *opt, int sel, const char *msg)
+{
+    static const int houseC[4] = { UC_BORDER, UC_PANEL, UC_COIN, UC_COIN };
+    static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
+    static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
+    int i;
+    consoleClear();
+    uiBackground();
+    uiPanel(3, 3, 253, 37);
+    uiIcon(8, 8, IC_HOUSE, houseC);
+    uiText(2, 1, TX_ACCENT, "TU CASA");
+    uiIcon(8, 16, IC_CLOCK, clockC);
+    uiText(2, 2, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
+    uiCoin(72, 16);
+    uiText(10, 2, TX_NORMAL, "$%d", money);
+    uiIcon(8, 24, IC_BOLT, boltC);
+    uiBar(18, 24, 162, 32, energy, ENERGY_MAX, UC_BAR);
+    uiText(21, 3, TX_DIM, "%d%%", energy * 100 / ENERGY_MAX);
+    uiPanel(3, 53, 253, 143);
+    uiTab(2, 6, 10);
+    uiText(2, 6, TX_ONTAB, "QUE HACES?");
+    for (i = 0; i < ROOM_OPTS; i++) {
+        int row = 8 + i * 2, s = (i == sel);
+        uiCard(row, 9, 247, s);
+        if (i == 2) uiText(3, row, s ? TX_ONSEL : TX_NORMAL, "%s: %s", opt[i], uiThemes[uiTheme].name);
+        else        uiText(3, row, s ? TX_ONSEL : TX_NORMAL, "%s", opt[i]);
+    }
+    uiPanel(3, 147, 253, 189);
+    uiText(2, 19, TX_DIM, "A: elegir   B: salir");
+    uiText(2, 20, TX_DIM, "Dormir salta a las 06:00");
+    if (!fsReady) uiText(2, 21, TX_WARN, "%s", fsErr == 1 ? "Falta -lfat: no se guarda" : "SD sin responder: no se guarda");
+    if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
+    uiFlip();
+}
+
 static int roomMenu(void)
 {
-    static const char *opt[4] = { "Dormir (hasta las 06:00)", "Guardar partida", "Volver al menu principal", "Salir de la casa" };
+    static const char *opt[ROOM_OPTS] = { "Dormir (hasta las 06:00)", "Guardar partida", "Estilo", "Volver al menu principal", "Salir de la casa" };
     int sel = 0, f = 0, dirty = 1, touchFrames = 0, msgT = 0, confirm = 0;
     int phase = 0, fade = 0;                  /* phase: 0 normal, 1 oscureciendo, 2 aclarando */
     const char *msg = "";
@@ -5585,16 +6183,16 @@ static int roomMenu(void)
         f++;
 
         if (phase == 0) {
-            if (down & KEY_DOWN) { sel = (sel + 1) % 4; dirty = 1; confirm = 0; }
-            if (down & KEY_UP)   { sel = (sel + 3) % 4; dirty = 1; confirm = 0; }
+            if (down & KEY_DOWN) { sel = (sel + 1) % ROOM_OPTS; dirty = 1; confirm = 0; SFX_BLIP(); }
+            if (down & KEY_UP)   { sel = (sel + ROOM_OPTS - 1) % ROOM_OPTS; dirty = 1; confirm = 0; SFX_BLIP(); }
             if (down & KEY_A) act = sel;
-            if (down & (KEY_B | KEY_SELECT)) act = 3;
+            if (down & (KEY_B | KEY_SELECT)) act = 4;
             if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
             if (touchFrames == 2) {
                 touchPosition t;
                 touchRead(&t);
-                if (t.py >= 64 && t.py < 128) {
-                    int idx = (t.py - 64) / 16;
+                if (t.py >= 60 && t.py < 60 + 16 * ROOM_OPTS) {
+                    int idx = (t.py - 60) / 16;
                     if (idx != sel) { sel = idx; confirm = 0; dirty = 1; }
                     act = idx;
                 }
@@ -5606,11 +6204,15 @@ static int roomMenu(void)
                 else if (saveGame()) msg = "Partida guardada";
                 else                msg = "Error al guardar";
                 msgT = 150;  dirty = 1;  confirm = 0;
-            } else if (act == 2) {
+            } else if (act == 2) {                  /* cambia el estilo de los menus (y lo recuerda) */
+                uiSetTheme((uiTheme + 1) % UI_THEMES);
+                uiSaveTheme();
+                msg = "Estilo cambiado";  msgT = 90;  dirty = 1;  confirm = 0;
+            } else if (act == 3) {
                 if (confirm) { setBrightness(3, 0); return ROOM_TITLE; }
                 confirm = 1;  msg = "Se pierde lo no guardado. Otra vez: sale";
                 msgT = 200;  dirty = 1;
-            } else if (act == 3) {
+            } else if (act == 4) {
                 setBrightness(3, 0);
                 return ROOM_CLOSE;
             }
@@ -5638,17 +6240,7 @@ static int roomMenu(void)
         swiWaitForVBlank();
 
         if (dirty) {                          /* pantalla de abajo, justo al empezar el VBlank */
-            int i;
-            consoleClear();
-            iprintf("\x1b[1;10HTU CASA");
-            iprintf("\x1b[3;2HHora %02d:%02d   Dinero $%d", clockMinutes() / 60, clockMinutes() % 60, money);
-            iprintf("\x1b[5;2HEnergia: %d%%", energy * 100 / ENERGY_MAX);
-            for (i = 0; i < 4; i++)
-                iprintf("\x1b[%d;2H%c%s", 8 + i * 2, (i == sel) ? '>' : ' ', opt[i]);
-            iprintf("\x1b[18;2HA: elegir   B: salir");
-            iprintf("\x1b[19;2HDormir salta siempre a las 06:00");
-            if (!fsReady) iprintf("\x1b[21;2H%s", fsErr == 1 ? "Falta -lfat: no se puede guardar" : "La SD no responde: sin guardado");
-            if (msg[0]) iprintf("\x1b[23;1H%s", msg);
+            roomPrint(opt, sel, msg);
             dirty = 0;
         }
     }
@@ -5660,7 +6252,7 @@ static void initEngine(void)
 
     lcdMainOnTop();
     videoSetMode(MODE_0_3D);
-    consoleDemoInit();                 /* pantalla inferior: texto */
+    uiInit();                          /* pantalla inferior: texto y decorado */
 
     glInit();
     initSky();
@@ -5679,6 +6271,7 @@ static void initEngine(void)
 
     initTerrain();
     initStorage();
+    uiLoadTheme();
     audioInit();
     refreshSaveInfo();
 }
@@ -5810,8 +6403,8 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (touch.px != 0 || touch.py != 0) {
                 if (menuPlot >= 0) {
                     int isUp = (plotType[menuPlot] != PLOT_EMPTY);
-                    int idx = isUp ? ((touch.py >= 24 && touch.py < 24 + 16 * menuCount) ? (touch.py - 24) / 16 : -1) : slotAtY(touch.py);
-                    int y0 = isUp ? 128 : 112;
+                    int idx = isUp ? ((touch.py >= TOUCH_Y0 && touch.py < TOUCH_Y0 + 16 * menuCount) ? (touch.py - TOUCH_Y0) / 16 : -1) : slotAtY(touch.py);
+                    int y0 = isUp ? UP_BTN_ROW * 8 - 8 : 112;          /* el boton grande */
                     if (idx >= 0 && idx < (isUp ? menuCount : NUM_BUILDS)) {
                         if (idx != menuSel) { menuSel = idx; menuConfirm = 0; hudDirty = 1; SFX_BLIP(); }
                     } else if (touch.py >= y0 && touch.py < y0 + 24 && touchFrames == 2) {
