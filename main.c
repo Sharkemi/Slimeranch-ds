@@ -1,5 +1,11 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 25)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 27)
+ *
+ *  v27: la aspiradora es el modelo 3D de Emi (vacaspirante, convertido con herramientas/obj2ds.py)
+ *  y los slimes tienen la parte de abajo redonda.
+ *
+ *  v26: la casa choca en toda su forma (antes las esquinas se podian atravesar)
+ *  y el largo pegado a la boquilla se ve de su tamano real: tapa la vista.
  *
  *  v25: slimes LARGOS (mezclas). Un slime puro que se come el plort de OTRO tipo
  *  se convierte en largo de los dos tipos (al otro no le pasa nada). Come lo de los dos, da 1 plort de cada tipo
@@ -144,6 +150,8 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define HOUSE_X       I2F(15)
 #define HOUSE_Z       I2F(101)
 #define HOUSE_R       floattof32(3.6)
+#define HOUSE_HX      floattof32(3.6)       /* medio ancho de las paredes (igual que el dibujo) */
+#define HOUSE_HZ      floattof32(2.6)       /* medio fondo */
 #define SELL_X        (MKT_X - floattof32(1.6))   /* panel de venta, cara oeste: mira hacia la casa */
 #define SELL_R        floattof32(1.5)
 #define SELL_Y0       floattof32(0.4)
@@ -204,9 +212,9 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define VAC_RANGE     I2F(5)
 #define VAC_CONE      floattof32(0.6)       /* coseno del semi-angulo (~53 grados) */
 #define VAC_PULL      floattof32(0.16)      /* velocidad de succion hacia la boquilla */
-#define NOZ_X         floattof32(0.367)     /* punta de la boquilla, en espacio de camara */
-#define NOZ_Y         floattof32(-0.41)
-#define NOZ_Z         floattof32(-1.507)
+#define NOZ_X         floattof32(0.34)      /* punta de la boquilla, en espacio de camara (aspiradora grande, como en la referencia) */
+#define NOZ_Y         floattof32(-0.34)
+#define NOZ_Z         floattof32(-1.70)
 #define NOZ_CAPTURE   floattof32(0.5)       /* se traga lo que llega a esta distancia */
 #define BUMP_SPEED    floattof32(0.17)      /* rebote contra ti con la mochila llena */
 #define BUMP_VY       floattof32(0.16)
@@ -844,7 +852,11 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
-    pushOutCircle(x, z, HOUSE_X, HOUSE_Z, HOUSE_R, radius);
+    /* casa: caja de 7.2 x 5.2 (antes era un circulo y por las esquinas se atravesaba) y los 3 postes del porche */
+    pushOutRect(x, z, radius, HOUSE_X - HOUSE_HX, HOUSE_X + HOUSE_HX, HOUSE_Z - HOUSE_HZ, HOUSE_Z + HOUSE_HZ);
+    pushOutCircle(x, z, HOUSE_X,                    HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
+    pushOutCircle(x, z, HOUSE_X - floattof32(1.7), HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
+    pushOutCircle(x, z, HOUSE_X + floattof32(1.7), HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
 
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 cx, cz, h;
@@ -2903,37 +2915,61 @@ static void drawEye(v16 cx)
 {
     const v16 w = floattov16(0.09);
     const v16 h = floattov16(0.15);
-    const v16 y = floattov16(0.36);
-    const v16 z = floattov16(0.80);
+    const v16 y = floattov16(0.45);
+    const v16 z = floattov16(0.84);                      /* un poco delante de la cara del cuerpo */
     glVertex3v16(cx - w, y - h, z); glVertex3v16(cx + w, y - h, z);
     glVertex3v16(cx + w, y + h, z); glVertex3v16(cx - w, y + h, z);
 }
 
+/* Perfil redondo del slime (como una gota): radio y altura de cada anillo de 6 lados.
+ * Abajo se mete hacia adentro (ya no es plano), lo mas ancho queda a un cuarto de la altura. */
+#define SB_RINGS 4
+static const v16 SB_R[SB_RINGS] = { floattov16(0.55), floattov16(0.92), floattov16(0.95), floattov16(0.62) };
+static const v16 SB_Y[SB_RINGS] = { floattov16(0.00), floattov16(0.25), floattov16(0.60), floattov16(0.98) };
+#define SB_TOP   floattov16(1.12)
+#define ACCENT_DY floattof32(0.15)                      /* los rasgos de arriba suben con la cupula, que es mas alta */
+
+/* Una banda entre el anillo k y el k2: tira de 6 quads (GL_QUAD_STRIP: 14 vertices en vez de 24) */
+static void slimeBand(int k, int k2)
+{
+    int i;
+    glBegin(GL_QUAD_STRIP);
+    for (i = 0; i <= 6; i++) {
+        int m = i % 6;
+        glVertex3v16((v16)((HX[m] * SB_R[k]) >> 12), SB_Y[k], (v16)((HZ[m] * SB_R[k]) >> 12));
+        glVertex3v16((v16)((HX[m] * SB_R[k2]) >> 12), SB_Y[k2], (v16)((HZ[m] * SB_R[k2]) >> 12));
+    }
+    glEnd();
+}
+
+/* Slimes lejanos (en la niebla): un anillo menos, para ahorrar poligonos */
+static int slimeLowDetail = 0;
+
 /* Cuerpo del slime: (r,g,b) abajo y (r2,g2,b2) arriba. Un largo lleva un color en cada mitad. */
 static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
 {
-    const v16 y1 = floattov16(0.55);
-    const v16 yt = floattov16(0.95);
+    const v16 rt = SB_R[SB_RINGS - 1], yt = SB_Y[SB_RINGS - 1];
     int i, j;
 
-    glBegin(GL_QUADS);
-    setColor(SH(r, 80), SH(g, 80), SH(b, 80));
-    for (i = 0; i < 6; i++) {
-        j = (i + 1) % 6;
-        glVertex3v16(HX[i], 0, HZ[i]);
-        glVertex3v16(HX[j], 0, HZ[j]);
-        glVertex3v16((HX[j] * 3) / 4, y1, (HZ[j] * 3) / 4);
-        glVertex3v16((HX[i] * 3) / 4, y1, (HZ[i] * 3) / 4);
+    if (slimeLowDetail) {                                /* lejos: de la base directo a lo mas ancho de arriba */
+        setColor(SH(r, 75), SH(g, 75), SH(b, 75));
+        slimeBand(0, 2);
+    } else {
+        setColor(SH(r, 62), SH(g, 62), SH(b, 62));       /* panza redonda (mas oscura: le da sombra) */
+        slimeBand(0, 1);
+        setColor(SH(r, 82), SH(g, 82), SH(b, 82));
+        slimeBand(1, 2);
     }
-    glEnd();
+    setColor(SH(r2, 93), SH(g2, 93), SH(b2, 93));
+    slimeBand(2, 3);
 
-    glBegin(GL_TRIANGLES);
+    glBegin(GL_TRIANGLES);                               /* cupula de arriba */
     setColor(r2, g2, b2);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
-        glVertex3v16((HX[i] * 3) / 4, y1, (HZ[i] * 3) / 4);
-        glVertex3v16((HX[j] * 3) / 4, y1, (HZ[j] * 3) / 4);
-        glVertex3v16(0, yt, 0);
+        glVertex3v16((v16)((HX[i] * rt) >> 12), yt, (v16)((HZ[i] * rt) >> 12));
+        glVertex3v16((v16)((HX[j] * rt) >> 12), yt, (v16)((HZ[j] * rt) >> 12));
+        glVertex3v16(0, SB_TOP, 0);
     }
     glEnd();
 
@@ -3039,14 +3075,20 @@ static void drawSlimeModel(int type, int phase)
     int ta = partA(type), tb = partB(type);
     drawSlimeBody2(slimeCol[ta][0], slimeCol[ta][1], slimeCol[ta][2],
                    slimeCol[tb][0], slimeCol[tb][1], slimeCol[tb][2]);
-    if (ta == tb) { drawSlimeAccent(ta, phase); return; }
+    if (ta == tb) {
+        glPushMatrix();
+        glTranslatef32(0, ACCENT_DY, 0);
+        drawSlimeAccent(ta, phase);
+        glPopMatrix(1);
+        return;
+    }
     /* largo: los rasgos de los dos tipos, uno a cada lado */
     glPushMatrix();
-    glTranslatef32(-floattof32(0.24), 0, 0);
+    glTranslatef32(-floattof32(0.24), ACCENT_DY, 0);
     drawSlimeAccent(ta, phase);
     glPopMatrix(1);
     glPushMatrix();
-    glTranslatef32(floattof32(0.24), 0, 0);
+    glTranslatef32(floattof32(0.24), ACCENT_DY, 0);
     drawSlimeAccent(tb, phase + 5000);
     glPopMatrix(1);
 }
@@ -3061,6 +3103,7 @@ static void drawSlime(const Slime *s)
 
     if (culled(s->x, s->z, 2)) return;
     fogFor(s->x, s->z);
+    slimeLowDetail = (fogK > 4);                          /* ya en la niebla: menos detalle */
 
     if (s->sucked) {
         sy = mulf32(base, 5300);
@@ -3688,13 +3731,594 @@ static void drawPlotStructure(int i)
     glPopMatrix(1);
 }
 
+/* === MODELO vac (generado por herramientas/obj2ds.py desde vacaspirante.obj) === */
+/* 181 vertices, 183 caras: 147 cuerpo, 20 pieza (boquilla), 16 translucidas */
+#define VAC_NV      181
+#define VAC_BODY    147
+#define VAC_PIECE   20
+#define VAC_TRANS   16
+#define VAC_ALPHA   16
+#define VAC_PIVOTZ  1010   /* pivote de la pieza (z, en f32) */
+static const v16 vacV[VAC_NV][3] = {
+    {-698,712,0},
+    {-698,-712,0},
+    {-559,485,1001},
+    {-559,-485,1001},
+    {0,-647,1001},
+    {0,1009,0},
+    {0,647,1001},
+    {0,-1009,0},
+    {-983,0,0},
+    {-651,0,1001},
+    {0,0,214},
+    {-714,0,1063},
+    {-636,-543,371},
+    {-636,544,371},
+    {0,-761,371},
+    {0,761,371},
+    {-832,0,371},
+    {-709,0,2652},
+    {-602,-588,1063},
+    {0,784,1063},
+    {-602,588,1063},
+    {0,-784,1063},
+    {0,-784,1372},
+    {-714,0,1372},
+    {-602,588,1372},
+    {-602,-588,1372},
+    {0,784,1372},
+    {-694,0,1436},
+    {-592,-539,1436},
+    {0,718,1436},
+    {-592,539,1436},
+    {0,-718,1436},
+    {-805,-545,2614},
+    {0,753,2652},
+    {-602,564,2652},
+    {0,-753,2652},
+    {-784,0,3102},
+    {-784,0,2762},
+    {-789,-979,2762},
+    {0,906,2762},
+    {-655,679,2762},
+    {0,-1135,2740},
+    {-655,-876,3102},
+    {0,906,3102},
+    {-655,679,3102},
+    {0,-1103,3102},
+    {0,822,2044},
+    {-740,0,2044},
+    {-622,617,2044},
+    {0,-822,2044},
+    {-622,-617,2044},
+    {-747,0,3177},
+    {-629,-622,3177},
+    {0,829,3177},
+    {-629,622,3177},
+    {0,-829,3177},
+    {-623,0,3713},
+    {-714,0,3495},
+    {-607,-557,3495},
+    {0,743,3495},
+    {-607,557,3495},
+    {0,-743,3495},
+    {-477,-364,3719},
+    {0,559,3713},
+    {-477,364,3719},
+    {0,-559,3713},
+    {0,0,3840},
+    {-817,-608,990},
+    {0,-665,1014},
+    {0,-1052,1116},
+    {-802,-896,1137},
+    {-838,-757,889},
+    {0,-814,914},
+    {0,-1067,1024},
+    {-822,-991,1037},
+    {0,508,3407},
+    {0,800,3419},
+    {-173,508,3407},
+    {-173,753,3407},
+    {-173,509,3995},
+    {0,508,3997},
+    {0,800,4059},
+    {-173,753,3996},
+    {-173,508,4199},
+    {0,535,4279},
+    {0,800,4279},
+    {-173,753,4199},
+    {-173,-296,4499},
+    {0,-295,4500},
+    {-173,-239,4721},
+    {0,-257,4831},
+    {-154,-747,4078},
+    {0,-747,4080},
+    {-163,-854,4693},
+    {0,-945,4779},
+    {-220,-885,2697},
+    {0,-887,2698},
+    {-233,-1007,2818},
+    {0,-1115,2816},
+    {0,-1082,5531},
+    {0,-172,5531},
+    {-382,-1022,5471},
+    {-382,-232,5471},
+    {0,-1082,4621},
+    {0,-172,4621},
+    {-382,-1022,4681},
+    {-382,-232,4681},
+    {-461,-1142,5076},
+    {-461,-112,5076},
+    {0,-1216,5076},
+    {0,5,5076},
+    {0,-627,5703},
+    {-461,-627,5591},
+    {-461,-627,4561},
+    {0,-627,4516},
+    {0,-627,5076},
+    {-657,-627,5076},
+    {698,712,0},
+    {698,-712,0},
+    {559,485,1001},
+    {559,-485,1001},
+    {983,0,0},
+    {651,0,1001},
+    {714,0,1063},
+    {636,-543,371},
+    {636,544,371},
+    {832,0,371},
+    {709,0,2652},
+    {602,-588,1063},
+    {602,588,1063},
+    {714,0,1372},
+    {602,588,1372},
+    {602,-588,1372},
+    {694,0,1436},
+    {592,-539,1436},
+    {592,539,1436},
+    {805,-545,2614},
+    {602,564,2652},
+    {784,0,3102},
+    {784,0,2762},
+    {789,-979,2762},
+    {655,679,2762},
+    {655,-876,3102},
+    {655,679,3102},
+    {740,0,2044},
+    {622,617,2044},
+    {622,-617,2044},
+    {747,0,3177},
+    {629,-622,3177},
+    {629,622,3177},
+    {623,0,3713},
+    {714,0,3495},
+    {607,-557,3495},
+    {607,557,3495},
+    {477,-364,3719},
+    {477,364,3719},
+    {817,-608,990},
+    {802,-896,1137},
+    {838,-757,889},
+    {822,-991,1037},
+    {173,508,3407},
+    {173,753,3407},
+    {173,509,3995},
+    {173,753,3996},
+    {173,508,4199},
+    {173,753,4199},
+    {173,-296,4499},
+    {173,-239,4721},
+    {154,-747,4078},
+    {163,-854,4693},
+    {220,-885,2697},
+    {233,-1007,2818},
+    {382,-1022,5471},
+    {382,-232,5471},
+    {382,-1022,4681},
+    {382,-232,4681},
+    {461,-1142,5076},
+    {461,-112,5076},
+    {461,-627,5591},
+    {461,-627,4561},
+    {657,-627,5076}
+};
+static const u8 vacQ[183][4] = {
+    {52,55,61,58},
+    {54,51,57,60},
+    {58,61,65,62},
+    {60,57,56,64},
+    {51,52,58,57},
+    {53,54,60,59},
+    {66,63,64,56},
+    {65,66,56,62},
+    {57,58,62,56},
+    {59,60,64,63},
+    {77,79,82,78},
+    {77,78,76,75},
+    {78,82,81,76},
+    {76,81,80,75},
+    {82,79,83,86},
+    {84,85,86,83},
+    {80,81,85,84},
+    {81,82,86,85},
+    {87,88,92,91},
+    {88,90,94,92},
+    {90,89,93,94},
+    {89,87,91,93},
+    {95,96,98,97},
+    {111,100,102,112},
+    {115,110,100,111},
+    {108,102,100,110},
+    {101,107,109,99},
+    {112,102,108,116},
+    {101,112,116,107},
+    {109,115,111,99},
+    {99,111,112,101},
+    {75,80,79,77},
+    {148,152,61,55},
+    {149,153,151,147},
+    {152,154,65,61},
+    {153,155,150,151},
+    {147,151,152,148},
+    {53,59,153,149},
+    {66,150,155,63},
+    {65,154,150,66},
+    {151,150,154,152},
+    {59,63,155,153},
+    {160,161,163,162},
+    {160,75,76,161},
+    {161,76,81,163},
+    {163,165,164,162},
+    {84,164,165,85},
+    {81,85,165,163},
+    {166,168,92,88},
+    {90,94,169,167},
+    {167,169,168,166},
+    {170,171,98,96},
+    {111,178,173,100},
+    {177,110,100,173},
+    {172,99,109,176},
+    {178,180,177,173},
+    {172,176,180,178},
+    {99,172,178,111},
+    {75,160,162,80},
+    {17,32,38,37},
+    {32,35,68,67},
+    {40,37,36,44},
+    {39,40,44,43},
+    {33,34,40,39},
+    {34,17,37,40},
+    {43,44,54,53},
+    {36,42,52,51},
+    {38,41,45,42},
+    {37,38,42,36},
+    {44,36,51,54},
+    {42,45,55,52},
+    {69,70,74,73},
+    {38,32,67,70},
+    {41,38,70,69},
+    {71,72,73,74},
+    {67,68,72,71},
+    {70,67,71,74},
+    {116,108,106,113},
+    {113,106,104,114},
+    {107,105,103,109},
+    {106,108,110,104},
+    {114,104,110,115},
+    {103,114,115,109},
+    {105,113,114,103},
+    {107,116,113,105},
+    {127,139,140,136},
+    {136,156,68,35},
+    {141,143,138,139},
+    {39,43,143,141},
+    {33,39,141,137},
+    {137,141,139,127},
+    {43,53,149,143},
+    {138,147,148,142},
+    {140,142,45,41},
+    {139,138,142,140},
+    {143,149,147,138},
+    {142,148,55,45},
+    {69,73,159,157},
+    {140,157,156,136},
+    {41,69,157,140},
+    {158,159,73,72},
+    {156,158,72,68},
+    {157,159,158,156},
+    {180,179,175,177},
+    {179,114,104,175},
+    {176,109,103,174},
+    {175,104,110,177},
+    {174,103,114,179},
+    {176,174,179,180},
+    {6,2,20,19},
+    {23,27,30,24},
+    {22,31,28,25},
+    {29,26,24,30},
+    {2,9,11,20},
+    {3,4,21,18},
+    {18,21,22,25},
+    {19,20,24,26},
+    {20,11,23,24},
+    {11,18,25,23},
+    {9,3,18,11},
+    {23,25,28,27},
+    {83,79,87,89},
+    {84,83,89,90},
+    {80,84,90,88},
+    {79,80,88,87},
+    {93,91,95,97},
+    {91,92,96,95},
+    {92,94,98,96},
+    {94,93,97,98},
+    {6,19,129,119},
+    {130,131,135,133},
+    {22,132,134,31},
+    {29,135,131,26},
+    {119,129,123,122},
+    {120,128,21,4},
+    {128,132,22,21},
+    {19,26,131,129},
+    {129,131,130,123},
+    {123,130,132,128},
+    {122,123,128,120},
+    {130,133,134,132},
+    {164,167,166,162},
+    {84,90,167,164},
+    {162,166,88,80},
+    {169,171,170,168},
+    {168,170,96,92},
+    {94,98,171,169},
+    {16,13,0,8},
+    {8,0,5,10},
+    {12,1,7,14},
+    {13,2,6,15},
+    {1,8,10,7},
+    {12,16,8,1},
+    {3,9,16,12},
+    {0,13,15,5},
+    {3,12,14,4},
+    {9,2,13,16},
+    {126,121,117,125},
+    {121,10,5,117},
+    {124,14,7,118},
+    {125,15,6,119},
+    {118,7,10,121},
+    {124,118,121,126},
+    {120,124,126,122},
+    {117,5,15,125},
+    {120,4,14,124},
+    {122,126,125,119},
+    {50,49,35,32},
+    {48,47,17,34},
+    {47,50,32,17},
+    {46,48,34,33},
+    {29,30,48,46},
+    {27,28,50,47},
+    {30,27,47,48},
+    {28,31,49,50},
+    {146,136,35,49},
+    {145,137,127,144},
+    {144,127,136,146},
+    {46,33,137,145},
+    {29,46,145,135},
+    {133,144,146,134},
+    {135,145,144,133},
+    {134,146,49,31}
+};
+static const u8 vacC[183][3] = {   /* color de cada cara, ya sombreado (0..31) */
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {20,14,0},
+    {25,18,0},
+    {22,16,0},
+    {27,19,0},
+    {19,14,0},
+    {18,13,0},
+    {27,20,0},
+    {20,15,0},
+    {15,11,0},
+    {20,14,0},
+    {23,17,0},
+    {18,13,0},
+    {15,11,0},
+    {19,14,0},
+    {15,11,0},
+    {15,11,0},
+    {17,12,0},
+    {21,15,0},
+    {21,15,0},
+    {15,11,0},
+    {15,11,0},
+    {24,18,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {27,19,0},
+    {15,11,0},
+    {24,17,0},
+    {17,12,0},
+    {15,11,0},
+    {25,18,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {16,11,0},
+    {17,12,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {17,13,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {15,11,0},
+    {23,16,0},
+    {15,11,0},
+    {15,11,0},
+    {4,2,0},
+    {6,2,0},
+    {4,2,0},
+    {7,3,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {7,3,0},
+    {5,2,0},
+    {4,2,0},
+    {4,2,0},
+    {5,2,0},
+    {5,2,0},
+    {7,3,0},
+    {4,2,0},
+    {4,2,0},
+    {5,2,0},
+    {6,3,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {6,3,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {6,3,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {4,2,0},
+    {6,2,0},
+    {4,2,0},
+    {4,2,0},
+    {6,3,0},
+    {4,2,0},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {2,2,2},
+    {3,3,3},
+    {2,2,2},
+    {2,2,2},
+    {13,17,17},
+    {18,24,24},
+    {16,21,21},
+    {23,30,30},
+    {22,28,29},
+    {14,19,19},
+    {18,23,24},
+    {13,17,17},
+    {13,17,17},
+    {13,17,17},
+    {13,17,17},
+    {21,27,27},
+    {20,25,26},
+    {13,17,17},
+    {13,17,17},
+    {13,17,17}
+};
+/* === FIN MODELO vac === */
+
+
+/* Dibuja las caras [q0, q1) del modelo de la aspiradora (colores ya sombreados) */
+static void drawVacFaces(int q0, int q1)
+{
+    int q, k;
+    glBegin(GL_QUADS);
+    for (q = q0; q < q1; q++) {
+        setColor(vacC[q][0], vacC[q][1], vacC[q][2]);
+        for (k = 0; k < 4; k++) {
+            const v16 *v = vacV[vacQ[q][k]];
+            glVertex3v16(v[0], v[1], v[2]);
+        }
+    }
+    glEnd();
+}
+
 /*
- * Aspiradora que se ve en la esquina inferior derecha (en espacio de camara).
- * La boquilla se agranda y se achica al tragar algo y al disparar.
+ * Aspiradora (vacaspirante, el modelo de Emi) en la esquina inferior derecha, en espacio de camara.
+ * El modelo tiene la punta de la boquilla en su origen y el cuerpo hacia ti (+z).
+ * La boquilla se agranda al tragar algo y al disparar, creciendo desde donde se une al cuerpo.
  */
 static void drawViewmodel(int vac)
 {
     int savedLight = lightK;
+    slimeLowDetail = 0;                                  /* el largo pegado se ve de cerca */
     if (lightK < 22) lightK = 22;                        /* la aspiradora no se apaga de noche */
     int bob = vac ? (sinLerp((tick * 2600) & 0x7FFF) >> 6) : 0;
     f32 sc = 4096;
@@ -3711,28 +4335,25 @@ static void drawViewmodel(int vac)
     }
 
     glPushMatrix();
-    glTranslatef32(floattof32(0.42), floattof32(-0.45) + bob, floattof32(-1.0) + recoil);
-    glRotateYi(ANG(6));
+    glTranslatef32(NOZ_X, NOZ_Y + bob, NOZ_Z + recoil);  /* la punta, donde la aspiradora succiona */
+    glRotateYi(ANG(30));                                 /* apunta hacia el centro: se ve el tanque de lado */
 
-    /* cuerpo */
-    drawBox(floattov16(0.07), floattov16(0.08), floattov16(0.45), 10, 11, 13);
+    drawVacFaces(0, VAC_BODY);                           /* cuerpo, asa y perilla */
 
-    /* boquilla: se ilumina al aspirar y cambia de tamano */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(0.04), floattof32(-0.45));
+    glPushMatrix();                                      /* boquilla: crece desde su union con el cuerpo */
+    glTranslatef32(0, 0, VAC_PIVOTZ);
     glScalef32(sc, sc, sc);
-    glTranslatef32(0, floattof32(-0.05), 0);
-    if (vac) drawBox(floattov16(0.10), floattov16(0.10), floattov16(0.06), 10, 26, 31);
-    else     drawBox(floattov16(0.10), floattov16(0.10), floattov16(0.06), 6, 10, 18);
+    glTranslatef32(0, 0, -VAC_PIVOTZ);
+    drawVacFaces(VAC_BODY, VAC_BODY + VAC_PIECE);
     glPopMatrix(1);
 
-    if (heldLargo >= 0 && slimes[heldLargo].active) {     /* largo pegado a la punta: chiquito para no tapar la vista */
+    if (heldLargo >= 0 && slimes[heldLargo].active) {     /* largo pegado a la punta, de su tamano real: tapa la vista */
         int t = slimes[heldLargo].type;
-        int w = sinLerp((tick * 700) & 0x7FFF) >> 5;
+        int w = sinLerp((tick * 700) & 0x7FFF) >> 4;
         glPushMatrix();
-        glTranslatef32(0, -floattof32(0.16), -floattof32(0.78));
-        glRotateYi((-ANG(13)) & 0x7FFF);                 /* sus ojos (+z) te miran a ti */
-        glScalef32(floattof32(0.30) - (w >> 1), floattof32(0.30) + w, floattof32(0.30) - (w >> 1));
+        glTranslatef32(0, -floattof32(0.46), -floattof32(0.99));   /* su espalda toca la boquilla */
+        glRotateYi((-ANG(10)) & 0x7FFF);                 /* sus ojos (+z) te miran a ti */
+        glScalef32(LARGO_SCALE - (w >> 1), LARGO_SCALE + w, LARGO_SCALE - (w >> 1));
         drawSlimeModel(t, tick * 400);
         if (hasPart(t, T_HADA)) {
             glTranslatef32(0, floattof32(0.6), 0);
@@ -3740,6 +4361,11 @@ static void drawViewmodel(int vac)
         }
         glPopMatrix(1);
     }
+
+    /* cristal del tanque: translucido, al final (otro POLY_ID para que se vea lo de atras) */
+    glPolyFmt(POLY_ALPHA(VAC_ALPHA) | POLY_CULL_NONE | POLY_ID(4));
+    drawVacFaces(VAC_BODY + VAC_PIECE, VAC_BODY + VAC_PIECE + VAC_TRANS);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
 
     glPopMatrix(1);
     lightK = savedLight;
@@ -4361,6 +4987,7 @@ static void drawRoomScene(int f)
     int savedLight = lightK, i;
 
     fogK = 0;
+    slimeLowDetail = 0;
     lightK = 20 + (skyT * 8) / 32;            /* mas oscuro de noche, calido de dia */
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
     glLoadIdentity();
