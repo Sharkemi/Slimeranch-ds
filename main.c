@@ -1,6 +1,13 @@
 /*
  * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 33)
  *
+ *  v35: plantilla de "menu de lista" (ListMenu, lmDraw, lmHit) para hacer menus nuevos
+ *  rapido; los menus de construir y de mejoras ya la usan (se ven igual que antes).
+ *
+ *  v34: la pantalla de abajo ya no da tirones ni parpadea: el dibujo y el texto se preparan
+ *  en la memoria durante el cuadro y se copian a la pantalla justo al empezar el VBlank,
+ *  solo las filas que cambiaron. Si solo cambia texto (p. ej. al disparar), no se redibuja nada.
+ *
  *  v33: el menu de inicio muestra un rincon de la pradera al azar, con slimes saltando y la
  *  camara meciendose despacio (sin aspiradora ni mira). Cada 25 s cambia de rincon.
  *
@@ -285,8 +292,6 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 
 /* Zona tactil de los slots: cada uno ocupa 16 px de alto, desde y = 40 */
 #define TOUCH_Y0      44                    /* la tarjeta del slot 1 (fila 6) */
-#define UP_ROW0       6                     /* menu de mejoras: primera tarjeta y boton */
-#define UP_BTN_ROW    19
 #define TOUCH_H       16
 
 /* Marco del boton de disparo en la pantalla inferior (30 caracteres) */
@@ -1711,14 +1716,24 @@ static void siloExtract(int vac)
 /* ------------------------------------------------------------------ */
 /* Pantalla de abajo con decorado (v32)                                */
 /* Debajo del texto hay un dibujo de 256x192 (capa BG3 de la pantalla  */
-/* de abajo, 8 bits por pixel). Se pinta en la memoria (uiBuf) y luego */
-/* se copia de golpe a la VRAM con uiFlip(). El texto sigue siendo la  */
-/* consola de siempre, en una rejilla de 32 x 24 letras de 8x8.        */
+/* de abajo, 8 bits por pixel). Todo (dibujo y texto) se prepara en la */
+/* memoria durante el cuadro (uiBuf, uiMap) y uiPresent() lo copia a   */
+/* la pantalla al empezar el VBlank: asi no parpadea.                  */
+/* El dibujo solo se rehace si cambia algo que se ve en el (uiBegin).  */
 /* ------------------------------------------------------------------ */
 #define UI_W  256
 #define UI_H  192
-static u8   uiBuf[UI_W * UI_H] __attribute__((aligned(32)));
+static u8   uiBuf[UI_W * UI_H] __attribute__((aligned(32)));     /* lo que se esta dibujando */
+static u8   uiShadow[UI_W * UI_H] __attribute__((aligned(32)));  /* lo que ya esta en la pantalla */
+static u8   uiBack[UI_W * UI_H] __attribute__((aligned(32)));    /* el fondo del estilo (se hace una vez) */
+static int  uiBackOf = -1;                  /* estilo del que es uiBack */
+static u16  uiMap[32 * 24] __attribute__((aligned(32)));         /* el texto: letra | color << 12 */
+static u16 *uiConMap = NULL;                /* el mapa de la consola en la VRAM */
 static u16 *uiVram = NULL;
+static int  uiDraw = 1;                     /* 0: el dibujo no cambia, no se toca */
+static int  uiSig[24], uiSigLen = -1;       /* "firma" de lo que se ve en el dibujo */
+static short uiRun[UI_H][2];                /* tramos de filas que cambiaron (para copiar en el VBlank) */
+static int  uiRuns = 0, uiPending = 0;
 static int  uiTheme = 0;                    /* 0 madera, 1 slime, 2 vacaspirante */
 #define UI_THEMES 3
 
@@ -1731,15 +1746,14 @@ enum {
     UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
     UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59, UC_N = 68
 };
-/* Colores del texto: "\x1b[3Nm" elige el N */
-#define TX_NORMAL  "\x1b[30m"
-#define TX_ACCENT  "\x1b[31m"
-#define TX_DIM     "\x1b[32m"
-#define TX_ONSEL   "\x1b[33m"
-#define TX_ONTAB   "\x1b[34m"
-#define TX_WARN    "\x1b[35m"
-#define TX_GOOD    "\x1b[36m"
-#define TX_WHITE   "\x1b[37m"
+#define TX_NORMAL  0                        /* colores del texto = paletas 0..7 de la consola */
+#define TX_ACCENT  1
+#define TX_DIM     2
+#define TX_ONSEL   3
+#define TX_ONTAB   4
+#define TX_WARN    5
+#define TX_GOOD    6
+#define TX_WHITE   7
 
 typedef struct {
     const char *name;
@@ -1809,12 +1823,13 @@ static void uiSetTheme(int t)
 
 static void uiPut(int x, int y, int c)
 {
-    if ((unsigned)x < UI_W && (unsigned)y < UI_H) uiBuf[y * UI_W + x] = C_(c);
+    if (uiDraw && (unsigned)x < UI_W && (unsigned)y < UI_H) uiBuf[y * UI_W + x] = C_(c);
 }
 
 static void uiFill(int x0, int y0, int x1, int y1, int c)       /* x1, y1 sin incluir */
 {
     int y;
+    if (!uiDraw) return;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > UI_W) x1 = UI_W;
@@ -1823,22 +1838,38 @@ static void uiFill(int x0, int y0, int x1, int y1, int c)       /* x1, y1 sin in
     for (y = y0; y < y1; y++) memset(uiBuf + y * UI_W + x0, C_(c), x1 - x0);
 }
 
-/* Rectangulo con esquinas redondas (radio r), borde de bw pixeles y una franja "shade" arriba (-1 = sin) */
+/* Rectangulo con esquinas redondas (radio r), borde de bw pixeles y una franja "shade" arriba (-1 = sin).
+ * Rapido: cada fila se llena con memset; solo las esquinas se calculan pixel por pixel. */
+static void uiSpan(u8 *row, int x0, int x1, int c)
+{
+    if (x0 < 0) x0 = 0;
+    if (x1 > UI_W) x1 = UI_W;
+    if (x1 > x0) memset(row + x0, C_(c), x1 - x0);
+}
 static void uiRRect(int x0, int y0, int x1, int y1, int fill, int border, int r, int bw, int shade)
 {
     int x, y, ri = r - bw;
+    if (!uiDraw) return;
     for (y = y0; y < y1; y++) {
         int dy = (y < y0 + r) ? (y0 + r - y) : (y >= y1 - r) ? (y - (y1 - 1 - r)) : 0;
+        int edge = (y < y0 + bw || y >= y1 - bw);
+        int in = edge ? border : (shade >= 0 && y < y0 + bw + 2) ? shade : fill;
+        u8 *row;
         if ((unsigned)y >= UI_H) continue;
-        for (x = x0; x < x1; x++) {
-            int dx = (x < x0 + r) ? (x0 + r - x) : (x >= x1 - r) ? (x - (x1 - 1 - r)) : 0;
-            int d2 = dx * dx + dy * dy, c;
-            if ((unsigned)x >= UI_W) continue;
-            if (d2 > r * r + r) continue;                                     /* fuera de la esquina */
-            if (x < x0 + bw || x >= x1 - bw || y < y0 + bw || y >= y1 - bw ||
-                (dx && dy && d2 > ri * ri + ri)) c = border;
-            else c = (shade >= 0 && y < y0 + bw + 2) ? shade : fill;
-            uiBuf[y * UI_W + x] = C_(c);
+        row = uiBuf + y * UI_W;
+        if (dy == 0) {                                        /* fila sin esquina: tres tramos */
+            uiSpan(row, x0, x0 + bw, border);
+            uiSpan(row, x0 + bw, x1 - bw, in);
+            uiSpan(row, x1 - bw, x1, border);
+            continue;
+        }
+        uiSpan(row, x0 + r, x1 - r, in);                      /* el medio de la fila */
+        for (x = 0; x < r; x++) {                             /* las dos esquinas */
+            int dx = r - x, d2 = dx * dx + dy * dy, c;
+            if (d2 > r * r + r) continue;
+            c = (x < bw || edge || d2 > ri * ri + ri) ? border : in;
+            if ((unsigned)(x0 + x) < UI_W) row[x0 + x] = C_(c);
+            if ((unsigned)(x1 - 1 - x) < UI_W) row[x1 - 1 - x] = C_(c);
         }
     }
 }
@@ -1895,6 +1926,9 @@ static void uiCoin(int x, int y)
 static void uiBackground(void)
 {
     int x, y, pat = uiThemes[uiTheme].pat;
+    u8 *save;
+    if (!uiDraw) return;
+    if (uiBackOf == uiTheme) { memcpy(uiBuf, uiBack, sizeof uiBuf); return; }   /* ya hecho: se copia */
     for (y = 0; y < UI_H; y++) {
         u8 *row = uiBuf + y * UI_W;
         int g = y * 8 / UI_H;
@@ -1924,6 +1958,9 @@ static void uiBackground(void)
             uiPut(bx - r / 2, by - r / 2, UC_WHITE);
         }
     }
+    save = uiBuf;
+    memcpy(uiBack, save, sizeof uiBack);
+    uiBackOf = uiTheme;
 }
 
 /* Un panel con el adorno del estilo */
@@ -2030,40 +2067,92 @@ static void uiLogo(int x, int y, const char *s, int sc, int top, int bottom, int
     logoPaint(x, y, s, sc, uiLogoPut);
 }
 
-/* Copia el dibujo a la pantalla */
-static void uiFlip(void)
+/* Empieza una pantalla. Los numeros son todo lo que cambia el DIBUJO (no el texto):
+ * si son iguales a los de la vez anterior, el dibujo se queda como esta (uiDraw = 0). */
+static void uiBegin(int n, ...)
 {
-    if (!uiVram) return;
-    DC_FlushRange(uiBuf, sizeof uiBuf);
-    dmaCopy(uiBuf, uiVram, sizeof uiBuf);
+    int sig[24], i;
+    va_list ap;
+    va_start(ap, n);
+    for (i = 0; i < n && i < 22; i++) sig[i] = va_arg(ap, int);
+    va_end(ap);
+    sig[i++] = uiTheme;
+    n = i;
+    uiDraw = (n != uiSigLen || memcmp(sig, uiSig, n * sizeof(int)) != 0);
+    memcpy(uiSig, sig, n * sizeof(int));
+    uiSigLen = n;
+    for (i = 0; i < 32 * 24; i++) uiMap[i] = ' ';             /* el texto siempre se rehace (es barato) */
+}
+static void uiForget(void) { uiSigLen = -1; }               /* la proxima vez se redibuja todo */
+
+/* Termina una pantalla (durante el cuadro): busca que filas del dibujo cambiaron */
+static void uiEnd(void)
+{
+    int y = 0;
+    uiRuns = 0;
+    if (uiDraw) {
+        while (y < UI_H) {
+            int y0;
+            if (!memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) { y++; continue; }
+            y0 = y;
+            while (y < UI_H && memcmp(uiBuf + y * UI_W, uiShadow + y * UI_W, UI_W)) y++;
+            memcpy(uiShadow + y0 * UI_W, uiBuf + y0 * UI_W, (y - y0) * UI_W);
+            uiRun[uiRuns][0] = (short)y0;  uiRun[uiRuns][1] = (short)(y - y0);  uiRuns++;
+        }
+        if (uiRuns) DC_FlushRange(uiBuf, sizeof uiBuf);
+    }
+    DC_FlushRange(uiMap, sizeof uiMap);
+    uiDraw = 1;
+    uiPending = 1;
 }
 
-/* Texto en (columna, fila) con un color de texto */
-static void uiText(int col, int row, const char *color, const char *fmt, ...)
+/* Justo despues de swiWaitForVBlank: copia el texto y las filas que cambiaron (poquito, rapido) */
+static void uiPresent(void)
+{
+    int i;
+    if (!uiPending) return;
+    uiPending = 0;
+    if (uiConMap) dmaCopy(uiMap, uiConMap, sizeof uiMap);
+    if (uiVram)
+        for (i = 0; i < uiRuns; i++)
+            dmaCopy(uiBuf + uiRun[i][0] * UI_W, (u8 *)uiVram + uiRun[i][0] * UI_W, uiRun[i][1] * UI_W);
+    uiRuns = 0;
+}
+
+/* Texto en (columna, fila) con un color de texto (TX_...) */
+static void uiText(int col, int row, int pal, const char *fmt, ...)
 {
     char buf[40];
+    const char *p;
     va_list ap;
+    if ((unsigned)row >= 24) return;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    iprintf("\x1b[%d;%dH%s%s" TX_NORMAL, row, col, color, buf);
+    for (p = buf; *p && col < 32; p++, col++)
+        if (col >= 0) uiMap[row * 32 + col] = (u16)((unsigned char)*p | (pal << 12));
 }
 
 /* Pantalla de abajo: modo 5 (texto en BG0 y el dibujo en BG3). Reemplaza a consoleDemoInit. */
 static void uiInit(void)
 {
     int bg;
+    PrintConsole *con;
     videoSetModeSub(MODE_5_2D);
     vramSetBankC(VRAM_C_SUB_BG);
-    consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 22, 3, false, true);   /* lo mismo que consoleDemoInit */
+    con = consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 22, 3, false, true);   /* lo mismo que consoleDemoInit */
+    uiConMap = (u16 *)bgGetMapPtr(con->bgId);                                          /* el texto se escribe aqui directo */
     bg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 4, 0);                        /* 64 KB desde 64 KB: no pisa el texto */
     bgSetPriority(bg, 3);
     REG_BG3PA_SUB = 1 << 8;  REG_BG3PB_SUB = 0;  REG_BG3PC_SUB = 0;  REG_BG3PD_SUB = 1 << 8;
     REG_BG3X_SUB = 0;  REG_BG3Y_SUB = 0;
     uiVram = (u16 *)bgGetGfxPtr(bg);
+    memset(uiShadow, 0xFF, sizeof uiShadow);                  /* la primera vez se copia todo */
     uiSetTheme(0);
+    uiBegin(1, -1);
     uiBackground();
-    uiFlip();
+    uiEnd();
+    uiPresent();
 }
 
 /* Panel de arriba de las pantallas del juego: titulo/hora (fila 1) y dinero (fila 2) */
@@ -2074,72 +2163,152 @@ static void hudTop(void)
     uiText(2, 2, TX_NORMAL, "$%d", money);
 }
 
-/* Menu de mejoras de una parcela ocupada */
-static void drawUpgradeMenu(void)
+/* ================================================================== */
+/* PLANTILLA DE MENU DE LISTA                                          */
+/* Arriba: titulo y dinero. En medio: una lista de opciones (tarjetas) */
+/* con icono, nombre y precio / "listo" / "(vacio)". Luego un boton    */
+/* grande y abajo una descripcion y los avisos.                        */
+/*                                                                      */
+/* Para hacer un menu nuevo:                                            */
+/*   1. Una funcion que llene un ListMenu (ver buildMenuDef de abajo).  */
+/*   2. Para dibujarlo: lmDraw(&m) (dentro de drawHud o tu pantalla).   */
+/*   3. Para los toques: lmHit(&m, touch.py) devuelve la opcion tocada, */
+/*      LM_BUTTON si toco el boton, o -1. Arriba/Abajo: cambia m.sel.   */
+/* ================================================================== */
+#define LM_MAX     6                        /* opciones como maximo (con big = 1) */
+#define LM_BUTTON  (-2)
+enum { LM_PRICE, LM_DONE, LM_EMPTY, LM_NOTHING };   /* que va a la derecha de cada opcion */
+typedef struct {
+    int id;                                 /* numero propio del menu (distinto en cada uno) */
+    const char *title;                      /* fila 1, en color resaltado */
+    const char *hint;                       /* fila 2 a la derecha (ej. "SELECT: cerrar"); el dinero sale solo */
+    const char *tab;                        /* titulo de la pestana de la lista */
+    int big;                                /* 0: hasta 4 opciones y 3 lineas abajo; 1: hasta 6 y 1 linea */
+    int count, sel;                         /* cuantas opciones y cual esta elegida */
+    const char *name[LM_MAX];
+    int state[LM_MAX];                      /* LM_PRICE (moneda + precio), LM_DONE ("listo"), LM_EMPTY ("(vacio)"), LM_NOTHING */
+    int price[LM_MAX];
+    const char *const *icon[LM_MAX];        /* dibujito de 8x8 ('1'..'4' = colores) o NULL */
+    const char *button;                     /* texto del boton (se centra solo) */
+    const char *desc;                       /* descripcion de la opcion elegida */
+    const char *desc2;                      /* una linea tenue mas (solo con big = 0) */
+    const char *note;                       /* aviso en rojo (o NULL) */
+} ListMenu;
+
+static int lmButtonRow(const ListMenu *m) { return m->big ? 19 : 15; }
+
+/* Que opcion hay en la altura py de la pantalla tactil (o LM_BUTTON, o -1) */
+static int lmHit(const ListMenu *m, int py)
 {
-    int i;
-    hudTop();
-    uiText(2, 1, TX_ACCENT, "%s", plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
-                                  plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" : "OPCIONES DE LA PARCELA");
-    uiText(16, 2, TX_DIM, "SELECT: cerrar");
-    uiPanel(3, 37, 253, 143);
-    uiTab(2, 4, 8);
-    uiText(2, 4, TX_ONTAB, "OPCIONES");
-    for (i = 0; i < menuCount; i++) {
-        int act = menuAct[i], row = UP_ROW0 + i * 2, sel = (i == menuSel);
-        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
-        uiCard(row, 9, 247, sel);
-        uiText(3, row, tc, "%s", upName[act]);
-        if (act <= ACT_SOIL && (plotUp[menuPlot] & (1 << act)))
-            uiText(24, row, sel ? TX_ONSEL : TX_GOOD, "listo");
-        else if (act == ACT_DELCROP && plants[menuPlot * SPOTS_PER].stage == 0)
-            uiText(23, row, sel ? TX_ONSEL : TX_DIM, "(vacio)");
-        else {
-            uiCoin(192, row * 8);
-            uiText(25, row, tc, "%d", upCost[act]);
-        }
-    }
-    uiButton(UP_BTN_ROW, 28, 228);
-    if (menuConfirm) uiText(4, UP_BTN_ROW, TX_WHITE, "OTRA VEZ PARA CONFIRMAR");
-    else             uiText(7, UP_BTN_ROW, TX_WHITE, "TOCA PARA COMPRAR");
-    uiPanel(3, 171, 253, 190);
-    if (noteTimer > 0) uiText(2, 22, TX_WARN, "%.28s", noteText);
-    else               uiText(2, 22, TX_DIM, "%.28s", upDesc[menuAct[menuSel]]);
+    int br = lmButtonRow(m);
+    if (py >= TOUCH_Y0 && py < TOUCH_Y0 + 16 * m->count) return (py - TOUCH_Y0) / 16;
+    if (py >= br * 8 - 8 && py < br * 8 + 16) return LM_BUTTON;
+    return -1;
 }
 
-/* Menu de construccion de una parcela libre */
-static void drawBuildMenu(void)
+static void lmDraw(const ListMenu *m)
 {
-    static const char *const bIcon[NUM_BUILDS][8] = {
-        { "1......1", "1......1", "12222221", "1......1", "1......1", "12222221", "1......1", "........" },   /* cerca */
-        { "...3....", "..333...", "...3.3..", "..3.333.", ".333.3..", "22222222", "22222222", "........" },   /* matas */
-        { "..1111..", ".122221.", ".122221.", ".111111.", ".122221.", ".122221.", ".111111.", "........" },   /* silo */
-        { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12221..", ".12221..", "........" } }; /* casita */
-    int i;
-    hudTop();
-    uiText(2, 1, TX_ACCENT, "PARCELA LIBRE");
-    uiText(16, 2, TX_DIM, "SELECT: cerrar");
-    uiPanel(3, 37, 253, 110);
-    uiTab(2, 4, 9);
-    uiText(2, 4, TX_ONTAB, "CONSTRUIR");
-    for (i = 0; i < NUM_BUILDS; i++) {
-        int row = 6 + i * 2, sel = (i == menuSel);
-        int c[4];
-        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
-        uiCard(row, 9, 247, sel);
-        c[0] = UC_BORDER; c[1] = UC_COIND; c[2] = UC_BAR; c[3] = UC_BAR;
-        if (sel) { c[0] = UC_SHADE; c[1] = UC_SHADE; c[2] = UC_SHADE; }
-        uiIcon(24, row * 8, bIcon[i], c);
-        uiText(5, row, tc, "%s", buildName[i]);
-        uiCoin(192, row * 8);
-        uiText(25, row, tc, "%d", buildCost[i]);
+    int i, mask = 0, iconCol = 3, br = lmButtonRow(m), len;
+    for (i = 0; i < m->count; i++) {
+        mask = mask * 5 + m->state[i];
+        if (m->icon[i]) { mask += 4; iconCol = 5; }
     }
-    uiButton(15, 28, 228);
-    uiText(7, 15, TX_WHITE, "TOCA PARA COMPRAR");
-    uiPanel(3, 139, 253, 189);
-    uiText(2, 18, TX_NORMAL, "%.28s", buildDesc[menuSel]);
-    uiText(2, 20, TX_DIM, "Pronto: Incinerador/Estanque");
-    if (noteTimer > 0) uiText(2, 22, TX_WARN, "%.28s", noteText);
+    uiBegin(6, 100 + m->id, m->big, m->count, m->sel, mask, (int)(m->icon[0] != NULL));
+    uiBackground();
+    hudTop();
+    uiText(2, 1, TX_ACCENT, "%s", m->title);
+    if (m->hint) uiText(30 - (int)strlen(m->hint), 2, TX_DIM, "%s", m->hint);
+    uiPanel(3, 37, 253, m->big ? 143 : 110);
+    len = (int)strlen(m->tab);
+    uiTab(2, 4, len);
+    uiText(2, 4, TX_ONTAB, "%s", m->tab);
+    for (i = 0; i < m->count; i++) {
+        int row = TOUCH_Y0 / 8 + 1 + i * 2, sel = (i == m->sel);
+        int tc = sel ? TX_ONSEL : TX_NORMAL;
+        uiCard(row, 9, 247, sel);
+        if (m->icon[i]) {
+            int c[4];
+            c[0] = UC_BORDER; c[1] = UC_COIND; c[2] = UC_BAR; c[3] = UC_BAR;
+            if (sel) { c[0] = UC_SHADE; c[1] = UC_SHADE; c[2] = UC_SHADE; }
+            uiIcon(24, row * 8, m->icon[i], c);
+        }
+        uiText(iconCol, row, tc, "%s", m->name[i]);
+        if (m->state[i] == LM_DONE)       uiText(24, row, sel ? TX_ONSEL : TX_GOOD, "listo");
+        else if (m->state[i] == LM_EMPTY) uiText(23, row, sel ? TX_ONSEL : TX_DIM, "(vacio)");
+        else if (m->state[i] == LM_PRICE) { uiCoin(192, row * 8); uiText(25, row, tc, "%d", m->price[i]); }
+    }
+    uiButton(br, 28, 228);
+    uiText((32 - (int)strlen(m->button)) / 2, br, TX_WHITE, "%s", m->button);
+    if (m->big) {
+        uiPanel(3, 171, 253, 190);
+        if (m->note) uiText(2, 22, TX_WARN, "%.28s", m->note);
+        else if (m->desc) uiText(2, 22, TX_DIM, "%.28s", m->desc);
+    } else {
+        uiPanel(3, 139, 253, 189);
+        if (m->desc)  uiText(2, 18, TX_NORMAL, "%.28s", m->desc);
+        if (m->desc2) uiText(2, 20, TX_DIM, "%.28s", m->desc2);
+        if (m->note)  uiText(2, 22, TX_WARN, "%.28s", m->note);
+    }
+}
+
+/* ---- Menu de mejoras de una parcela ocupada (usa la plantilla) ---- */
+static void upgradeMenuDef(ListMenu *m)
+{
+    int i;
+    memset(m, 0, sizeof *m);
+    m->id = 1;
+    m->title = plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
+               plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" : "OPCIONES DE LA PARCELA";
+    m->hint = "SELECT: cerrar";
+    m->tab = "OPCIONES";
+    m->big = 1;
+    m->count = menuCount;
+    m->sel = menuSel;
+    for (i = 0; i < menuCount; i++) {
+        int act = menuAct[i];
+        m->name[i] = upName[act];
+        m->price[i] = upCost[act];
+        m->state[i] = (act <= ACT_SOIL && (plotUp[menuPlot] & (1 << act))) ? LM_DONE :
+                      (act == ACT_DELCROP && plants[menuPlot * SPOTS_PER].stage == 0) ? LM_EMPTY : LM_PRICE;
+    }
+    m->button = menuConfirm ? "OTRA VEZ PARA CONFIRMAR" : "TOCA PARA COMPRAR";
+    m->desc = upDesc[menuAct[menuSel]];
+    m->note = noteTimer > 0 ? noteText : NULL;
+}
+
+/* ---- Menu de construccion de una parcela libre (usa la plantilla) ---- */
+static const char *const bIcon[NUM_BUILDS][8] = {
+    { "1......1", "1......1", "12222221", "1......1", "1......1", "12222221", "1......1", "........" },   /* cerca */
+    { "...3....", "..333...", "...3.3..", "..3.333.", ".333.3..", "22222222", "22222222", "........" },   /* matas */
+    { "..1111..", ".122221.", ".122221.", ".111111.", ".122221.", ".122221.", ".111111.", "........" },   /* silo */
+    { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12221..", ".12221..", "........" } }; /* casita */
+static void buildMenuDef(ListMenu *m)
+{
+    int i;
+    memset(m, 0, sizeof *m);
+    m->id = 2;
+    m->title = "PARCELA LIBRE";
+    m->hint = "SELECT: cerrar";
+    m->tab = "CONSTRUIR";
+    m->count = NUM_BUILDS;
+    m->sel = menuSel;
+    for (i = 0; i < NUM_BUILDS; i++) {
+        m->name[i] = buildName[i];
+        m->state[i] = LM_PRICE;
+        m->price[i] = buildCost[i];
+        m->icon[i] = bIcon[i];
+    }
+    m->button = "TOCA PARA COMPRAR";
+    m->desc = buildDesc[menuSel];
+    m->desc2 = "Pronto: Incinerador/Estanque";
+    m->note = noteTimer > 0 ? noteText : NULL;
+}
+
+/* El menu de parcela que toca (mejoras o construir) */
+static void plotMenuDef(ListMenu *m)
+{
+    if (plotType[menuPlot] != PLOT_EMPTY) upgradeMenuDef(m);
+    else buildMenuDef(m);
 }
 
 /* Lo de siempre: hora, dinero, energia, mochila y ayuda */
@@ -2149,14 +2318,21 @@ static void drawHud(int region)
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
 
-    consoleClear();
-    uiBackground();
     if (menuPlot >= 0) {
-        if (plotType[menuPlot] != PLOT_EMPTY) drawUpgradeMenu();
-        else drawBuildMenu();
-        uiFlip();
+        ListMenu m;
+        plotMenuDef(&m);
+        lmDraw(&m);
+        uiEnd();
         return;
     }
+    {
+        int mode = nearSilo >= 0 ? 2 : (region == 1 && nearPlot < 0 && !nearHouse) ? 3 : 4;
+#define SLOT_ICON(k) (slots[k].count > 0 ? slots[k].item : -1)
+        uiBegin(11, 1, selSlot, SLOT_ICON(0), SLOT_ICON(1), SLOT_ICON(2), SLOT_ICON(3), heldLargo >= 0,
+                energy * 76 / ENERGY_MAX, tired, mode, mode == 2 ? siloSel : 0);
+#undef SLOT_ICON
+    }
+    uiBackground();
 
     /* arriba: hora, zona, dinero, energia y slimes con hambre */
     hudTop();
@@ -2184,7 +2360,7 @@ static void drawHud(int region)
     }
     for (i = 0; i < NUM_SLOTS; i++) {
         int row = 6 + i * 2, sel = (i == selSlot);
-        const char *tc = sel ? TX_ONSEL : TX_NORMAL;
+        int tc = sel ? TX_ONSEL : TX_NORMAL;
         uiCard(row, 9, 247, sel);
         uiText(2, row, tc, "%d", i + 1);
         if (slots[i].count > 0) {
@@ -2216,7 +2392,7 @@ static void drawHud(int region)
             uiText(col, row, sel ? TX_ONSEL : TX_DIM, "%-4.4s", nm);            /* nombre tenue y cantidad resaltada */
             uiText(col + 4, row, sel ? TX_ONSEL : (siloAmt[nearSilo][i] ? TX_ACCENT : TX_DIM), "%2d", siloAmt[nearSilo][i]);
         }
-        uiFlip();
+        uiEnd();
         return;
     }
     if (region == 1 && nearPlot < 0 && !nearHouse) {   /* en el rancho: precios de los plorts */
@@ -2240,7 +2416,7 @@ static void drawHud(int region)
         uiText(2, 22, TX_WARN, "%.28s", noteText);
     else if (saleMsgTimer > 0)
         uiText(2, 22, TX_GOOD, "Vendiste %s: +$%d", itemName[ITEM_PLORT0 + lastSaleType] + 6, lastSale);
-    uiFlip();
+    uiEnd();
 }
 
 /* ------------------------------------------------------------------ */
@@ -5838,7 +6014,7 @@ static void titlePrint(int sel, const char *msg)
 {
     static const char *const opt[3] = { "Nueva partida", "Continuar", "Multijugador (pronto)" };
     int i;
-    consoleClear();
+    uiBegin(3, 4, sel, hasSave);
     uiBackground();
     uiLogo(29, 5, "SLIME RANCH", 3, UC_SEL, UC_BORDER, UC_PANEL);
     uiLogo(116, 31, "DS", 2, UC_SEL, UC_BORDER, UC_PANEL);
@@ -5858,7 +6034,7 @@ static void titlePrint(int sel, const char *msg)
     else if (!sndDir[0]) uiText(2, 20, TX_DIM, "Sin carpeta slimeranch_audio");
     else uiText(2, 20, TX_DIM, "Audio: %d/%d sfx, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
     if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
-    uiFlip();
+    uiEnd();
 }
 
 /* Busca un rincon de la pradera para el menu de inicio: centro libre y un arco de ~70 grados
@@ -6005,6 +6181,7 @@ static int titleMenu(void)
         audioFrame();
         glFlush(2);
         swiWaitForVBlank();
+        uiPresent();                       /* la pantalla de abajo, ya preparada */
     }
 }
 
@@ -6136,7 +6313,7 @@ static void roomPrint(const char *const *opt, int sel, const char *msg)
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
     int i;
-    consoleClear();
+    uiBegin(3, 5, sel, energy * 140 / ENERGY_MAX);
     uiBackground();
     uiPanel(3, 3, 253, 37);
     uiIcon(8, 8, IC_HOUSE, houseC);
@@ -6162,7 +6339,7 @@ static void roomPrint(const char *const *opt, int sel, const char *msg)
     uiText(2, 20, TX_DIM, "Dormir salta a las 06:00");
     if (!fsReady) uiText(2, 21, TX_WARN, "%s", fsErr == 1 ? "Falta -lfat: no se guarda" : "SD sin responder: no se guarda");
     if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
-    uiFlip();
+    uiEnd();
 }
 
 static int roomMenu(void)
@@ -6236,13 +6413,13 @@ static int roomMenu(void)
 
         drawRoomScene(f);
         audioFrame();
-        glFlush(2);
-        swiWaitForVBlank();
-
-        if (dirty) {                          /* pantalla de abajo, justo al empezar el VBlank */
+        if (dirty) {                          /* pantalla de abajo: se prepara ahora y se copia en el VBlank */
             roomPrint(opt, sel, msg);
             dirty = 0;
         }
+        glFlush(2);
+        swiWaitForVBlank();
+        uiPresent();
     }
 }
 
@@ -6403,11 +6580,13 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (touch.px != 0 || touch.py != 0) {
                 if (menuPlot >= 0) {
                     int isUp = (plotType[menuPlot] != PLOT_EMPTY);
-                    int idx = isUp ? ((touch.py >= TOUCH_Y0 && touch.py < TOUCH_Y0 + 16 * menuCount) ? (touch.py - TOUCH_Y0) / 16 : -1) : slotAtY(touch.py);
-                    int y0 = isUp ? UP_BTN_ROW * 8 - 8 : 112;          /* el boton grande */
-                    if (idx >= 0 && idx < (isUp ? menuCount : NUM_BUILDS)) {
+                    ListMenu lm;
+                    int idx;
+                    plotMenuDef(&lm);
+                    idx = lmHit(&lm, touch.py);                      /* la plantilla sabe donde esta cada cosa */
+                    if (idx >= 0) {
                         if (idx != menuSel) { menuSel = idx; menuConfirm = 0; hudDirty = 1; SFX_BLIP(); }
-                    } else if (touch.py >= y0 && touch.py < y0 + 24 && touchFrames == 2) {
+                    } else if (idx == LM_BUTTON && touchFrames == 2) {
                         int act = isUp ? menuAct[menuSel] : 0;
                         int res;
                         if (isUp && act == ACT_DEMOLISH && !menuConfirm) {      /* demoler pide confirmar */
@@ -6498,14 +6677,15 @@ static int runGame(f32 px, f32 pz, int yaw)
 
         renderScene(px, py, pz, yaw, pitch, vac);
 
-        glFlush(2);                        /* 2 = buffer W: mejor precision con distancias largas */
-        swiWaitForVBlank();
-
-        /* pantalla inferior: se redibuja justo al empezar el VBlank para que no parpadee */
+        /* pantalla inferior: se prepara en la memoria ahora y se copia al empezar el VBlank (sin parpadeo) */
         if (hudDirty) {
             drawHud(region);
             hudDirty = 0;
         }
+
+        glFlush(2);                        /* 2 = buffer W: mejor precision con distancias largas */
+        swiWaitForVBlank();
+        uiPresent();
     }
 
     return 0;
