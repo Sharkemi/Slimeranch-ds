@@ -1,5 +1,9 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 30)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 31)
+ *
+ *  v31: los objetos (comida, plorts, gallinas) tampoco salen del corral ni del gallinero: la barrera los deja
+ *  entrar disparados pero no salir; para sacarlos hay que llevarlos en la mochila.
+ *  Los plorts nacen siempre dentro del corral. Salto mas contundente (sfx_salto_jugador).
  *
  *  v30: sonido de verdad. Efectos y musica salen de archivos .pcm en la carpeta
  *  slimeranch_audio de la SD (16 bits, mono, 16384 Hz; se hacen con herramientas/audio2ds.py).
@@ -1107,10 +1111,10 @@ static void sfxStopAll(void)
 #define SND_RATE      16384                 /* con este valor la DS toca justo a la velocidad del archivo */
 #define SND_MAXBYTES  (128 * 1024)          /* un efecto no puede pasar de 4 segundos */
 enum { SN_ASPIRAR, SN_ABSORBE, SN_ABSORBE_LARGO, SN_DISPARO, SN_VENDER1, SN_VENDER2,
-       SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_COUNT };
+       SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_SALTO_JUG, SN_COUNT };
 static const char *const sndFile[SN_COUNT] = {
     "sfx_aspirar", "sfx_absorbe", "sfx_absorbe_largo", "sfx_disparo", "sfx_vender1", "sfx_vender2",
-    "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2" };
+    "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2", "sfx_salto_jugador" };
 static s16 *sndData[SN_COUNT];              /* NULL = no esta en la SD: se usa el chip */
 static u32  sndBytes[SN_COUNT];
 static int  sndLoaded = 0;
@@ -1184,7 +1188,7 @@ static void sndStopAll(void)
 #define SFX_STICK()       do { if (!sndPlay(SN_ABSORBE_LARGO, 110, 64)) sfxPlay(DutyCycle_50, 170, 80, 12, 100, 0, 72); } while (0)
 #define SFX_FIRE()        do { if (!sndPlay(SN_DISPARO, 100, 64)) { sfxPlay(DutyCycle_25, 950, 260, 7, 80, 0, 72); sfxPlay(SFX_NOISE, 9000, 3000, 4, 40, 0, 72); } } while (0)
 #define SFX_SELL()        do { sellAlt ^= 1; if (!sndPlay(SN_VENDER1 + sellAlt, 95, 64)) { sfxPlay(DutyCycle_12, 1319, 1319, 7, 70, 0, 64); sfxPlay(DutyCycle_12, 1760, 1760, 12, 70, 6, 64); } } while (0)
-#define SFX_JUMP()        sfxPlay(DutyCycle_50, 260, 520, 8, 45, 0, 64)
+#define SFX_JUMP()        do { if (!sndPlay(SN_SALTO_JUG, 100, 64)) { sfxPlay(DutyCycle_50, 140, 60, 6, 70, 0, 64); sfxPlay(SFX_NOISE, 1500, 400, 5, 60, 0, 64); } } while (0)
 #define SFX_BUY()         do { sfxPlay(DutyCycle_25, 784, 784, 6, 70, 0, 64); sfxPlay(DutyCycle_25, 1047, 1047, 6, 70, 5, 64); sfxPlay(DutyCycle_25, 1568, 1568, 10, 70, 10, 64); } while (0)
 #define SFX_ERROR()       sfxPlay(DutyCycle_50, 180, 140, 14, 70, 0, 64)
 #define SFX_BLIP()        do { if (!sndPlay(SN_SELECCION, 70, 64))      sfxPlay(DutyCycle_12, 1500, 1500, 3, 40, 0, 64); } while (0)
@@ -2073,9 +2077,17 @@ static void updateCoops(void)
     }
 }
 
+static int corralOnlyAt(f32 x, f32 z);
+static int corralAt(f32 x, f32 z);
+static int clampInCorral(int p, f32 *x, f32 *z, f32 r);
+
 static void updateItems(void)
 {
     int i;
+    static signed char prevCorral[MAX_ITEMS];    /* corral donde estaba cada objeto al empezar el cuadro */
+
+    for (i = 0; i < MAX_ITEMS; i++)
+        prevCorral[i] = (signed char)((items[i].active && !items[i].sucked) ? corralAt(items[i].x, items[i].z) : -1);
 
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
@@ -2125,6 +2137,14 @@ static void updateItems(void)
         if (isFrozen(it->x, it->z)) continue;
         clampWorld(&it->x, &it->z);
         pushOutObstacles(&it->x, &it->z, ITEM_R, it->y, (ITEM_IS_MEAT(it->kind) && !it->thrown) ? OB_WALKER : 0);
+        /* igual que con los slimes: la barrera del corral deja entrar lo disparado, pero nada sale
+         * (salvo por encima de una barrera baja, o en la mochila) */
+        if (!it->sucked && prevCorral[i] >= 0 && it->y < barrierTop(prevCorral[i]) &&
+            corralAt(it->x, it->z) != prevCorral[i]) {
+            int hit = clampInCorral(prevCorral[i], &it->x, &it->z, ITEM_R);
+            if (hit & 1) it->vx = -it->vx / 2;             /* rebota contra la barrera */
+            if (hit & 2) it->vz = -it->vz / 2;
+        }
         if (IS_PLORT(it->kind)) it->spin = (it->spin + 300) & 0x7FFF;
         else                    tryPlant(it);
     }
@@ -2519,7 +2539,14 @@ static void updateEating(void)
                 f32 vx = ((rand() % 9) - 4) * floattof32(0.01);
                 f32 vz = ((rand() % 9) - 4) * floattof32(0.01);
                 int pt = (s->owed & 1) ? partA(s->type) : partB(s->type);   /* un largo alterna sus dos plorts */
-                if (spawnItem(ITEM_PLORT0 + pt, s->x, s->y + floattof32(0.4), s->z,
+                f32 ox = s->x, oz = s->z;
+                int cp = corralOnlyAt(ox, oz);
+                if (cp >= 0) {                                   /* en un corral: el plort nace dentro, lejos de la barrera */
+                    clampInCorral(cp, &ox, &oz, ITEM_R + floattof32(0.3));
+                    if (ox != s->x) vx = 0;
+                    if (oz != s->z) vz = 0;
+                }
+                if (spawnItem(ITEM_PLORT0 + pt, ox, s->y + floattof32(0.4), oz,
                               vx, floattof32(0.14), vz)) {
                     sfxAt(s->x, s->z, DutyCycle_25, 700, 1100, 5, 60);            /* pop del plort */
                     s->owed--;
