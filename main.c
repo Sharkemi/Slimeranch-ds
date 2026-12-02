@@ -132,6 +132,7 @@ typedef int f32;
 #define F_CALABAZA    6
 #define F_PEPINO      7
 #define F_PAVO        8
+#define F_GALLO       F_PAVO               /* v42: el pavo se cambio por el gallo (mismo lugar) */
 /* categorias: cada slime solo come una (la Fresa, todas) */
 #define FC_FRUIT      0
 #define FC_VEG        1
@@ -182,20 +183,16 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 /* Rancho: mercado, casa y parcelas */
 #define MKT_X         I2F(42)
 #define MKT_Z         I2F(102)
-#define MKT_R         floattof32(2.1)
-/* v40: faroles a los lados del camino principal del rancho (se encienden de noche) */
-#define NUM_LAMPS     6
-static const signed char lampX[NUM_LAMPS] = { -5, 5, -5, 5, -5, 5 };
-static const unsigned char lampZ[NUM_LAMPS] = { 38, 50, 62, 74, 86, 94 };
+#define MKT_R         floattof32(0.8)               /* v43b: el mercado es mas chico (a la altura de la boquilla) */
 #define HOUSE_X       I2F(15)
 #define HOUSE_Z       I2F(101)
 #define HOUSE_R       floattof32(3.6)
-#define HOUSE_HX      floattof32(3.6)       /* medio ancho de las paredes (igual que el dibujo) */
-#define HOUSE_HZ      floattof32(2.6)       /* medio fondo */
-#define SELL_X        (MKT_X - floattof32(1.6))   /* panel de venta, cara oeste: mira hacia la casa */
-#define SELL_R        floattof32(1.5)
-#define SELL_Y0       floattof32(0.4)
-#define SELL_Y1       floattof32(2.6)
+#define HOUSE_HX      floattof32(3.6)       /* v47: caja que cubre la cupula (para no poner pasto adentro) */
+#define HOUSE_HZ      floattof32(3.6)
+#define SELL_X        (MKT_X - floattof32(0.6))   /* anillo verde de venta, cara oeste: mira hacia la casa */
+#define SELL_R        floattof32(0.95)
+#define SELL_Y0       floattof32(0.35)
+#define SELL_Y1       floattof32(1.9)
 #define SPOT_HALF     floattof32(2.0)       /* medio ancho del cuadro de siembra */
 #define PAD_HALF      6                     /* la parcela mide 12 x 12 (3 x 3 celdas del terreno) */
 #define BTN_DZ        floattof32(5.8)       /* el boton esta al norte de la parcela */
@@ -431,16 +428,17 @@ static int   nozAbsorb = 0;
 static int   nozFire = 0;
 
 static const char *regionName[2] = { "Pradera", "Rancho" };
-static const char *zoneName[5] = { "Dry Reef", "Rancho", "Moss Blanket", "Indigo Quarry", "Ancient Ruins" };
+/* v47: nombres de Emi. La \xA4 es la "n con tilde" en la letra de la DS */
+static const char *zoneName[5] = { "Llanuras Slime", "Rancho", "Denso Verde", "Cantera A\xA4il", "Las Ruinas" };
 static int zone = 0;
 
 static const char *itemName[NUM_ITEMS] = {
     "Slime Fresa", "Slime Arandano", "Slime Ambar", "Slime Lava", "Slime Limon", "Slime Antiguo", "Slime Hada",
-    "Baya", "Raiz", "Gallina", "Mora", "Naranja", "Luna", "Calabaza", "Pepino", "Pavo",
+    "Baya", "Raiz", "Gallina", "Mora", "Naranja", "Luna", "Calabaza", "Pepino", "Gallo",
     "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo", "Plort Hada"
 };
 static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig", "Hada" };
-static const char *foodShort[NUM_FOODS] = { "Baya", "Raiz", "Gall", "Mora", "Nara", "Luna", "Cala", "Pepi", "Pavo" };
+static const char *foodShort[NUM_FOODS] = { "Baya", "Raiz", "Gall", "Mora", "Nara", "Luna", "Cala", "Pepi", "Gallo" };
 
 static const int slimeCol[NUM_TYPES][3] = {
     { 31, 12, 20 },   /* Fresa (rosa) */
@@ -565,7 +563,7 @@ static const char *buildDesc[NUM_BUILDS] = {
     "Barrera: solo frena slimes.",
     "Dispara comida al tubo.",
     "Guarda comida y plorts.",
-    "Las gallinas crian solas."
+    "Gallina + gallo: crian mas."
 };
 
 /* Hexagono unitario para la base del slime */
@@ -641,18 +639,18 @@ static int rectD(int x, int z, int x0, int x1, int z0, int z1)
 
 /*
  * Cuanto "dentro de la montana" esta un punto (0 = terreno libre).
- * Zonas libres: Dry Reef (centro, la primera), el camino al rancho, el rancho, y por pasillos
- * Moss Blanket (este), Indigo Quarry (oeste) y Ancient Ruins (norte). Todo lo demas es montana.
+ * Zonas libres: Llanuras Slime (centro, la primera), el camino al rancho, el rancho, y por pasillos
+ * Denso Verde (este), Cantera Anil (oeste) y Las Ruinas (norte). Todo lo demas es montana.
  */
 static int mountDist(int x, int z)
 {
     int dPlay = maxi(abs(x) - PLAY_X, abs(z - PLAY_ZC) - PLAY_ZH);
-    int dReef = rectD(x, z, -50, 50, -50, 6);                /* Dry Reef, la primera zona */
+    int dReef = rectD(x, z, -50, 50, -50, 6);                /* Llanuras Slime, la primera zona */
     int dPass = rectD(x, z, -7, 7, 6, 36);                   /* camino al rancho */
     int dRanch = rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
-    int dE = mini(rectD(x, z, 50, 70, -34, -22), rectD(x, z, 70, 134, -70, -6));      /* Moss Blanket */
-    int dW = mini(rectD(x, z, -70, -50, -34, -22), rectD(x, z, -134, -70, -70, -6));  /* Indigo Quarry */
-    int dN = mini(rectD(x, z, -7, 7, -64, -50), rectD(x, z, -40, 40, -130, -64));     /* Ancient Ruins */
+    int dE = mini(rectD(x, z, 50, 70, -34, -22), rectD(x, z, 70, 134, -70, -6));      /* Denso Verde */
+    int dW = mini(rectD(x, z, -70, -50, -34, -22), rectD(x, z, -134, -70, -70, -6));  /* Cantera Anil */
+    int dN = mini(rectD(x, z, -7, 7, -64, -50), rectD(x, z, -40, 40, -130, -64));     /* Las Ruinas */
     int dOpen = mini(dReef, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN)))));
     return maxi(dPlay, dOpen);
 }
@@ -722,6 +720,8 @@ static f32 ranchH(int x, int z)
     return TERRACE_H * fr / 32;
 }
 
+static void mapInit(void);
+static void mapRecount(void);
 static void initTerrain(void)
 {
     int i, j;
@@ -836,6 +836,8 @@ static void initTerrain(void)
             latC[j * GRID_N + i] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(b, 0, 31));
         }
     }
+    mapInit();                                            /* v45: el mapa sale del terreno */
+    mapRecount();
 }
 
 /* ------------------------------------------------------------------ */
@@ -924,13 +926,11 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
-    for (i = 0; i < NUM_LAMPS; i++)
-        pushOutCircle(x, z, I2F(lampX[i]), I2F(lampZ[i]), floattof32(0.2), radius);
+    pushOutRect(x, z, radius, MKT_X + floattof32(0.32), MKT_X + floattof32(0.68), MKT_Z - floattof32(1.66), MKT_Z + floattof32(1.66));   /* la pantalla de atras */
     /* casa: caja de 7.2 x 5.2 (antes era un circulo y por las esquinas se atravesaba) y los 3 postes del porche */
-    pushOutRect(x, z, radius, HOUSE_X - HOUSE_HX, HOUSE_X + HOUSE_HX, HOUSE_Z - HOUSE_HZ, HOUSE_Z + HOUSE_HZ);
-    pushOutCircle(x, z, HOUSE_X,                    HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
-    pushOutCircle(x, z, HOUSE_X - floattof32(1.7), HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
-    pushOutCircle(x, z, HOUSE_X + floattof32(1.7), HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
+    pushOutCircle(x, z, HOUSE_X, HOUSE_Z, floattof32(3.15), radius);                              /* la cupula */
+    pushOutCircle(x, z, HOUSE_X - floattof32(2.55), HOUSE_Z + floattof32(1.85), floattof32(1.5), radius);   /* el anexo */
+    pushOutRect(x, z, radius, HOUSE_X - floattof32(1.05), HOUSE_X + floattof32(1.05), HOUSE_Z - floattof32(3.75), HOUSE_Z - floattof32(2.0));   /* la entrada */
 
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 cx, cz, h;
@@ -1791,7 +1791,9 @@ enum {
     UC_BG0 = 0,  UC_BGL0 = 8,                 /* fondo: 8 tonos de arriba a abajo y 8 un poco mas claros */
     UC_PANEL = 16, UC_BORDER, UC_SHADE, UC_CARD, UC_SEL, UC_BTN, UC_BTNB, UC_BAR, UC_BARBK, UC_TAB,
     UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
-    UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59, UC_N = 68
+    UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59,
+    UC_MAP0 = 68,                             /* mapa (v45): 8 tipos de suelo x 2 tonos */
+    UC_FOG0 = 84, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_N
 };
 #define TX_NORMAL  0                        /* colores del texto = paletas 0..7 de la consola */
 #define TX_ACCENT  1
@@ -1822,6 +1824,12 @@ static const UiTheme uiThemes[UI_THEMES] = {
       {1, 3, 6}, {1, 2, 4}, {2, 4, 8}, {8, 27, 30}, {3, 6, 11}, {2, 5, 10}, {8, 27, 30},
       {4, 15, 20}, {15, 30, 31}, {12, 30, 20}, {31, 31, 31}, {3, 5, 8},
       { {27, 31, 31}, {31, 27, 12}, {15, 22, 25}, {1, 3, 5}, {1, 3, 5}, {31, 12, 10}, {12, 31, 20}, {31, 31, 31} } }
+};
+
+/* colores del mapa: montana baja, montana alta, arena, pasto del rancho, terraza, musgo, cantera, ruinas (2 tonos) */
+static const u8 mapCol[16][3] = {
+    {12, 10,  8}, {10,  8,  7},  {20, 19, 18}, {17, 16, 15},  {26, 20, 10}, {24, 18,  9},  { 8, 21,  7}, { 7, 19,  6},
+    {19, 17, 12}, {17, 15, 10},  { 4, 17,  9}, { 3, 15,  8},  {10, 14, 23}, { 9, 12, 20},  {13, 18, 14}, {11, 16, 12}
 };
 
 static void uiPal(int n, int r, int g, int b)
@@ -1862,6 +1870,10 @@ static void uiSetTheme(int t)
         uiPal(UC_FOOD0 + i, foodCol[i][0], foodCol[i][1], foodCol[i][2]);
         uiPal(UC_FOODD0 + i, foodCol[i][0] * 6 / 10, foodCol[i][1] * 6 / 10, foodCol[i][2] * 6 / 10);
     }
+    for (i = 0; i < 16; i++)                                  /* colores del mapa (no cambian con el estilo) */
+        uiPal(UC_MAP0 + i, mapCol[i][0], mapCol[i][1], mapCol[i][2]);
+    uiPal(UC_FOG0, 3, 4, 6);       uiPal(UC_FOG1, 5, 6, 9);
+    uiPal(UC_HOUSE, 28, 8, 6);     uiPal(UC_MKT, 10, 31, 14);      uiPal(UC_PLOT, 22, 18, 11);
     for (i = 0; i < 8; i++)                                   /* texto: paletas 0..7 de la consola */
         BG_PALETTE_SUB[i * 16 + 15] = RGB15(th->txt[i][0], th->txt[i][1], th->txt[i][2]);
     BG_PALETTE_SUB[15 * 16 + 15] = RGB15(th->txt[0][0], th->txt[0][1], th->txt[0][2]);   /* el color de siempre */
@@ -2353,13 +2365,15 @@ static void lmDraw(const ListMenu *m)
 }
 
 /* ---- Menu de mejoras de una parcela ocupada (usa la plantilla) ---- */
+static void coopCount(int p, int *nG, int *nR);
 static void upgradeMenuDef(ListMenu *m)
 {
     int i;
     memset(m, 0, sizeof *m);
     m->id = 1;
     m->title = plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
-               plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" : "OPCIONES DE LA PARCELA";
+               plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" :
+               plotType[menuPlot] == PLOT_COOP ? "GALLINERO" : "OPCIONES DE LA PARCELA";
     m->hint = "SELECT: cerrar";
     m->tab = "OPCIONES";
     m->big = 1;
@@ -2374,6 +2388,14 @@ static void upgradeMenuDef(ListMenu *m)
     }
     m->button = menuConfirm ? "OTRA VEZ PARA CONFIRMAR" : "TOCA PARA COMPRAR";
     m->desc = upDesc[menuAct[menuSel]];
+    if (plotType[menuPlot] == PLOT_COOP) {               /* el gallinero dice como va */
+        static char st[40];
+        int nG, nR;
+        coopCount(menuPlot, &nG, &nR);
+        snprintf(st, sizeof st, "Gallinas %d  Gallos %d: %s", nG, nR,
+                 nG + nR >= COOP_MAX ? "lleno" : (nG && nR) ? "crian" : nG >= 2 ? "lento" : "nada");
+        m->desc = st;
+    }
     m->note = noteTimer > 0 ? noteText : NULL;
 }
 
@@ -2412,12 +2434,208 @@ static void plotMenuDef(ListMenu *m)
     else buildMenuDef(m);
 }
 
+/* ------------------------------------------------------------------ */
+/* Mapa (v45): se va descubriendo conforme exploras                    */
+/* Cada celda del mapa es de 4 x 4 unidades (igual que el terreno) y   */
+/* se ve con 2 x 2 pixeles. Al principio solo se conoce el rancho.     */
+/* ------------------------------------------------------------------ */
+#define MAP_X0     (-136)                   /* esquina del mapa en el mundo (x) */
+#define MAP_Z0     (-132)                   /* (z: arriba del mapa = norte = -z) */
+#define MAP_W      68                       /* celdas: x de -136 a 136 */
+#define MAP_H      64                       /*         z de -132 a 124 */
+#define MAP_BYTES  ((MAP_W * MAP_H + 7) / 8)
+#define MAP_PX     9                       /* donde va en la pantalla de abajo */
+#define MAP_PY     48
+#define MAP_SEE    5                        /* radio que se descubre (celdas: 20 unidades) */
+static u8  mapSeen[MAP_BYTES];              /* 1 bit por celda: ya la viste (se guarda) */
+static u8  mapCls[MAP_W * MAP_H];           /* tipo de suelo de cada celda (sale del terreno) */
+static int mapReady = 0, mapOpenTot = 0, mapOpenSeen = 0;
+static int mapZones = 0;                    /* bits: zonas que ya conoces */
+static int mapCellX = 9999, mapCellZ = 9999;
+static int mapOpen = 0;                     /* el mapa esta en la pantalla de abajo */
+static int marketOpen = 0;                  /* los precios del mercado estan a la vista (SELECT) */
+static int nearMarket = 0;
+static int mapYaw = 0;                      /* hacia donde miras (para la flechita) */
+
+#define MAP_SEEN(i)  ((mapSeen[(i) >> 3] >> ((i) & 7)) & 1)
+
+/* De que es cada celda: 0 montana, 1 montana alta, 2 arena, 3 pasto, 4 terraza, 5 musgo, 6 cantera, 7 ruinas */
+static void mapInit(void)
+{
+    int i, j;
+    mapOpenTot = 0;
+    for (j = 0; j < MAP_H; j++)
+        for (i = 0; i < MAP_W; i++) {
+            int x = MAP_X0 + i * CELL + CELL / 2, z = MAP_Z0 + j * CELL + CELL / 2;
+            f32 h = terrainY(I2F(x), I2F(z));
+            int c;
+            if (mountDist(x, z) > 0) c = (h > I2F(13)) ? 1 : 0;
+            else {
+                int zn = zoneAt(x, z);
+                c = zn == Z_RANCH ? (h > TERRACE_H / 2 ? 4 : 3) : zn == Z_MOSS ? 5 : zn == Z_QUARRY ? 6 : zn == Z_RUINS ? 7 : 2;
+                if (zn != Z_RANCH) mapOpenTot++;          /* el % explorado no cuenta el rancho */
+            }
+            mapCls[j * MAP_W + i] = (u8)c;
+        }
+    mapReady = 1;
+}
+
+/* Recuenta lo descubierto (despues de cargar una partida) */
+static void mapRecount(void)
+{
+    int i;
+    mapOpenSeen = 0;  mapZones = 0;
+    for (i = 0; i < MAP_W * MAP_H; i++)
+        if (MAP_SEEN(i) && mapCls[i] >= 2) {
+            int x = MAP_X0 + (i % MAP_W) * CELL + CELL / 2, z = MAP_Z0 + (i / MAP_W) * CELL + CELL / 2;
+            if (mapCls[i] != 3 && mapCls[i] != 4) mapOpenSeen++;
+            mapZones |= 1 << zoneAt(x, z);
+        }
+}
+
+/* Descubre un circulo alrededor de (x, z). Devuelve 1 si aparecio algo nuevo. */
+static int mapRevealAt(int x, int z, int rad)
+{
+    int ci = (x - MAP_X0) >> 2, cj = (z - MAP_Z0) >> 2, i, j, nw = 0;
+    for (j = cj - rad; j <= cj + rad; j++) {
+        if (j < 0 || j >= MAP_H) continue;
+        for (i = ci - rad; i <= ci + rad; i++) {
+            int k;
+            if (i < 0 || i >= MAP_W || (i - ci) * (i - ci) + (j - cj) * (j - cj) > rad * rad + 1) continue;
+            k = j * MAP_W + i;
+            if (MAP_SEEN(k)) continue;
+            mapSeen[k >> 3] |= (u8)(1 << (k & 7));
+            if (mapCls[k] >= 2) {
+                if (mapCls[k] != 3 && mapCls[k] != 4) mapOpenSeen++;
+                mapZones |= 1 << zoneAt(MAP_X0 + i * CELL + CELL / 2, MAP_Z0 + j * CELL + CELL / 2);
+            }
+            nw = 1;
+        }
+    }
+    return nw;
+}
+
+/* Partida nueva: solo el rancho y la entrada */
+static void mapReset(void)
+{
+    int x, z;
+    if (!mapReady) mapInit();
+    memset(mapSeen, 0, sizeof mapSeen);
+    for (z = 0; z < MAP_H; z++)                           /* el rancho y las montanas que lo rodean */
+        for (x = 0; x < MAP_W; x++) {
+            int wx = MAP_X0 + x * CELL + CELL / 2, wz = MAP_Z0 + z * CELL + CELL / 2, k = z * MAP_W + x;
+            if (wx < RANCH_X0 - 8 || wx > RANCH_X1 + 8 || wz < RANCH_Z0 - 8 || wz > RANCH_Z1 + 8) continue;
+            if (mapCls[k] < 2 || zoneAt(wx, wz) == Z_RANCH) mapSeen[k >> 3] |= (u8)(1 << (k & 7));
+        }
+    mapRecount();
+    mapCellX = mapCellZ = 9999;
+}
+
+/* Cada cuadro: si cambiaste de celda, descubre lo de alrededor. 1 = el mapa cambio. */
+static int mapUpdate(f32 px, f32 pz)
+{
+    int cx = F2I(px) >> 2, cz = F2I(pz) >> 2;
+    if (!mapReady) mapReset();
+    if (cx == mapCellX && cz == mapCellZ) return 0;
+    mapCellX = cx;  mapCellZ = cz;
+    mapRevealAt(F2I(px), F2I(pz), MAP_SEE);
+    return 1;
+}
+
+static int mapPercent(void) { return mapOpenTot ? mapOpenSeen * 100 / mapOpenTot : 0; }
+
+/* Boton MAPA del panel de abajo (en pixeles) */
+#define MAPBTN_X0  198
+#define MAPBTN_X1  248
+#define MAPBTN_Y0  144
+#define MAPBTN_Y1  168
+/* Boton CERRAR del mapa */
+#define MAPCLOSE_X0 156
+#define MAPCLOSE_X1 246
+#define MAPCLOSE_Y0 161
+#define MAPCLOSE_Y1 183
+/* Pixel del mapa para un punto del mundo */
+#define MAP_SX(x)  (MAP_PX + (((x) >> 12) - MAP_X0) / 2)
+#define MAP_SY(z)  (MAP_PY + (((z) >> 12) - MAP_Z0) / 2)
+
+/* El mapa en la pantalla de abajo (el juego sigue corriendo arriba) */
+static void drawMapScreen(f32 px, f32 pz, int yaw)
+{
+    static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
+    static const u8 zoneCls[5] = { 2, 3, 5, 6, 7 };
+    static const u8 zoneOrd[5] = { Z_RANCH, Z_REEF, Z_MOSS, Z_QUARRY, Z_RUINS };
+    int i, j, sx = MAP_SX(px), sy = MAP_SY(pz);
+    int dir = ((yaw + 0x800) >> 12) & 7;                 /* 8 direcciones */
+
+    uiDyn(0, (sx << 16) | (sy << 4) | dir, MAP_PY - 4, MAP_PY + MAP_H * 2 + 4);   /* solo se redibuja el mapa */
+    uiBegin(3, 6, mapOpenSeen, mapZones);
+    uiBackground();
+    hudTop();
+    uiIcon(8, 8, IC_CLOCK, clockC);
+    uiText(2, 1, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
+    uiText(9, 1, TX_ACCENT, "%s", (mapZones >> zone) & 1 ? zoneName[zone] : "???");
+
+    uiPanel(3, 37, 253, 189);
+    uiTab(2, 4, 4);
+    uiText(2, 4, TX_ONTAB, "MAPA");
+
+    /* el terreno: lo que no has visto es "niebla" */
+    uiRRect(MAP_PX - 3, MAP_PY - 3, MAP_PX + MAP_W * 2 + 3, MAP_PY + MAP_H * 2 + 3, UC_FOG0, UC_BORDER, 3, 1, -1);
+    for (j = 0; j < MAP_H; j++) {
+        int y = MAP_PY + j * 2;
+        if (!uiRowOn[y] && !uiRowOn[y + 1]) continue;
+        for (i = 0; i < MAP_W; i++) {
+            int k = j * MAP_W + i, c;
+            if (MAP_SEEN(k)) c = UC_MAP0 + mapCls[k] * 2 + (int)(hash2(i, j, 5) & 1);
+            else c = ((i + j) & 1) ? UC_FOG1 : UC_FOG0;
+            uiFill(MAP_PX + i * 2, y, MAP_PX + i * 2 + 2, y + 2, c);
+        }
+    }
+
+    /* el rancho: parcelas construidas, la casa y el mercado */
+    for (i = 0; i < NUM_PLOTS; i++) {
+        int x0, y0;
+        if (plotType[i] == PLOT_EMPTY) continue;
+        x0 = MAP_SX(I2F(plotCX[i] - PAD_HALF));  y0 = MAP_SY(I2F(plotCZ[i] - PAD_HALF));
+        uiRRect(x0, y0, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, plotType[i] == PLOT_GARDEN ? UC_MAP0 + 10 : UC_PLOT, UC_PLOT, 0, 1, -1);
+    }
+    uiFill(MAP_SX(HOUSE_X) - 2, MAP_SY(HOUSE_Z) - 2, MAP_SX(HOUSE_X) + 3, MAP_SY(HOUSE_Z) + 3, UC_HOUSE);
+    uiFill(MAP_SX(MKT_X) - 1, MAP_SY(MKT_Z) - 2, MAP_SX(MKT_X) + 2, MAP_SY(MKT_Z) + 3, UC_MKT);
+
+    /* tu: un punto con una rayita hacia donde miras */
+    {
+        static const signed char ddx[8] = { 0, -1, -1, -1, 0, 1, 1, 1 }, ddy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+        uiFill(sx - 2, sy - 2, sx + 3, sy + 3, UC_BLACK);
+        uiFill(sx - 1, sy - 1, sx + 2, sy + 2, UC_WHITE);
+        for (i = 2; i <= 4; i++) uiPut(sx + ddx[dir] * i, sy + ddy[dir] * i, UC_WHITE);
+    }
+
+    /* a la derecha: zonas conocidas, simbolos y cuanto llevas */
+    for (i = 0; i < 5; i++) {
+        int z = zoneOrd[i], row = 6 + i * 2, known = (mapZones >> z) & 1;
+        const char *nm = zoneName[z];
+        int len = (int)strlen(nm);
+        if (len > 12) { const char *sp = strchr(nm, ' ');  if (sp) len = (int)(sp - nm); }   /* nombre largo: la primera palabra */
+        uiFill(151, row * 8, 158, row * 8 + 8, known ? UC_MAP0 + zoneCls[z] * 2 : UC_FOG1);
+        if (known) uiText(20, row, TX_NORMAL, "%.*s", len > 12 ? 12 : len, nm);
+        else uiText(20, row, TX_DIM, "???");
+    }
+    uiFill(152, 16 * 8 + 1, 157, 16 * 8 + 6, UC_HOUSE);   uiText(20, 16, TX_DIM, "Casa");
+    uiFill(153, 17 * 8 + 1, 156, 17 * 8 + 7, UC_MKT);     uiText(20, 17, TX_DIM, "Mercado");
+    uiText(20, 19, TX_ACCENT, "%d%% visto", mapPercent());
+    uiButton(21, MAPCLOSE_X0, MAPCLOSE_X1);
+    uiText(22, 21, TX_WHITE, "CERRAR");
+    uiEnd();
+}
+
+
 /* Lo de siempre: hora, dinero, energia, mochila y ayuda */
 static int countRanch(void);
 
 static void drawHud(int region)
 {
     int i;
+    if (mapOpen && menuPlot < 0) { drawMapScreen(gpx, gpz, mapYaw); return; }
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
 
@@ -2429,7 +2647,7 @@ static void drawHud(int region)
         return;
     }
     {
-        int mode = nearSilo >= 0 ? 2 : (region == 1 && nearPlot < 0 && !nearHouse) ? 3 : 4;
+        int mode = nearSilo >= 0 ? 2 : marketOpen ? 3 : 4;
 #define SLOT_ICON(k) (slots[k].count > 0 ? slots[k].item : -1)
         int y0, y1;
         if (mode == 2) {                                     /* en el silo, lo que se elige es la casilla del silo */
@@ -2506,26 +2724,31 @@ static void drawHud(int region)
         uiEnd();
         return;
     }
-    if (region == 1 && nearPlot < 0 && !nearHouse) {   /* en el rancho: precios de los plorts */
-        uiText(2, 18, TX_ACCENT, "Precio de los plorts:");
+    if (marketOpen) {                                    /* junto al mercado con SELECT: los precios */
+        uiText(2, 18, TX_ACCENT, "Precios del mercado");
+        uiText(2, 21, TX_DIM, "SELECT: cerrar");
         for (i = 0; i < NUM_TYPES; i++) {
             int col = 2 + (i & 3) * 7, row = 19 + (i >> 2);
             uiItemIcon(col * 8, row * 8, ITEM_PLORT0 + i);
-            uiText(col + 1, row, TX_NORMAL, "$%d", price[i]);
-        }
-        {
-            int nr = countRanch();
-            uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
+            uiText(col + 1, row, price[i] < basePrice[i] ? TX_WARN : TX_NORMAL, "$%d", price[i]);
         }
     } else {
-        uiText(2, 18, TX_DIM, "D-pad mover    L saltar");
-        uiText(2, 19, TX_DIM, "Y/A girar      X/B mirar");
-        uiText(2, 20, TX_DIM, "R aspirar      START correr");
+        uiText(2, 18, TX_DIM, "D-pad mover  L saltar");
+        uiText(2, 19, TX_DIM, "Y/A girar  X/B mirar");
+        uiText(2, 20, TX_DIM, "R aspirar  START correr");
+        uiButton(19, MAPBTN_X0 + 4, MAPBTN_X1);                  /* el boton del mapa */
+        uiText(26, 19, TX_WHITE, "MAPA");
         if (nearPlot >= 0) {
             if (plotType[nearPlot] == PLOT_EMPTY) uiText(2, 21, TX_ACCENT, "SELECT: construir aqui");
             else uiText(2, 21, TX_ACCENT, "%s  SELECT: opciones", plotName[plotType[nearPlot]]);
         } else if (nearHouse)
             uiText(2, 21, TX_ACCENT, "Tu casa  SELECT: entrar");
+        else if (nearMarket)
+            uiText(2, 21, TX_ACCENT, "Mercado  SELECT: precios");
+        else if (region == 1) {
+            int nr = countRanch();
+            uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
+        }
     }
     if (noteTimer > 0)
         uiText(2, 22, TX_WARN, "%.28s", noteText);
@@ -2784,28 +3007,43 @@ static void updateCorralUpgrades(void)
     }
 }
 
-/* Gallinero: si hay al menos dos gallinas adentro, de vez en cuando nace otra (hasta COOP_MAX) */
+/* Cuantas gallinas y gallos hay dentro de un gallinero */
+static void coopCount(int p, int *nG, int *nR)
+{
+    int i;
+    f32 h = I2F(PAD_HALF), cx = I2F(plotCX[p]), cz = I2F(plotCZ[p]);
+    *nG = *nR = 0;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        if (!it->active || it->sucked || !ITEM_IS_MEAT(it->kind)) continue;
+        if (it->x < cx - h || it->x > cx + h || it->z < cz - h || it->z > cz + h) continue;
+        if (it->kind == ITEM_FOOD0 + F_GALLO) (*nR)++; else (*nG)++;
+    }
+}
+
+/* Gallinero (v46):
+ *  - Gallina + gallo: cada COOP_FRAMES nace una gallina (a veces un gallo). Con 3 gallinas o mas, dos.
+ *  - Solo gallinas (2 o mas): mucho mas lento (1 de cada 3 veces) y solo nacen gallinas.
+ *  - Solo gallos: nada. Hasta COOP_MAX en total. */
+static int coopTurn[NUM_PLOTS];
 static void updateCoops(void)
 {
-    int p, i;
-    f32 h = I2F(PAD_HALF);
+    int p, k;
     for (p = 0; p < NUM_PLOTS; p++) {
-        int nG = 0, nP = 0, br = -1;
+        int nG, nR, births = 0;
         f32 cx, cz;
         if (plotType[p] != PLOT_COOP || (tick % COOP_FRAMES) != p * 17) continue;
+        coopCount(p, &nG, &nR);
+        coopTurn[p]++;
+        if (nG >= 1 && nR >= 1) births = (nG >= 3) ? 2 : 1;
+        else if (nG >= 2 && coopTurn[p] % 3 == 0) births = 1;
         cx = I2F(plotCX[p]);
         cz = I2F(plotCZ[p]);
-        for (i = 0; i < MAX_ITEMS; i++) {
-            Item *it = &items[i];
-            if (!it->active || it->sucked || !ITEM_IS_MEAT(it->kind)) continue;
-            if (it->x < cx - h || it->x > cx + h || it->z < cz - h || it->z > cz + h) continue;
-            if (it->kind == ITEM_FOOD0 + F_PAVO) nP++; else nG++;
+        for (k = 0; k < births && nG + nR < COOP_MAX; k++) {
+            int br = (nR >= 1 && nR < 2 && (rand() & 3) == 0) ? F_GALLO : F_GALLINA;   /* pocos gallos: 1 de cada 4 */
+            if (spawnItemIdx(ITEM_FOOD0 + br, cx + I2F((rand() % 7) - 3), floattof32(0.3), cz + I2F((rand() % 5) - 4), 0, 0, 0) < 0) break;
+            if (br == F_GALLO) nR++; else nG++;
         }
-        if (nG + nP >= COOP_MAX) continue;
-        if (nP >= 2 && (nG < 2 || (rand() & 1))) br = F_PAVO;
-        else if (nG >= 2) br = F_GALLINA;
-        if (br >= 0)
-            spawnItemIdx(ITEM_FOOD0 + br, cx + I2F((rand() % 7) - 3), floattof32(0.3), cz + I2F((rand() % 5) - 4), 0, 0, 0);
     }
 }
 
@@ -2907,7 +3145,7 @@ static void initSlime(Slime *s, int type, f32 x, f32 z)
     s->fade = 0;
 }
 
-/* Gallinas y pavos silvestres: viven en Indigo Quarry */
+/* Gallinas y gallos silvestres: viven en Cantera Anil */
 static void spawnWildHen(void)
 {
     int tries, i, n = 0;
@@ -2933,7 +3171,7 @@ static void spawnWildHen(void)
         if (g > I2F(3)) continue;
         if (abs(terrainY(x + I2F(2), z) - g) > floattof32(0.5)) continue;
         if (abs(terrainY(x, z + I2F(2)) - g) > floattof32(0.5)) continue;
-        spawnItem(ITEM_FOOD0 + ((rand() & 1) ? F_PAVO : F_GALLINA), x, 0, z, 0, 0, 0);
+        spawnItem(ITEM_FOOD0 + ((rand() % 3) == 0 ? F_GALLO : F_GALLINA), x, 0, z, 0, 0, 0);   /* 1 gallo por cada 2 gallinas */
         return;
     }
 }
@@ -4296,24 +4534,94 @@ static void drawVegShape(int food)
         glPopMatrix(1);
     }
 }
+/* ------------------------------------------------------------------ */
+/* v42: modelos de Emi (gallina, gallo y mercado de plorts), pasados con herramientas/obj2ds_mundo.py */
+/* ------------------------------------------------------------------ */
+/* gallina: 38 cuadros + 24 triangulos, 104 vertices (hecho con obj2ds_mundo.py) */
+#define GALLINA_NV 104
+#define GALLINA_NQ 38
+#define GALLINA_NT 24
+#define GALLINA_POLYS 62
+#define GALLINA_VERTS 224
+#define GALLINA_QHI 38
+#define GALLINA_THI 24
+static const v16 gallina_V[104][3] = {{-231,457,-616},{-557,457,-289},{-557,457,173},{-231,457,499},{231,457,499},{557,457,173},{557,457,-289},{231,457,-616},{-450,1430,-1175},{-1088,1430,-532},{-1088,1430,376},{-450,1430,1019},{450,1430,1019},{1088,1430,376},{1088,1430,-532},{450,1430,-1175},{-290,2189,-778},{-701,2189,-356},{-701,2189,239},{-290,2189,661},{290,2189,661},{701,2189,239},{701,2189,-356},{290,2189,-778},{0,2442,-58},{584,895,866},{-584,895,866},{-535,2063,769},{535,2063,769},{0,2355,1712},{0,1430,1596},{1168,1605,-691},{1207,1547,136},{1051,827,331},{1090,963,-594},{-1168,1605,-691},{-1207,1547,136},{-1051,827,331},{-1090,963,-594},{292,1995,-720},{-292,1995,-720},{-292,1995,-1382},{292,1995,-1382},{248,2384,-770},{-248,2384,-770},{-248,2384,-1332},{248,2384,-1332},{0,2540,-1031},{165,992,-1352},{-165,992,-1352},{-234,1771,-1284},{234,1771,-1284},{195,1090,-1177},{-195,1090,-1177},{-195,1090,-1469},{195,1090,-1469},{0,535,-1401},{114,1440,-1282},{232,1668,-1225},{469,1668,-1110},{587,1440,-1053},{469,1213,-1110},{232,1213,-1225},{249,1440,-1249},{416,1625,-1168},{582,1440,-1088},{416,1255,-1168},{407,1479,-1194},{354,1479,-1220},{380,1537,-1207},{-587,1440,-1053},{-469,1668,-1110},{-232,1668,-1225},{-114,1440,-1282},{-232,1213,-1225},{-469,1213,-1110},{-582,1440,-1088},{-416,1625,-1168},{-249,1440,-1249},{-416,1255,-1168},{-442,1479,-1178},{-494,1479,-1152},{-468,1537,-1165},{263,1022,-1226},{-263,1022,-1226},{-263,1411,-1226},{263,1411,-1226},{0,1187,-1712},{428,0,39},{175,0,39},{214,652,39},{389,652,39},{302,0,185},{302,0,-253},{302,652,-39},{302,652,117},{-175,0,39},{-428,0,39},{-389,652,39},{-214,652,39},{-302,0,185},{-302,0,-253},{-302,652,-39},{-302,652,117}};
+static const u8 gallina_Q[38][4] = {{3,2,1,0},{0,7,4,3},{7,6,5,4},{0,1,9,8},{1,2,10,9},{2,3,11,10},{3,4,12,11},{4,5,13,12},{5,6,14,13},{6,7,15,14},{7,0,8,15},{8,9,17,16},{9,10,18,17},{10,11,19,18},{11,12,20,19},{12,13,21,20},{13,14,22,21},{14,15,23,22},{15,8,16,23},{27,26,30,29},{25,28,29,30},{34,33,32,31},{35,36,37,38},{39,40,44,43},{40,41,45,44},{41,42,46,45},{42,39,43,46},{48,49,50,51},{57,58,59,60},{60,61,62,57},{63,64,65,66},{70,71,72,73},{73,74,75,70},{76,77,78,79},{88,89,90,91},{92,93,94,95},{96,97,98,99},{100,101,102,103}};
+static const u8 gallina_QC[38][3] = {{13,12,11},{13,12,11},{13,12,11},{17,16,14},{17,16,14},{14,13,12},{13,12,11},{13,12,11},{13,12,11},{17,16,14},{17,16,14},{21,20,18},{25,23,21},{26,25,22},{24,23,21},{20,19,17},{17,16,14},{17,16,14},{17,16,15},{18,17,15},{13,12,11},{18,17,15},{13,12,11},{15,4,4},{15,4,4},{18,4,5},{18,4,5},{15,4,4},{19,19,19},{19,19,19},{2,3,4},{19,19,19},{19,19,19},{2,3,4},{18,11,6},{18,11,6},{18,11,6},{18,11,6}};
+static const u8 gallina_T[24][3] = {{16,17,24},{17,18,24},{18,19,24},{19,20,24},{20,21,24},{21,22,24},{22,23,24},{23,16,24},{28,27,29},{26,25,30},{43,44,47},{44,45,47},{45,46,47},{46,43,47},{53,52,56},{54,53,56},{55,54,56},{52,55,56},{67,68,69},{80,81,82},{83,84,87},{84,85,87},{85,86,87},{86,83,87}};
+static const u8 gallina_TC[24][3] = {{25,24,21},{26,25,22},{27,25,23},{26,25,22},{24,23,21},{23,22,20},{23,21,19},{23,22,20},{23,22,20},{13,12,11},{15,4,4},{15,4,4},{15,4,4},{15,4,4},{15,4,4},{15,4,4},{20,5,6},{21,5,6},{19,19,19},{19,19,19},{18,11,6},{20,13,7},{24,15,8},{18,11,6}};
+/* gallo: 40 cuadros + 22 triangulos, 105 vertices (hecho con obj2ds_mundo.py) */
+#define GALLO_NV 105
+#define GALLO_NQ 40
+#define GALLO_NT 22
+#define GALLO_POLYS 62
+#define GALLO_VERTS 226
+#define GALLO_QHI 40
+#define GALLO_THI 22
+static const v16 gallo_V[105][3] = {{-227,451,-607},{-549,451,-285},{-549,451,170},{-227,451,492},{227,451,492},{549,451,170},{549,451,-285},{227,451,-607},{-444,1409,-1157},{-1072,1409,-524},{-1072,1409,371},{-444,1409,1004},{444,1409,1004},{1072,1409,371},{1072,1409,-524},{444,1409,-1157},{-286,2157,-766},{-691,2157,-351},{-691,2157,236},{-286,2157,651},{286,2157,651},{691,2157,236},{691,2157,-351},{286,2157,-766},{0,2406,-58},{575,882,853},{-575,882,853},{-527,2032,757},{527,2032,757},{0,2512,1687},{0,1409,1572},{1150,1582,-681},{1189,1524,134},{1035,815,326},{1074,949,-585},{-1150,1582,-681},{-1189,1524,134},{-1035,815,326},{-1074,949,-585},{125,1821,-614},{-125,1821,-614},{-125,1821,-1380},{125,1821,-1380},{93,2435,-709},{-93,2435,-709},{-93,2435,-1285},{93,2435,-1285},{0,2703,-939},{0,2560,-633},{163,978,-1333},{-163,978,-1333},{-230,1745,-1265},{230,1745,-1265},{192,1074,-1160},{-192,1074,-1160},{-192,1074,-1448},{192,1074,-1448},{0,431,-1380},{112,1419,-1263},{229,1643,-1207},{462,1643,-1094},{578,1419,-1038},{462,1195,-1094},{229,1195,-1207},{245,1419,-1231},{409,1601,-1151},{573,1419,-1072},{409,1237,-1151},{401,1457,-1177},{349,1457,-1202},{375,1515,-1189},{-578,1419,-1038},{-462,1643,-1094},{-229,1643,-1207},{-112,1419,-1263},{-229,1195,-1207},{-462,1195,-1094},{-573,1419,-1072},{-409,1601,-1151},{-245,1419,-1231},{-409,1237,-1151},{-435,1457,-1160},{-487,1457,-1135},{-461,1515,-1148},{259,1007,-1208},{-259,1007,-1208},{-259,1390,-1208},{259,1390,-1208},{0,1170,-1687},{422,0,38},{173,0,38},{211,642,38},{383,642,38},{297,0,182},{297,0,-249},{297,642,-38},{297,642,115},{-173,0,38},{-422,0,38},{-383,642,38},{-211,642,38},{-297,0,182},{-297,0,-249},{-297,642,-38},{-297,642,115}};
+static const u8 gallo_Q[40][4] = {{3,2,1,0},{0,7,4,3},{7,6,5,4},{0,1,9,8},{1,2,10,9},{2,3,11,10},{3,4,12,11},{4,5,13,12},{5,6,14,13},{6,7,15,14},{7,0,8,15},{8,9,17,16},{9,10,18,17},{10,11,19,18},{11,12,20,19},{12,13,21,20},{13,14,22,21},{14,15,23,22},{15,8,16,23},{27,26,30,29},{25,28,29,30},{34,33,32,31},{35,36,37,38},{39,40,44,43},{40,41,45,44},{41,42,46,45},{42,39,43,46},{44,45,47,48},{46,43,48,47},{49,50,51,52},{58,59,60,61},{61,62,63,58},{64,65,66,67},{71,72,73,74},{74,75,76,71},{77,78,79,80},{89,90,91,92},{93,94,95,96},{97,98,99,100},{101,102,103,104}};
+static const u8 gallo_QC[40][3] = {{4,5,6},{4,5,6},{4,5,6},{9,5,3},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{9,5,3},{11,6,3},{13,7,4},{3,4,6},{3,4,6},{3,3,5},{2,3,4},{9,5,3},{9,5,3},{6,7,9},{4,5,6},{6,7,9},{4,5,6},{15,4,4},{15,4,4},{18,4,5},{19,5,5},{15,4,4},{15,4,4},{15,4,4},{19,19,19},{19,19,19},{2,3,4},{19,19,19},{19,19,19},{2,3,4},{18,11,6},{18,11,6},{18,11,6},{18,11,6}};
+static const u8 gallo_T[22][3] = {{16,17,24},{17,18,24},{18,19,24},{19,20,24},{20,21,24},{21,22,24},{22,23,24},{23,16,24},{28,27,29},{26,25,30},{43,44,48},{45,46,47},{54,53,57},{55,54,57},{56,55,57},{53,56,57},{68,69,70},{81,82,83},{84,85,88},{85,86,88},{86,87,88},{87,84,88}};
+static const u8 gallo_TC[22][3] = {{13,7,4},{3,4,6},{3,4,6},{3,4,6},{3,4,6},{3,4,5},{3,3,5},{12,7,4},{3,3,5},{4,5,6},{16,4,4},{15,4,4},{15,4,4},{15,4,4},{20,5,5},{21,5,6},{19,19,19},{19,19,19},{18,11,6},{20,13,7},{24,15,8},{18,11,6}};
+/* v47: casa de cupula (modelos/casa/casa_cupula_build.py, colores del mercado). Ventanas = material resaltado */
+/* casa: 114 cuadros + 64 triangulos, 234 vertices (hecho con obj2ds_mundo.py) */
+#define CASA_NV 234
+#define CASA_NQ 114
+#define CASA_NT 64
+#define CASA_POLYS 178
+#define CASA_VERTS 648
+#define CASA_QHI 113
+#define CASA_THI 34
+static const v16 casa_V[234][3] = {{0,0,-13312},{5776,0,-11993},{10408,0,-8300},{12978,0,-2962},{12978,0,2962},{10408,0,8300},{5776,0,11993},{0,0,13312},{-5776,0,11993},{-10408,0,8300},{-12978,0,2962},{-12978,0,-2962},{-10408,0,-8300},{-5776,0,-11993},{0,1229,-13312},{5776,1229,-11993},{10408,1229,-8300},{12978,1229,-2962},{12978,1229,2962},{10408,1229,8300},{5776,1229,11993},{0,1229,13312},{-5776,1229,11993},{-10408,1229,8300},{-12978,1229,2962},{-12978,1229,-2962},{-10408,1229,-8300},{-5776,1229,-11993},{2871,1229,-11980},{8045,1229,-9607},{11625,1229,-5332},{12902,1229,0},{11625,1229,5332},{8045,1229,9607},{2871,1229,11980},{-2871,1229,11980},{-8045,1229,9607},{-11625,1229,5332},{-12902,1229,0},{-11625,1229,-5332},{-8045,1229,-9607},{-2871,1229,-11980},{2623,6227,-10944},{7349,6227,-8776},{10620,6227,-4871},{11787,6227,0},{10620,6227,4871},{7349,6227,8776},{2623,6227,10944},{-2623,6227,10944},{-7349,6227,8776},{-10620,6227,4871},{-11787,6227,0},{-10620,6227,-4871},{-7349,6227,-8776},{-2623,6227,-10944},{2461,7558,-10269},{6896,7558,-8235},{9964,7558,-4570},{11060,7558,0},{9964,7558,4570},{6896,7558,8235},{2461,7558,10269},{-2461,7558,10269},{-6896,7558,8235},{-9964,7558,4570},{-11060,7558,0},{-9964,7558,-4570},{-6896,7558,-8235},{-2461,7558,-10269},{1521,11649,-6348},{4263,11649,-5091},{6160,11649,-2825},{6837,11649,0},{6160,11649,2825},{4263,11649,5091},{1521,11649,6348},{-1521,11649,6348},{-4263,11649,5091},{-6160,11649,2825},{-6837,11649,0},{-6160,11649,-2825},{-4263,11649,-5091},{-1521,11649,-6348},{597,13248,-2491},{1672,13248,-1998},{2417,13248,-1108},{2682,13248,0},{2417,13248,1108},{1672,13248,1998},{597,13248,2491},{-597,13248,2491},{-1672,13248,1998},{-2417,13248,1108},{-2682,13248,0},{-2417,13248,-1108},{-1672,13248,-1998},{-597,13248,-2491},{0,13517,0},{-9469,6554,-7444},{-10008,7425,-6161},{-10928,7425,-4431},{-11690,6554,-3267},{-11848,5324,-3351},{-11309,4454,-4634},{-10389,4454,-6364},{-9627,5324,-7528},{11690,6554,-3267},{10928,7425,-4431},{10008,7425,-6161},{9469,6554,-7444},{9627,5324,-7528},{10389,4454,-6364},{11309,4454,-4634},{11848,5324,-3351},{7659,6554,9144},{8453,7425,8002},{9712,7425,6501},{10699,6554,5521},{10836,5324,5636},{10043,4454,6778},{8783,4454,8279},{7796,5324,9259},{-10699,6554,5521},{-9712,7425,6501},{-8453,7425,8002},{-7659,6554,9144},{-7796,5324,9259},{-8783,4454,8279},{-10043,4454,6778},{-10836,5324,5636},{-4301,1229,-15360},{-4301,1229,-9626},{-4301,7578,-15360},{-4301,7578,-9626},{4301,1229,-15360},{4301,1229,-9626},{4301,7578,-15360},{4301,7578,-9626},{-4301,7578,-15360},{-4301,7578,-9626},{-3724,9620,-15360},{-3724,9620,-9626},{-2150,11116,-15360},{-2150,11116,-9626},{0,11663,-15360},{0,11663,-9626},{2150,11116,-15360},{2150,11116,-9626},{3724,9620,-15360},{3724,9620,-9626},{4301,7578,-15360},{4301,7578,-9626},{-4301,1229,-15360},{4301,1229,-15360},{4301,7578,-15360},{-4301,7578,-15360},{0,7578,-15360},{-2253,1229,-15483},{2253,1229,-15483},{2253,6554,-15483},{-2253,6554,-15483},{0,6554,-15483},{1593,7987,-15483},{0,8581,-15483},{-1593,7987,-15483},{-2253,6554,-15483},{-696,5120,-15565},{696,5120,-15565},{696,6349,-15565},{-696,6349,-15565},{-4915,0,-17613},{-4915,0,-15360},{-4915,1229,-17613},{-4915,1229,-15360},{4915,0,-17613},{4915,0,-15360},{4915,1229,-17613},{4915,1229,-15360},{-10445,0,1229},{-6713,0,2441},{-4407,0,5616},{-4407,0,9540},{-6713,0,12714},{-10445,0,13926},{-14177,0,12714},{-16483,0,9540},{-16483,0,5616},{-14177,0,2441},{-10445,4699,2377},{-7388,4699,3370},{-5499,4699,5970},{-5499,4699,9185},{-7388,4699,11785},{-10445,4699,12778},{-13502,4699,11785},{-15391,4699,9185},{-15391,4699,5970},{-13502,4699,3370},{-10445,7698,5406},{-9168,7698,5821},{-8380,7698,6907},{-8380,7698,8249},{-9168,7698,9334},{-10445,7698,9749},{-11721,7698,9334},{-12510,7698,8249},{-12510,7698,6907},{-11721,7698,5821},{-10445,8192,7578},{-16902,4440,8518},{-16637,5216,9248},{-16262,5216,10279},{-15996,4440,11008},{-15996,3343,11008},{-16262,2567,10279},{-16637,2567,9248},{-16902,3343,8518},{5325,9011,4096},{5325,9011,6554},{5325,14746,4096},{5325,14746,6554},{7782,9011,4096},{7782,9011,6554},{7782,14746,4096},{7782,14746,6554},{4915,14746,3686},{4915,14746,6963},{4915,15565,3686},{4915,15565,6963},{8192,14746,3686},{8192,14746,6963},{8192,15565,3686},{8192,15565,6963}};
+static const u8 casa_Q[114][4] = {{14,15,1,0},{15,16,2,1},{16,17,3,2},{17,18,4,3},{18,19,5,4},{19,20,6,5},{20,21,7,6},{21,22,8,7},{22,23,9,8},{23,24,10,9},{24,25,11,10},{25,26,12,11},{26,27,13,12},{27,14,0,13},{42,43,29,28},{43,44,30,29},{44,45,31,30},{45,46,32,31},{46,47,33,32},{47,48,34,33},{48,49,35,34},{49,50,36,35},{50,51,37,36},{51,52,38,37},{52,53,39,38},{53,54,40,39},{54,55,41,40},{55,42,28,41},{56,57,43,42},{57,58,44,43},{58,59,45,44},{59,60,46,45},{60,61,47,46},{61,62,48,47},{62,63,49,48},{63,64,50,49},{64,65,51,50},{65,66,52,51},{66,67,53,52},{67,68,54,53},{68,69,55,54},{69,56,42,55},{70,71,57,56},{71,72,58,57},{72,73,59,58},{73,74,60,59},{74,75,61,60},{75,76,62,61},{76,77,63,62},{77,78,64,63},{78,79,65,64},{79,80,66,65},{80,81,67,66},{81,82,68,67},{82,83,69,68},{83,70,56,69},{84,85,71,70},{85,86,72,71},{86,87,73,72},{87,88,74,73},{88,89,75,74},{89,90,76,75},{90,91,77,76},{91,92,78,77},{92,93,79,78},{93,94,80,79},{94,95,81,80},{95,96,82,81},{96,97,83,82},{97,84,70,83},{132,134,133,131},{135,137,138,136},{140,142,141,139},{142,144,143,141},{144,146,145,143},{146,148,147,145},{148,150,149,147},{150,152,151,149},{156,155,154,153},{161,160,159,158},{172,174,173,171},{175,177,178,176},{174,178,177,173},{173,177,175,171},{189,190,180,179},{190,191,181,180},{191,192,182,181},{192,193,183,182},{193,194,184,183},{194,195,185,184},{195,196,186,185},{196,197,187,186},{197,198,188,187},{198,189,179,188},{199,200,190,189},{200,201,191,190},{201,202,192,191},{202,203,193,192},{203,204,194,193},{204,205,195,194},{205,206,196,195},{206,207,197,196},{207,208,198,197},{208,199,189,198},{219,221,220,218},{222,224,225,223},{220,224,222,218},{219,223,225,221},{227,229,228,226},{230,232,233,231},{229,233,232,228},{228,232,230,226},{227,231,233,229},{170,169,168,167}};
+static const u8 casa_QC[114][3] = {{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{19,18,16},{21,20,18},{22,21,19},{23,22,19},{22,21,19},{20,19,17},{18,17,15},{16,15,13},{16,15,13},{5,9,15},{5,9,15},{5,9,15},{5,10,16},{6,11,18},{6,12,20},{7,13,22},{7,14,23},{7,14,24},{7,14,23},{7,13,22},{6,12,20},{5,10,17},{5,9,15},{17,16,14},{17,16,14},{17,16,15},{19,18,16},{20,19,17},{22,21,19},{24,22,20},{25,23,21},{25,24,21},{25,23,21},{23,22,20},{22,20,18},{20,19,17},{18,17,15},{21,20,17},{20,19,17},{21,20,17},{21,20,18},{22,21,19},{23,22,20},{24,23,20},{25,23,21},{25,23,21},{25,23,21},{24,23,20},{23,22,19},{22,21,18},{21,20,18},{20,19,17},{16,15,13},{8,21,10},{9,23,11},{9,23,11},{8,21,10},{7,17,9},{6,15,7},{16,15,13},{5,9,15},{6,5,4},{5,4,3},{7,5,4},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{20,19,16},{22,21,19},{23,22,19},{21,20,18},{18,18,16},{16,15,13},{17,16,15},{17,16,14},{18,17,15},{20,19,17},{22,21,19},{24,23,20},{25,24,21},{24,23,20},{22,21,18},{19,18,16},{6,5,4},{5,4,3},{5,4,3},{6,5,4},{6,12,20},{5,9,15},{7,14,23},{5,9,15},{6,12,19},{4,6,8}};
+static const u8 casa_T[64][3] = {{98,85,84},{98,86,85},{98,87,86},{98,88,87},{98,89,88},{98,90,89},{98,91,90},{98,92,91},{98,93,92},{98,94,93},{98,95,94},{98,96,95},{98,97,96},{98,84,97},{157,139,141},{157,141,143},{157,143,145},{157,145,147},{157,147,149},{157,149,151},{163,160,162},{164,163,162},{165,164,162},{166,165,162},{209,200,199},{209,201,200},{209,202,201},{209,203,202},{209,204,203},{209,205,204},{209,206,205},{209,207,206},{209,208,207},{209,199,208},{106,105,104},{106,104,103},{106,103,102},{106,102,101},{106,101,100},{106,100,99},{114,113,112},{114,112,111},{114,111,110},{114,110,109},{114,109,108},{114,108,107},{122,121,120},{122,120,119},{122,119,118},{122,118,117},{122,117,116},{122,116,115},{130,129,128},{130,128,127},{130,127,126},{130,126,125},{130,125,124},{130,124,123},{217,216,215},{217,215,214},{217,214,213},{217,213,212},{217,212,211},{217,211,210}};
+static const u8 casa_TC[64][3] = {{9,21,11},{9,21,11},{9,21,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{8,21,10},{8,21,10},{9,21,10},{9,22,11},{9,22,11},{9,23,11},{9,23,11},{9,23,11},{9,22,11},{9,21,11},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11}};
+
+/* mercado: 207 cuadros + 56 triangulos, 242 vertices (hecho con obj2ds_mundo.py) */
+#define MERCADO_NV 242
+#define MERCADO_NQ 207
+#define MERCADO_NT 56
+#define MERCADO_POLYS 263
+#define MERCADO_VERTS 996
+#define MERCADO_QHI 175
+#define MERCADO_THI 56
+static const v16 mercado_V[242][3] = {{638,2510,1798},{656,369,1791},{-1744,2429,1848},{-1813,367,1791},{1419,367,0},{-2639,2348,0},{-2744,365,0},{1497,2403,0},{156,4895,1690},{-1416,4822,1845},{784,5546,0},{-1887,5941,0},{-2146,53,0},{-1580,89,1629},{471,89,1629},{746,53,0},{-1466,3589,842},{-1769,3166,0},{-1762,4980,0},{-1464,4546,847},{-1207,3762,403},{-1258,3586,0},{-1258,4522,0},{-1207,4342,404},{646,1157,1823},{-1701,1159,1849},{-586,2377,2344},{-2550,365,1037},{1361,2385,1032},{-471,366,2232},{1342,367,1037},{-2478,2382,1008},{1556,1075,0},{-1799,262,1779},{-2754,1007,0},{-2241,3386,1251},{-644,5170,1913},{727,5375,1017},{-1843,5739,975},{-588,6044,0},{1389,4276,0},{552,3825,1754},{-1714,3797,1837},{-1990,59,1017},{-540,65,1924},{711,59,1017},{-709,0,0},{771,262,1779},{-2732,258,0},{1384,258,0},{-1681,3303,519},{-1681,4885,519},{-1383,4055,985},{-2447,2749,0},{-2206,4810,1252},{-2379,5154,0},{-1242,3623,219},{-1145,4038,0},{-1242,4484,219},{-1186,4051,480},{-1430,4720,0},{-1284,4443,600},{-1285,3670,599},{-1430,3412,0},{-475,260,2216},{-505,1054,2328},{1361,1071,1030},{-2529,1016,1027},{1307,4189,1035},{-588,5828,1203},{-565,3984,2239},{-2305,2893,722},{-647,8,1205},{-2535,259,1035},{1309,259,1035},{-1382,4658,338},{-2197,4093,1447},{-2246,5318,722},{-1142,4038,275},{-1382,3469,338},{-1230,4052,705},{-1248,2427,2266},{-1158,367,2164},{-1104,5133,1897},{-1253,5992,0},{-1072,77,1773},{-1444,27,0},{-1153,261,2150},{-1156,1060,2227},{-1230,5782,1086},{-1264,3968,2208},{-1334,34,1109},{114,2441,2235},{162,368,2169},{-162,5089,1861},{98,5795,0},{-34,77,1777},{18,27,0},{148,261,2155},{96,1071,2233},{70,5601,1110},{108,3962,2151},{32,34,1111},{-2005,5534,966},{-1860,5787,961},{-1807,5417,785},{-1652,5676,788},{-1864,5446,1193},{-1708,5692,1204},{-1656,5323,1028},{-1500,5582,1032},{638,2510,-1798},{656,369,-1791},{-1744,2429,-1848},{-1813,367,-1791},{156,4895,-1690},{-1416,4822,-1845},{-1580,89,-1629},{471,89,-1629},{-1466,3589,-842},{-1464,4546,-847},{-1207,3762,-403},{-1207,4342,-404},{646,1157,-1823},{-1701,1159,-1849},{-586,2377,-2344},{-2550,365,-1037},{1361,2385,-1032},{-471,366,-2232},{1342,367,-1037},{-2478,2382,-1008},{-1799,262,-1779},{-2241,3386,-1251},{-644,5170,-1913},{727,5375,-1017},{-1843,5739,-975},{552,3825,-1754},{-1714,3797,-1837},{-1990,59,-1017},{-540,65,-1924},{711,59,-1017},{771,262,-1779},{-1681,3303,-519},{-1681,4885,-519},{-1383,4055,-985},{-2206,4810,-1252},{-1242,3623,-219},{-1242,4484,-219},{-1186,4051,-480},{-1284,4443,-600},{-1285,3670,-599},{-475,260,-2216},{-505,1054,-2328},{1361,1071,-1030},{-2529,1016,-1027},{1307,4189,-1035},{-588,5828,-1203},{-565,3984,-2239},{-2305,2893,-722},{-647,8,-1205},{-2535,259,-1035},{1309,259,-1035},{-1382,4658,-338},{-2197,4093,-1447},{-2246,5318,-722},{-1142,4038,-275},{-1382,3469,-338},{-1230,4052,-705},{-1248,2427,-2266},{-1158,367,-2164},{-1104,5133,-1897},{-1072,77,-1773},{-1153,261,-2150},{-1156,1060,-2227},{-1230,5782,-1086},{-1264,3968,-2208},{-1334,34,-1109},{114,2441,-2235},{162,368,-2169},{-162,5089,-1861},{-34,77,-1777},{148,261,-2155},{96,1071,-2233},{70,5601,-1110},{108,3962,-2151},{32,34,-1111},{-2005,5534,-966},{-1860,5787,-961},{-1807,5417,-785},{-1652,5676,-788},{-1864,5446,-1193},{-1708,5692,-1204},{-1656,5323,-1028},{-1500,5582,-1032},{1371,194,0},{1371,13225,0},{2754,194,0},{2754,13225,0},{1371,1721,0},{2754,1721,0},{2754,1721,6759},{1371,1721,6759},{1371,3474,0},{2754,3474,0},{2754,3474,6759},{1371,3474,6759},{1371,5438,0},{1371,11891,0},{1371,12656,6759},{1371,13225,6190},{1371,12734,6470},{2754,13225,6190},{2754,12656,6759},{1371,194,6567},{1371,386,6759},{2754,386,6759},{2754,194,6567},{1371,11891,5261},{1371,11548,5604},{1371,12186,5778},{1371,5438,5174},{1371,5067,5822},{1371,5868,5604},{2754,1721,-6759},{1371,1721,-6759},{2754,3474,-6759},{1371,3474,-6759},{1371,12656,-6759},{1371,13225,-6190},{1371,12734,-6470},{2754,13225,-6190},{2754,12656,-6759},{1371,194,-6567},{1371,386,-6759},{2754,386,-6759},{2754,194,-6567},{1371,11891,-5261},{1371,11548,-5604},{1371,12186,-5778},{1371,5438,-5174},{1371,5067,-5822},{1371,5868,-5604}};
+static const u8 mercado_Q[207][4] = {{93,29,64,98},{82,3,33,87},{68,40,10,37},{41,68,37,8},{94,100,69,36},{100,95,39,69},{89,84,11,38},{83,89,38,9},{5,31,71,53},{31,2,35,71},{3,27,73,33},{27,6,48,73},{4,30,74,49},{30,1,47,74},{2,42,76,35},{42,9,54,76},{9,38,77,54},{38,11,55,77},{36,69,89,83},{69,39,84,89},{29,82,87,64},{37,10,95,100},{8,37,100,94},{1,93,98,47},{178,181,151,128},{169,172,131,114},{155,134,10,40},{136,115,134,155},{179,133,156,183},{183,156,39,95},{174,135,11,84},{170,116,135,174},{5,53,158,130},{130,158,132,113},{114,131,160,126},{126,160,48,6},{4,49,161,129},{129,161,141,112},{113,132,163,137},{137,163,145,116},{116,145,164,135},{135,164,55,11},{133,170,174,156},{156,174,84,39},{128,151,172,169},{134,183,95,10},{115,179,183,134},{112,141,181,178},{87,33,13,85},{98,64,44,96},{93,99,65,29},{99,92,26,65},{88,81,2,25},{82,88,25,3},{4,32,66,30},{32,7,28,66},{66,28,0,24},{30,66,24,1},{0,28,68,41},{28,7,40,68},{81,26,70,90},{92,0,41,101},{101,41,8,94},{90,70,36,83},{71,35,16,50},{53,71,50,17},{97,102,72,46},{102,96,44,72},{91,85,13,43},{86,91,43,12},{73,48,12,43},{33,73,43,13},{74,47,14,45},{49,74,45,15},{75,60,22,58},{61,75,58,23},{76,54,19,52},{35,76,52,16},{77,55,18,51},{54,77,51,19},{79,62,20,56},{63,79,56,21},{80,61,23,59},{62,80,59,20},{46,72,91,86},{72,44,85,91},{42,90,83,9},{2,81,90,42},{29,65,88,82},{65,26,81,88},{64,87,85,44},{45,14,96,102},{15,45,102,97},{70,101,94,36},{26,92,101,70},{24,0,92,99},{1,24,99,93},{47,98,96,14},{172,171,117,131},{181,180,139,151},{178,128,152,182},{182,152,125,177},{173,124,113,168},{169,114,124,173},{4,129,153,32},{32,153,127,7},{153,123,111,127},{129,112,123,153},{111,136,155,127},{127,155,40,7},{168,175,157,125},{177,184,136,111},{184,179,115,136},{175,170,133,157},{158,142,119,132},{53,17,142,158},{97,46,159,185},{185,159,139,180},{176,138,117,171},{86,12,138,176},{160,138,12,48},{131,117,138,160},{161,140,118,141},{49,15,140,161},{162,147,22,60},{149,122,147,162},{163,144,120,145},{132,119,144,163},{164,143,18,55},{145,120,143,164},{166,146,121,150},{63,21,146,166},{167,148,122,149},{150,121,148,167},{46,86,176,159},{159,176,171,139},{137,116,170,175},{113,137,175,168},{128,169,173,152},{152,173,168,125},{151,139,171,172},{140,185,180,118},{15,97,185,140},{157,133,179,184},{125,157,184,177},{123,182,177,111},{112,178,182,123},{141,118,180,181},{3,25,67,27},{25,2,31,67},{67,31,5,34},{27,67,34,6},{114,126,154,124},{124,154,130,113},{154,34,5,130},{126,6,34,154},{196,216,213,194},{204,212,208,205},{195,202,206,207},{211,209,208,212},{211,197,195,209},{196,194,232,235},{225,226,227,231},{230,231,227,228},{230,228,195,197},{213,216,215,214},{215,200,201,214},{232,233,234,235},{234,233,224,223},{201,205,202,198},{200,204,205,201},{199,203,204,200},{224,198,202,226},{223,224,226,225},{199,223,225,203},{19,51,75,61},{51,18,60,75},{21,56,78,57},{56,20,59,78},{78,59,23,58},{57,78,58,22},{17,50,79,63},{50,16,62,79},{16,52,80,62},{52,19,61,80},{103,104,106,105},{105,106,110,109},{109,110,108,107},{107,108,104,103},{105,109,107,103},{110,106,104,108},{120,149,162,143},{143,162,60,18},{21,57,165,146},{146,165,148,121},{165,147,122,148},{57,22,147,165},{17,63,166,142},{142,166,150,119},{119,150,167,144},{144,167,149,120},{186,188,189,187},{188,192,193,189},{192,190,191,193},{190,186,187,191},{188,186,190,192},{193,191,187,189}};
+static const u8 mercado_QC[207][3] = {{18,17,15},{20,19,17},{16,15,13},{18,17,15},{22,21,18},{22,21,18},{24,23,20},{24,23,21},{23,22,19},{21,20,18},{20,19,17},{20,19,17},{16,15,13},{20,19,16},{21,20,18},{22,21,19},{23,22,20},{24,22,20},{24,23,20},{24,23,20},{19,18,16},{22,21,18},{22,21,18},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{18,17,15},{21,19,17},{23,21,19},{18,17,15},{22,21,19},{22,21,19},{16,15,13},{18,17,15},{16,15,13},{16,15,13},{16,15,14},{16,16,14},{20,19,17},{24,23,20},{19,18,16},{23,22,19},{16,15,13},{20,19,17},{16,15,13},{16,15,13},{5,4,3},{5,4,3},{6,4,3},{6,4,3},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{7,5,4},{6,5,4},{7,6,5},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{7,5,4},{7,6,4},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{7,5,4},{7,5,4},{6,4,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,4,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{8,6,5},{8,6,5},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{7,5,4},{5,4,3},{5,4,3},{7,6,5},{7,6,5},{6,5,4},{7,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{7,13,21},{6,13,21},{6,12,20},{6,12,21},{5,10,16},{5,10,16},{6,12,19},{6,11,19},{16,15,13},{19,18,16},{16,15,13},{24,22,20},{23,22,19},{16,15,13},{16,15,13},{18,17,15},{23,22,19},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{6,12,20},{6,12,19},{5,9,15},{6,12,20},{5,9,15},{5,9,15},{6,15,7},{6,15,7},{8,20,10},{8,20,10},{7,17,8},{7,17,9},{9,22,11},{9,22,11},{8,19,9},{6,15,7},{7,16,8},{6,15,7},{6,15,7},{9,23,11},{6,15,7},{8,19,10},{6,15,7},{6,15,7},{8,20,10},{9,21,11},{7,17,8},{7,17,8},{9,23,12},{10,24,12},{9,22,11},{7,18,9},{9,22,11},{6,15,7},{6,15,7},{8,18,9},{6,15,7},{8,19,9}};
+static const u8 mercado_T[56][3] = {{210,209,195},{210,195,207},{210,207,217},{210,217,219},{205,208,210},{205,210,219},{205,219,218},{205,218,222},{205,222,221},{203,197,211},{203,211,212},{203,212,204},{208,209,210},{217,218,219},{202,205,221},{202,221,220},{202,220,206},{220,221,222},{229,238,236},{229,236,207},{229,207,195},{229,195,228},{226,240,241},{226,241,237},{226,237,238},{226,238,229},{226,229,227},{203,225,231},{203,231,230},{203,230,197},{227,229,228},{236,238,237},{202,206,239},{202,239,240},{202,240,226},{239,241,240},{196,199,200},{196,200,215},{196,215,216},{213,214,201},{213,201,198},{213,198,194},{220,222,218},{220,218,217},{220,217,207},{220,207,206},{196,235,234},{196,234,223},{196,223,199},{232,194,198},{232,198,224},{232,224,233},{239,206,207},{239,207,236},{239,236,237},{239,237,241}};
+static const u8 mercado_TC[56][3] = {{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{16,15,13},{16,15,13},{16,15,13},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{16,15,13},{16,15,13},{16,15,13},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4}};
+
+/* Dibuja un modelo convertido. Las caras desde qhi/thi (el material "resaltado") salen del color hi si hi != NULL */
+static void drawMesh(const v16 (*V)[3], const u8 (*Q)[4], const u8 (*QC)[3], int nq,
+                     const u8 (*T)[3], const u8 (*TC)[3], int nt, int qhi, int thi, const u8 *hi)
+{
+    int f, k;
+    if (nq > 0) {
+        glBegin(GL_QUADS);
+        for (f = 0; f < nq; f++) {
+            if (hi && f >= qhi) setColor(hi[0], hi[1], hi[2]); else setColor(QC[f][0], QC[f][1], QC[f][2]);
+            for (k = 0; k < 4; k++) glVertex3v16(V[Q[f][k]][0], V[Q[f][k]][1], V[Q[f][k]][2]);
+        }
+        glEnd();
+    }
+    if (nt > 0) {
+        glBegin(GL_TRIANGLES);
+        for (f = 0; f < nt; f++) {
+            if (hi && f >= thi) setColor(hi[0], hi[1], hi[2]); else setColor(TC[f][0], TC[f][1], TC[f][2]);
+            for (k = 0; k < 3; k++) glVertex3v16(V[T[f][k]][0], V[T[f][k]][1], V[T[f][k]][2]);
+        }
+        glEnd();
+    }
+}
+#define DRAW_MESH(n, N, hi) drawMesh(n##_V, n##_Q, n##_QC, N##_NQ, n##_T, n##_TC, N##_NT, N##_QHI, N##_THI, hi)
+
+/* Gallina (y gallo en el lugar del pavo): el modelo de Emi, mirando a -z */
 static void drawHenShape(int heading, int food)
 {
-    const unsigned char *c = foodCol[food];
-    int pavo = (food == F_PAVO);
     glRotateYi(heading & 0x7FFF);
-    if (pavo) glScalef32(5300, 5300, 5300);
-    drawBox(floattov16(0.10), floattov16(0.14), floattov16(0.05), 31, 20, 4);          /* patas */
-    glTranslatef32(0, floattof32(0.12), 0);
-    drawBox(floattov16(0.17), floattov16(0.20), floattov16(0.24), c[0], c[1], c[2]);   /* cuerpo */
-    glPushMatrix();
-    glTranslatef32(0, floattof32(0.14), -floattof32(0.21));
-    if (pavo) drawBox(floattov16(0.08), floattov16(0.17), floattov16(0.08), 25, 6, 6);
-    else      drawBox(floattov16(0.08), floattov16(0.17), floattov16(0.08), 29, 28, 25);   /* cabeza */
-    glTranslatef32(0, floattof32(0.17), 0);
-    drawBox(floattov16(0.03), floattov16(0.06), floattov16(0.05), 30, 4, 4);           /* cresta */
-    glTranslatef32(0, -floattof32(0.08), -floattof32(0.1));
-    drawBox(floattov16(0.03), floattov16(0.03), floattov16(0.05), 31, 20, 4);          /* pico */
-    glPopMatrix(1);
+    if (food == F_PAVO) DRAW_MESH(gallo, GALLO, NULL);
+    else                DRAW_MESH(gallina, GALLINA, NULL);
 }
 
 static void drawItem(const Item *it, int lod)
@@ -4663,125 +4971,35 @@ static void drawPlot(const Plant *p)
 
 static void drawMarket(void)
 {
+    static const u8 flash[3] = { 20, 31, 22 };           /* el anillo verde brilla al vender */
     if (culled(MKT_X, MKT_Z, 4)) return;
     fogFor(MKT_X, MKT_Z);
-
     glPushMatrix();
     glTranslatef32(MKT_X, terrainY(MKT_X, MKT_Z), MKT_Z);
-
-    drawBox(floattov16(1.6), floattov16(2.0), floattov16(1.3), 6, 20, 22);
-    drawPyramid(floattov16(1.9), floattov16(2.0), floattov16(3.0), 30, 26, 6);
-
-    /* panel de venta en la cara oeste (hacia la casa): se ilumina al vender */
-    glBegin(GL_QUADS);
-    if (saleFlash > 0) setColor(31, 31, 20);
-    else               setColor(31, 18, 3);
-    glVertex3v16(floattov16(-1.64), floattov16(0.6), floattov16(-0.7));
-    glVertex3v16(floattov16(-1.64), floattov16(0.6), floattov16(0.7));
-    glVertex3v16(floattov16(-1.64), floattov16(1.8), floattov16(0.7));
-    glVertex3v16(floattov16(-1.64), floattov16(1.8), floattov16(-0.7));
-    setColor(2, 2, 3);                             /* ranura */
-    glVertex3v16(floattov16(-1.68), floattov16(1.0), floattov16(-0.45));
-    glVertex3v16(floattov16(-1.68), floattov16(1.0), floattov16(0.45));
-    glVertex3v16(floattov16(-1.68), floattov16(1.3), floattov16(0.45));
-    glVertex3v16(floattov16(-1.68), floattov16(1.3), floattov16(-0.45));
-    glEnd();
-
+    DRAW_MESH(mercado, MERCADO, saleFlash > 0 ? flash : NULL);
     glPopMatrix(1);
 }
 
 static void drawHouse(void)
 {
+    static const u8 glow[3] = { 31, 28, 10 };            /* las ventanas de noche */
     if (culled(HOUSE_X, HOUSE_Z, 6)) return;
     fogFor(HOUSE_X, HOUSE_Z);
-
     glPushMatrix();
     glTranslatef32(HOUSE_X, terrainY(HOUSE_X, HOUSE_Z), HOUSE_Z);
-
-    drawBox(floattov16(3.6), floattov16(2.6), floattov16(2.6), 25, 20, 13);           /* cuerpo */
-    drawPyramid(floattov16(4.3), floattov16(2.6), floattov16(4.9), 26, 8, 6);         /* techo */
-
-    glPushMatrix();                                                                   /* chimenea */
-    glTranslatef32(floattof32(2.1), floattof32(3.0), floattof32(0.6));
-    drawBox(floattov16(0.4), floattov16(1.6), floattov16(0.4), 15, 12, 12);
-    glPopMatrix(1);
-
-    glPushMatrix();                                                                   /* porche delante (hacia la puerta del rancho) */
-    glTranslatef32(0, 0, floattof32(-3.4));
-    drawBox(floattov16(0.15), floattov16(2.0), floattov16(0.15), 14, 9, 4);           /* postes */
-    glPushMatrix();  glTranslatef32(floattof32(-1.7), 0, 0);  drawBox(floattov16(0.15), floattov16(2.0), floattov16(0.15), 14, 9, 4);  glPopMatrix(1);
-    glPushMatrix();  glTranslatef32(floattof32(1.7), 0, 0);   drawBox(floattov16(0.15), floattov16(2.0), floattov16(0.15), 14, 9, 4);  glPopMatrix(1);
-    glPushMatrix();  glTranslatef32(0, floattof32(2.0), floattof32(0.4));
-    drawBox(floattov16(2.1), floattov16(0.18), floattov16(1.3), 26, 8, 6);            /* techito del porche */
-    glPopMatrix(1);
-    glPopMatrix(1);
-
-    /* puerta y ventanas en la cara que mira al paso (-z); las ventanas brillan de noche */
-    glBegin(GL_QUADS);
-    setColor(10, 6, 3);
-    glVertex3v16(floattov16(-0.6), 0, floattov16(-2.64));
-    glVertex3v16(floattov16(0.6), 0, floattov16(-2.64));
-    glVertex3v16(floattov16(0.6), floattov16(1.7), floattov16(-2.64));
-    glVertex3v16(floattov16(-0.6), floattov16(1.7), floattov16(-2.64));
-    if (skyT < 22) glColor(RGB15(31, 28, 10)); else setColor(14, 24, 31);
-    glVertex3v16(floattov16(-2.7), floattov16(1.0), floattov16(-2.64));
-    glVertex3v16(floattov16(-1.5), floattov16(1.0), floattov16(-2.64));
-    glVertex3v16(floattov16(-1.5), floattov16(2.0), floattov16(-2.64));
-    glVertex3v16(floattov16(-2.7), floattov16(2.0), floattov16(-2.64));
-    glVertex3v16(floattov16(1.5), floattov16(1.0), floattov16(-2.64));
-    glVertex3v16(floattov16(2.7), floattov16(1.0), floattov16(-2.64));
-    glVertex3v16(floattov16(2.7), floattov16(2.0), floattov16(-2.64));
-    glVertex3v16(floattov16(1.5), floattov16(2.0), floattov16(-2.64));
-    glEnd();
-
-    glPopMatrix(1);
-}
-
-/* Marco de salida al Dry Reef: dos postes y un travesano que cruzan todo el paso */
-/* v40: faroles del camino. De noche la luz brilla (sin sombra de noche) */
-static void drawLamps(void)
-{
-    int i, savedLight = lightK, lit = (skyT < 20);
-    for (i = 0; i < NUM_LAMPS; i++) {
-        f32 x = I2F(lampX[i]), z = I2F(lampZ[i]);
-        if (culled(x, z, 2)) continue;
-        fogFor(x, z);
-        glPushMatrix();
-        glTranslatef32(x, terrainY(x, z), z);
-        drawBox(floattov16(0.1), floattov16(2.2), floattov16(0.1), 9, 6, 3);          /* poste de madera */
-        glTranslatef32(0, floattof32(2.2), 0);
-        drawBox(floattov16(0.2), floattov16(0.08), floattov16(0.2), 7, 5, 3);         /* base del farol */
-        glTranslatef32(0, floattof32(0.08), 0);
-        if (lit) lightK = 32;
-        drawBox(floattov16(0.16), floattov16(0.32), floattov16(0.16), lit ? 31 : 24, lit ? 29 : 24, lit ? 16 : 20);
+    if (skyT < 22) {                                      /* de noche las ventanas brillan (sin la sombra de la noche) */
+        int savedLight = lightK;
+        drawMesh(casa_V, casa_Q, casa_QC, CASA_QHI, casa_T, casa_TC, CASA_THI, CASA_NQ, CASA_NT, NULL);
+        lightK = 32;
+        drawMesh(casa_V, casa_Q + CASA_QHI, casa_QC + CASA_QHI, CASA_NQ - CASA_QHI,
+                 casa_T + CASA_THI, casa_TC + CASA_THI, CASA_NT - CASA_THI, 0, 0, glow);
         lightK = savedLight;
-        glTranslatef32(0, floattof32(0.3), 0);
-        drawBox(floattov16(0.22), floattov16(0.06), floattov16(0.22), 7, 5, 3);       /* tapa */
-        glPopMatrix(1);
-    }
-    if (!lit) return;
-    /* de noche: un charco de luz calida en el suelo bajo cada farol (translucido) */
-    lightK = 32;
-    glPolyFmt(POLY_ALPHA(7) | POLY_CULL_NONE | POLY_ID(6));
-    for (i = 0; i < NUM_LAMPS; i++) {
-        f32 x = I2F(lampX[i]), z = I2F(lampZ[i]);
-        const v16 r = floattov16(2.2), r2 = floattov16(1.55);
-        v16 y = (v16)(SHADOW_LIFT + 40);
-        if (culled(x, z, 3)) continue;
-        fogFor(x, z);
-        glPushMatrix();
-        glTranslatef32(x, terrainY(x, z), z);
-        glBegin(GL_QUADS);                                /* octagono (dos cuadros cruzados) */
-        setColor(31, 26, 12);
-        glVertex3v16(-r, y, 0); glVertex3v16(-r2, y, -r2); glVertex3v16(r2, y, -r2); glVertex3v16(r, y, 0);
-        glVertex3v16(-r, y, 0); glVertex3v16(-r2, y, r2);  glVertex3v16(r2, y, r2);  glVertex3v16(r, y, 0);
-        glEnd();
-        glPopMatrix(1);
-    }
-    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
-    lightK = savedLight;
+    } else
+        DRAW_MESH(casa, CASA, NULL);
+    glPopMatrix(1);
 }
 
+/* Marco de salida al Llanuras Slime: dos postes y un travesano que cruzan todo el paso */
 static void drawGate(void)
 {
     f32 gz = I2F(RANCH_Z0 - 1);
@@ -4843,19 +5061,23 @@ static void drawPad(int i)
 /* Un lado de la barrera de energia: panel translucido (along = 1: a lo largo de x) */
 static void drawBarrierSide(int cx, int cz, int along, v16 top, int coop)
 {
+    /* v43: en vez de una pared entera, franjas horizontales con huecos. En la DS la pared
+     * translucida casi no dejaba ver adentro estando cerca; por los huecos se ve todo. */
     const v16 h = (v16)I2F(PAD_HALF);
     f32 fx = I2F(cx), fz = I2F(cz);
+    int n = (top > floattov16(3.0)) ? 6 : 4, k;
+    v16 step = (v16)(top / n), bh = (v16)(step * 2 / 5);
 
     if (culled(fx, fz, PAD_HALF + 1)) return;
     glPushMatrix();
     glTranslatef32(fx, 0, fz);
     glBegin(GL_QUADS);
-    if (coop) setColor(17, 13, 4); else setColor(4, 16, 17);
-    if (along) { glVertex3v16(-h, 0, 0); glVertex3v16(h, 0, 0); }
-    else       { glVertex3v16(0, 0, -h); glVertex3v16(0, 0, h); }
-    if (coop) setColor(27, 22, 8); else setColor(9, 24, 25);
-    if (along) { glVertex3v16(h, top, 0); glVertex3v16(-h, top, 0); }
-    else       { glVertex3v16(0, top, h); glVertex3v16(0, top, -h); }
+    for (k = 0; k < n; k++) {
+        v16 y0 = (v16)(step * k + step - bh), y1 = (v16)(step * (k + 1));
+        if (coop) setColor(20 + k, 16 + k, 5); else setColor(6 + k * 2, 22 + k, 24 + k);
+        if (along) { glVertex3v16(-h, y0, 0); glVertex3v16(h, y0, 0); glVertex3v16(h, y1, 0); glVertex3v16(-h, y1, 0); }
+        else       { glVertex3v16(0, y0, -h); glVertex3v16(0, y0, h); glVertex3v16(0, y1, h); glVertex3v16(0, y1, -h); }
+    }
     glEnd();
     glPopMatrix(1);
 }
@@ -4924,7 +5146,7 @@ static void drawCorral(int i)
         glEnd();
         glPopMatrix(1);
     }
-    glPolyFmt(POLY_ALPHA(12) | POLY_CULL_NONE | POLY_ID(2));
+    glPolyFmt(POLY_ALPHA(14) | POLY_CULL_NONE | POLY_ID(2));
     drawBarrierSide(cx, cz - h, 1, top, 0);
     drawBarrierSide(cx, cz + h, 1, top, 0);
     drawBarrierSide(cx - h, cz, 0, top, 0);
@@ -5898,8 +6120,8 @@ static void slimeCost(int type, int lod, int *p, int *v)
     if (hasPart(type, T_HADA)) { *p += 8;  *v += 24; }      /* alas */
 }
 /* Costo de un objeto: su forma, mas la sombra si va completo */
-static const unsigned char foodP[NUM_FOODS] = { 10, 10, 25, 10, 10, 10, 10, 5, 25 },
-                           foodV[NUM_FOODS] = { 40, 40, 100, 40, 40, 40, 40, 20, 100 };
+static const unsigned char foodP[NUM_FOODS] = { 10, 10, GALLINA_POLYS, 10, 10, 10, 10, 5, GALLO_POLYS },
+                           foodV[NUM_FOODS] = { 40, 40, GALLINA_VERTS, 40, 40, 40, 40, 20, GALLO_VERTS };
 static void itemCost(int kind, int lod, int *p, int *v)
 {
     if (IS_PLORT(kind)) { *p = 8;  *v = 24; }
@@ -6017,7 +6239,6 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawMarket();
     drawHouse();
     drawGate();
-    drawLamps();
 
     drawRemotePlayers();
 
@@ -6119,7 +6340,7 @@ static void drawRemotePlayers(void)
 /* ------------------------------------------------------------------ */
 
 #define SAVE_MAGIC    0x53524453u           /* 'SRDS' */
-#define SAVE_VERSION  3                     /* v37: 60 slimes y 64 objetos (antes 24 y 40, version 2) */
+#define SAVE_VERSION  4                     /* v45: + lo explorado del mapa (version 3 = sin mapa; 2 = 24 slimes y 40 objetos) */
 #define SAVE_PATH     "slimeranch.sav"
 #define SAVE_TMP      "slimeranch.tmp"
 
@@ -6136,7 +6357,9 @@ typedef struct {
     SAVE_COMMON
     Slime slimes[MAX_SLIMES];
     Item items[MAX_ITEMS];
+    u8 mapSeen[MAP_BYTES];                  /* v45: lo que ya exploraste (va al final) */
 } SaveBlob;
+#define V3_SIZE  offsetof(SaveBlob, mapSeen)   /* version 3: lo mismo sin el mapa */
 
 /* Guardado de antes de v37 (version 2): lo mismo pero con 24 slimes y 40 objetos. Se sigue pudiendo cargar. */
 #define V2_SLIMES 24
@@ -6356,6 +6579,7 @@ static void buildSaveBlob(SaveBlob *b)
     memcpy(b->siloAmt, siloAmt, sizeof(siloAmt));
     memcpy(b->gardens, plants, sizeof(b->gardens));
     memcpy(b->slots, slots, sizeof(slots));
+    memcpy(b->mapSeen, mapSeen, sizeof(mapSeen));
     for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
         const Slime *s = &slimes[i];
         if (i == heldLargo && s->active) {               /* el largo de la boquilla se guarda donde estas */
@@ -6416,6 +6640,14 @@ static void applySaveBlob(const SaveBlob *b)
         items[i] = b->items[i];
         if (items[i].active && (items[i].kind < 0 || items[i].kind >= NUM_ITEMS)) items[i].active = 0;
     }
+    {
+        int any = 0;
+        if (!mapReady) mapInit();
+        for (i = 0; i < MAP_BYTES; i++) any |= b->mapSeen[i];
+        if (any) { memcpy(mapSeen, b->mapSeen, sizeof(mapSeen));  mapRecount();  mapCellX = mapCellZ = 9999; }
+        else mapReset();                                  /* partida de antes del mapa: empieza con el rancho */
+    }
+    mapOpen = 0;  marketOpen = 0;  nearMarket = 0;
     menuPlot = -1;  nearPlot = -1;  nearSilo = -1;  siloSel = 0;  selSlot = 0;
     heldLargo = -1;
     noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
@@ -6435,6 +6667,11 @@ static int readSaveFile(const char *path, SaveBlob *out)
         if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
             fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
             ok = 1;
+        else if (h.version == 3 && h.size == V3_SIZE &&       /* sin mapa: se lee igual y el mapa queda en 0 */
+                 fread(out, V3_SIZE, 1, f) == 1 && blobSum(out, V3_SIZE) == h.sum) {
+            memset(out->mapSeen, 0, sizeof(out->mapSeen));
+            ok = 1;
+        }
         else if (h.version == 2 && h.size == sizeof(SaveBlobV2) &&
                  fread(&old, sizeof(SaveBlobV2), 1, f) == 1 && blobSum(&old, sizeof(SaveBlobV2)) == h.sum) {
             /* partida de antes: lo comun es igual; los slimes y objetos van a los primeros lugares */
@@ -6515,6 +6752,7 @@ static void newGameWorld(void)
     for (i = 0; i < MAX_SLIMES; i++) slimes[i].active = 0;
     for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
     placeStarter();
+    mapReset();  mapOpen = 0;  marketOpen = 0;
     selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
@@ -7037,6 +7275,17 @@ static int runGame(f32 px, f32 pz, int yaw)
         camFX = -sinLerp(yaw);
         camFZ = -cosLerp(yaw);
 
+        /* ---- mapa: descubre lo de alrededor; si esta abierto, mueve la flechita ---- */
+        {
+            static int lastMapKey = -1;
+            int key;
+            mapYaw = yaw;
+            if (mapUpdate(px, pz) && mapOpen) hudDirty = 1;
+            key = (MAP_SX(px) << 16) | (MAP_SY(pz) << 4) | (((yaw + 0x800) >> 12) & 7);
+            if (mapOpen && key != lastMapKey) hudDirty = 1;
+            lastMapKey = key;
+        }
+
         /* ---- cargar y descargar el mundo alrededor ---- */
         {
             int cx = px >> CHUNK_SHIFT;
@@ -7068,6 +7317,12 @@ static int runGame(f32 px, f32 pz, int yaw)
                 int ns = (menuPlot >= 0) ? -1 : siloNear(px, pz);
                 if (ns != nearSilo) { nearSilo = ns; hudDirty = 1; }
             }
+            {
+                f32 mdx = px - MKT_X, mdz = pz - MKT_Z;
+                int nm = (menuPlot < 0 && abs(mdx) < I2F(7) && abs(mdz) < I2F(7));
+                if (nm != nearMarket) { nearMarket = nm; hudDirty = 1; }
+                if (!nm && marketOpen) { marketOpen = 0; hudDirty = 1; }   /* al irte se cierran los precios */
+            }
             if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
                 siloSel = (siloSel + 1) % SILO_KINDS;
                 hudDirty = 1;
@@ -7075,14 +7330,24 @@ static int runGame(f32 px, f32 pz, int yaw)
                 if (menuPlot >= 0) {
                     menuPlot = -1;
                     hudDirty = 1;
+                } else if (marketOpen) {
+                    marketOpen = 0;
+                    hudDirty = 1;
                 } else if (nearPlot >= 0) {
+                    mapOpen = 0;
                     menuPlot = nearPlot;
                     menuSel = 0;
                     menuConfirm = 0;
                     if (plotType[nearPlot] != PLOT_EMPTY) buildMenu(nearPlot);
                     noteTimer = 0;
                     hudDirty = 1;
+                } else if (nearMarket) {
+                    marketOpen = 1;
+                    mapOpen = 0;
+                    SFX_BLIP();
+                    hudDirty = 1;
                 } else if (nearHouse) {
+                    mapOpen = 0;
                     sndStopAll();
                     if (roomMenu() == ROOM_TITLE) return 0;      /* el cuarto: dormir, guardar o volver al menu */
                     hudDirty = 1;
@@ -7137,6 +7402,14 @@ static int runGame(f32 px, f32 pz, int yaw)
                         }
                         hudDirty = 1;
                     }
+                } else if (mapOpen) {                                 /* con el mapa abierto solo sirve CERRAR */
+                    if (touchFrames == 2 && touch.px >= MAPCLOSE_X0 && touch.px < MAPCLOSE_X1 &&
+                        touch.py >= MAPCLOSE_Y0 && touch.py < MAPCLOSE_Y1) {
+                        mapOpen = 0;  hudDirty = 1;  SFX_BLIP();
+                    }
+                } else if (nearSilo < 0 && !marketOpen && touch.px >= MAPBTN_X0 && touch.px < MAPBTN_X1 &&
+                           touch.py >= MAPBTN_Y0 && touch.py < MAPBTN_Y1) {
+                    if (touchFrames == 2) { mapOpen = 1;  hudDirty = 1;  SFX_BLIP(); }
                 } else {
                     int idx = slotAtY(touch.py);
                     if (idx >= 0) {
