@@ -110,7 +110,8 @@ typedef int f32;
 #define MAX_ITEMS     64                    /* comida y plorts sueltos en el mundo */
 #define MAX_HENS      5                     /* gallinas silvestres a la vez */
 #define MAX_OBJS      200                   /* arboles y rocas cargados */
-#define NUM_PLOTS     8                     /* parcelas del rancho */
+#define NUM_PLOTS     11                    /* parcelas del rancho: 8 de siempre + 3 de La Canada (v49) */
+#define BASE_PLOTS    8                     /* las que hay desde el principio */
 #define SPOTS_PER     1                     /* un huerto = una sola planta */
 #define NUM_SPOTS     (NUM_PLOTS * SPOTS_PER)
 #define FIRST_WILD    NUM_SPOTS             /* de aqui en adelante: plantas silvestres */
@@ -174,6 +175,19 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define RANCH_X1      52
 #define RANCH_Z0      32
 #define RANCH_Z1      118
+/* v49: ampliaciones del rancho. La Canada: un valle al este, se entra por un paso desde el pasto.
+ * El terreno siempre esta abierto; mientras no la compras, un porton cierra el paso. */
+#define CAN_X0        74
+#define CAN_X1        106
+#define CAN_Z0        48
+#define CAN_Z1        88
+#define CAN_GZ0       64                    /* el paso: de z 64 a 72, de x 52 a 74 */
+#define CAN_GZ1       72
+#define CAN_PRICE     2000
+#define CAN_SIGN_X    I2F(51)               /* el letrero, dentro del rancho junto al porton */
+#define CAN_SIGN_Z    I2F(61)
+#define EXP_CANADA    1                     /* bits de expOpen */
+static int expOpen = 0;                     /* ampliaciones compradas (se guarda) */
 #define TERRACE_H     I2F(4)                /* altura de la terraza sobre el pasto */
 #define GATE_HALF     7                     /* ancho del paso entre las montanas */
 #define WALL_M        3                     /* el muro invisible esta al pie de la montana */
@@ -185,10 +199,10 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define MKT_Z         I2F(102)
 #define MKT_R         floattof32(0.8)               /* v43b: el mercado es mas chico (a la altura de la boquilla) */
 #define HOUSE_X       I2F(15)
-#define HOUSE_Z       I2F(101)
-#define HOUSE_R       floattof32(3.6)
-#define HOUSE_HX      floattof32(3.6)       /* v47: caja que cubre la cupula (para no poner pasto adentro) */
-#define HOUSE_HZ      floattof32(3.6)
+#define HOUSE_Z       I2F(106)               /* v48: mas atras, lejos del borde de la subida */
+#define HOUSE_R       floattof32(5.1)
+#define HOUSE_HX      floattof32(5.8)       /* v47: caja que cubre la cupula (para no poner pasto adentro) */
+#define HOUSE_HZ      floattof32(5.8)
 #define SELL_X        (MKT_X - floattof32(0.6))   /* anillo verde de venta, cara oeste: mira hacia la casa */
 #define SELL_R        floattof32(0.95)
 #define SELL_Y0       floattof32(0.35)
@@ -421,6 +435,7 @@ static int   chunkCX = 9999, chunkCZ = 9999;
 static int   money = START_MONEY;
 static const int basePrice[NUM_TYPES] = { 10, 14, 18, 30, 26, 34, 40 };
 static int   price[NUM_TYPES] = { 10, 14, 18, 30, 26, 34, 40 };
+static int   soldToday[NUM_TYPES];          /* v50: plorts vendidos hoy (bajan el precio de manana) */
 static int   lastSale = 0, lastSaleType = 0, saleMsgTimer = 0, saleFlash = 0;
 
 /* Animacion de la boquilla */
@@ -510,8 +525,9 @@ static const char *typeShort(int t) { return itemName[ITEM_SLIME0 + t] + 6; }
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
 /* Parcelas como en el mapa del rancho: 2 a la derecha y 4 (2x2) a la izquierda en el pasto, y 2 en la terraza del fondo junto a la casa */
 /* (centros = 2 mod 4 para que cada parcela cubra celdas completas del terreno y no se pelee con el suelo) */
-static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30 };
-static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98 };
+static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30, 82, 82, 98 };   /* las 3 ultimas: La Canada */
+static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98, 58, 78, 70 };
+#define PLOT_LOCKED(i)  ((i) >= BASE_PLOTS && !(expOpen & EXP_CANADA))
 static int plotType[NUM_PLOTS];
 
 /* Silo: guarda comida y plorts (9 comidas + 7 plorts) */
@@ -541,14 +557,14 @@ static int siloTimer = 0;
 #define UP_NIGHT       16                 /* luz lunar: las Hadas se quedan de dia */
 #define UP_ROOF        8                  /* techo: frena tambien a los que vuelan */
 #define BARRIER_H      floattof32(2.3)    /* altura normal de la barrera */
-#define WALLS_H        I2F(7)
+#define WALLS_H        floattof32(6.0)    /* v50: igual que el dibujo */
 #define COOP_FRAMES    1500               /* cada cuanto una pareja de gallinas cria */
 #define COOP_MAX       6
 #define COLLECT_FRAMES 90                 /* el recolector pasa cada 1.5 s */
 #define FEED_FRAMES    240                /* el alimentador suelta comida cada 4 s */
 static int plotUp[NUM_PLOTS];
 static const char *upName[NUM_ACTS] = { "Recolector", "Alimentador", "Muros altos", "Techo", "Luz lunar", "Irrigador", "Tierra nutr.", "Quitar crop", "Demoler" };
-static const int   upCost[NUM_ACTS] = { 500, 250, 400, 600, 700, 500, 350, 10, 100 };
+static const int   upCost[NUM_ACTS] = { 500, 250, 350, 425, 500, 500, 350, 10, 100 };   /* v50: muros 350, techo 425, luz lunar 500 (Emi) */
 static const char *upDesc[NUM_ACTS] = { "Plorts al silo mas cercano.", "Da comida del silo.", "Frena a los que saltan mucho.", "Frena a los que vuelan.", "Las Hadas no se van de dia.",
     "El cultivo crece al doble.", "El doble de cosecha.", "Quita el cultivo para otro.", "Deja la parcela vacia." };
 static int menuAct[NUM_ACTS], menuCount = 0, menuConfirm = 0;
@@ -651,7 +667,9 @@ static int mountDist(int x, int z)
     int dE = mini(rectD(x, z, 50, 70, -34, -22), rectD(x, z, 70, 134, -70, -6));      /* Denso Verde */
     int dW = mini(rectD(x, z, -70, -50, -34, -22), rectD(x, z, -134, -70, -70, -6));  /* Cantera Anil */
     int dN = mini(rectD(x, z, -7, 7, -64, -50), rectD(x, z, -40, 40, -130, -64));     /* Las Ruinas */
-    int dOpen = mini(dReef, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN)))));
+    int dCan = mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3),   /* La Canada y su paso (v49) */
+                    rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1));
+    int dOpen = mini(dCan, mini(dReef, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN))))));
     return maxi(dPlay, dOpen);
 }
 
@@ -681,10 +699,15 @@ static f32 terrainY(f32 x, f32 z)
     return h11 + mulf32(4096 - fx, h01 - h11) + mulf32(4096 - fz, h10 - h11);
 }
 
+
 static int inRanchM(f32 x, f32 z, int m)
 {
-    return x >= I2F(RANCH_X0 - m) && x <= I2F(RANCH_X1 + m) &&
-           z >= I2F(RANCH_Z0 - m) && z <= I2F(RANCH_Z1 + m);
+    if (x >= I2F(RANCH_X0 - m) && x <= I2F(RANCH_X1 + m) &&
+        z >= I2F(RANCH_Z0 - m) && z <= I2F(RANCH_Z1 + m)) return 1;
+    if (x >= I2F(CAN_X0 - m) && x <= I2F(CAN_X1 + m) &&           /* La Canada cuenta como rancho */
+        z >= I2F(CAN_Z0 - m) && z <= I2F(CAN_Z1 + m)) return 1;
+    return x >= I2F(RANCH_X1) && x <= I2F(CAN_X0) &&              /* y el paso entre los dos */
+           z >= I2F(CAN_GZ0 - m) && z <= I2F(CAN_GZ1 + m);
 }
 
 /* Zonas del mapa */
@@ -696,6 +719,7 @@ static int inRanchM(f32 x, f32 z, int m)
 static int zoneAt(int x, int z)
 {
     if (x >= RANCH_X0 - 2 && x <= RANCH_X1 + 2 && z >= RANCH_Z0 - 2 && z <= RANCH_Z1 + 2) return Z_RANCH;
+    if (inRanchM(I2F(x), I2F(z), 2)) return Z_RANCH;                 /* La Canada y su paso */
     if (x > 60)  return Z_MOSS;
     if (x < -60) return Z_QUARRY;
     if (z < -56) return Z_RUINS;
@@ -708,7 +732,8 @@ static int inPassage(f32 x, f32 z)
     return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
            (x > I2F(46) && x < I2F(74) && z > I2F(-38) && z < I2F(-18)) ||
            (x < I2F(-46) && x > I2F(-74) && z > I2F(-38) && z < I2F(-18)) ||
-           (x > I2F(-9) && x < I2F(9) && z > I2F(-68) && z < I2F(-46));
+           (x > I2F(-9) && x < I2F(9) && z > I2F(-68) && z < I2F(-46)) ||
+           (x > I2F(RANCH_X1) && x < I2F(CAN_X0) && z > I2F(CAN_GZ0 - 2) && z < I2F(CAN_GZ1 + 2));   /* paso a La Canada */
 }
 
 /* Altura dentro del rancho: terraza (TERRACE_H) al sur, pasto (0) al norte */
@@ -738,11 +763,13 @@ static void initTerrain(void)
                     mulf32(n2 - 2048, floattof32(1.0)) +
                     mulf32(n3 - 2048, floattof32(0.4));
             int dr = rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
-            int w  = clampi((dr - 4) * 4096 / 10, 0, 4096);   /* plano dentro y cerca del rancho */
+            int dcn = mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3), rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1));
+            int w  = clampi((mini(dr, dcn) - 4) * 4096 / 10, 0, 4096);   /* plano dentro y cerca del rancho */
             int d  = mountDist(x, z);
 
             h = mulf32(h, w);
-            if (dr == 0) h = ranchH(x, z);                    /* terraza, escalera y pasto */
+            if (dcn == 0 && dr != 0) h = 0;                   /* La Canada: al nivel del pasto */
+            else if (dr == 0) h = ranchH(x, z);               /* terraza, escalera y pasto */
             else if (x >= -8 && x <= 8 && z >= 8 && z < RANCH_Z0 - 3)       /* el paso al rancho es plano */
                 h = 0;
             else if (dr < 3)                                  /* la terraza se funde con la montana en el borde */
@@ -902,6 +929,9 @@ static void pushOutRect(f32 *x, f32 *z, f32 radius, f32 x0, f32 x1, f32 z0, f32 
  * el jugador, lo que se dispara y los plorts la cruzan.
  */
 /* Hasta que altura frena la barrera de una parcela: normal, muros altos o techo (sin limite) */
+/* v50: altura del techo de un corral (encima de los muros, sean bajos o altos) */
+static f32 roofTop(int plot) { return (plotUp[plot] & UP_WALLS) ? WALLS_H : BARRIER_H; }
+
 static f32 barrierTop(int plot)
 {
     if (plotUp[plot] & UP_ROOF)  return I2F(99);
@@ -927,10 +957,10 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
     pushOutRect(x, z, radius, MKT_X + floattof32(0.32), MKT_X + floattof32(0.68), MKT_Z - floattof32(1.66), MKT_Z + floattof32(1.66));   /* la pantalla de atras */
-    /* casa: caja de 7.2 x 5.2 (antes era un circulo y por las esquinas se atravesaba) y los 3 postes del porche */
-    pushOutCircle(x, z, HOUSE_X, HOUSE_Z, floattof32(3.15), radius);                              /* la cupula */
-    pushOutCircle(x, z, HOUSE_X - floattof32(2.55), HOUSE_Z + floattof32(1.85), floattof32(1.5), radius);   /* el anexo */
-    pushOutRect(x, z, radius, HOUSE_X - floattof32(1.05), HOUSE_X + floattof32(1.05), HOUSE_Z - floattof32(3.75), HOUSE_Z - floattof32(2.0));   /* la entrada */
+    /* casa de cupula (v47/v48): cupula, anexo y entrada */
+    pushOutCircle(x, z, HOUSE_X, HOUSE_Z, floattof32(5.04), radius);                              /* la cupula (modelo x1.6) */
+    pushOutCircle(x, z, HOUSE_X - floattof32(4.08), HOUSE_Z + floattof32(2.96), floattof32(2.4), radius);    /* el anexo */
+    pushOutRect(x, z, radius, HOUSE_X - floattof32(1.68), HOUSE_X + floattof32(1.68), HOUSE_Z - floattof32(6.0), HOUSE_Z - floattof32(3.2));   /* la entrada */
 
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 cx, cz, h;
@@ -952,8 +982,22 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
     }
 
     if ((flags & OB_PLAYER) || yrel < FENCE_H) {
+        const f32 g0 = I2F(CAN_GZ0), g1 = I2F(CAN_GZ1);
+        const f32 cx0 = I2F(CAN_X0 - WALL_M), cx1 = I2F(CAN_X1 + WALL_M), cz0 = I2F(CAN_Z0 - WALL_M), cz1 = I2F(CAN_Z1 + WALL_M);
         pushOutRect(x, z, radius, xw0 - FENCE_T, xw0 + FENCE_T, z0 - FENCE_T, z1 + FENCE_T);
-        pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, z0 - FENCE_T, z1 + FENCE_T);
+        pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, z0 - FENCE_T, g0);          /* este, con el paso a La Canada */
+        pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, g1, z1 + FENCE_T);
+        if (!(expOpen & EXP_CANADA))                                                         /* el porton cerrado */
+            pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, g0, g1);
+        if (*x > xw1 - I2F(2)) {                                                             /* el paso y La Canada */
+            pushOutRect(x, z, radius, xw1, cx0, g0 - FENCE_T, g0 + FENCE_T);
+            pushOutRect(x, z, radius, xw1, cx0, g1 - FENCE_T, g1 + FENCE_T);
+            pushOutRect(x, z, radius, cx0 - FENCE_T, cx0 + FENCE_T, cz0 - FENCE_T, g0);
+            pushOutRect(x, z, radius, cx0 - FENCE_T, cx0 + FENCE_T, g1, cz1 + FENCE_T);
+            pushOutRect(x, z, radius, cx1 - FENCE_T, cx1 + FENCE_T, cz0 - FENCE_T, cz1 + FENCE_T);
+            pushOutRect(x, z, radius, cx0, cx1, cz0 - FENCE_T, cz0 + FENCE_T);
+            pushOutRect(x, z, radius, cx0, cx1, cz1 - FENCE_T, cz1 + FENCE_T);
+        }
         pushOutRect(x, z, radius, xw0, -gap, z0 - FENCE_T, z0 + FENCE_T);
         pushOutRect(x, z, radius,  gap, xw1, z0 - FENCE_T, z0 + FENCE_T);
         pushOutRect(x, z, radius, xw0, xw1, z1 - FENCE_T, z1 + FENCE_T);
@@ -1550,6 +1594,7 @@ static int plotButtonNear(f32 px, f32 pz)
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 dx = px - I2F(plotCX[i]);
         f32 dz = pz - (I2F(plotCZ[i]) - BTN_DZ);
+        if (PLOT_LOCKED(i)) continue;
         f32 d2 = mulf32(dx, dx) + mulf32(dz, dz);
         if (d2 < bd) { bd = d2; best = i; }
     }
@@ -1670,13 +1715,15 @@ static int clockMinutes(void)
     return (int)((long long)dayClock * 1440 / DAY_FRAMES);
 }
 
+static void newMarketDay(void);
+
 /* Avanza el reloj y calcula la luz y el color del cielo */
 static void updateDayNight(void)
 {
     int h10, t, warm;       /* h10: hora * 10 */
 
     dayClock++;
-    if (dayClock >= DAY_FRAMES) dayClock = 0;
+    if (dayClock >= DAY_FRAMES) { dayClock = 0;  newMarketDay(); }   /* medianoche: precios del dia nuevo */
     h10 = clockMinutes() / 6;
 
     if (h10 < 40)        t = 0;                                   /* noche */
@@ -2455,6 +2502,7 @@ static int mapCellX = 9999, mapCellZ = 9999;
 static int mapOpen = 0;                     /* el mapa esta en la pantalla de abajo */
 static int marketOpen = 0;                  /* los precios del mercado estan a la vista (SELECT) */
 static int nearMarket = 0;
+static int nearSign = 0, signConfirm = 0;   /* v49: junto al letrero de La Canada */
 static int mapYaw = 0;                      /* hacia donde miras (para la flechita) */
 
 #define MAP_SEEN(i)  ((mapSeen[(i) >> 3] >> ((i) & 7)) & 1)
@@ -2745,6 +2793,8 @@ static void drawHud(int region)
             uiText(2, 21, TX_ACCENT, "Tu casa  SELECT: entrar");
         else if (nearMarket)
             uiText(2, 21, TX_ACCENT, "Mercado  SELECT: precios");
+        else if (nearSign)
+            uiText(2, 21, TX_ACCENT, "La Ca\xA4" "ada $%d SELECT:comprar", CAN_PRICE);
         else if (region == 1) {
             int nr = countRanch();
             uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
@@ -3498,6 +3548,12 @@ static void updateSlimes(void)
             if (hit & 1) s->vx = -s->vx / 2;               /* rebota contra la barrera */
             if (hit & 2) s->vz = -s->vz / 2;
         }
+        /* v50: con techo nadie sale por arriba (las Hadas lo atravesaban) */
+        if (!s->sucked && prevCorral[i] >= 0 && (plotUp[prevCorral[i]] & UP_ROOF) &&
+            corralOnlyAt(s->x, s->z) == prevCorral[i]) {
+            f32 cap = roofTop(prevCorral[i]) - slimeHgt(s->type);
+            if (s->y > cap) { s->y = cap;  if (s->vy > 0) s->vy = 0; }
+        }
         /* las montanas de los limites: el slime rebota (antes desaparecia) */
         if (!s->sucked && !inRanchM(s->x, s->z, 0) && mountDist(F2I(s->x), F2I(s->z)) > 0) {
             if (inRanchM(prevX[i], prevZ[i], 0) || mountDist(F2I(prevX[i]), F2I(prevZ[i])) == 0) {
@@ -3971,7 +4027,7 @@ static void updateMarket(void)
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
         f32 dx, dz;
-        int t, drop;
+        int t;
 
         if (!it->active || it->sucked || !IS_PLORT(it->kind)) continue;
         if (it->y < SELL_Y0 || it->y > SELL_Y1) continue;
@@ -3986,12 +4042,7 @@ static void updateMarket(void)
         lastSaleType = t;
         saleMsgTimer = 180;
         saleFlash = 20;
-
-        /* saturacion: cada venta baja un poco el precio */
-        drop = basePrice[t] / 8;
-        if (drop < 1) drop = 1;
-        price[t] -= drop;
-        if (price[t] < basePrice[t] / 2) price[t] = basePrice[t] / 2;
+        soldToday[t]++;                                  /* v50: el precio baja hasta el dia siguiente */
 
         it->active = 0;
         hudDirty = 1;
@@ -3999,11 +4050,20 @@ static void updateMarket(void)
 }
 
 /* Los precios se recuperan poco a poco */
-static void recoverPrices(void)
+/* v50: el mercado cambia de un dia para otro. Lo que vendiste mucho hoy vale menos todo manana
+ * (cada 5 plorts, un 10% menos; como mucho a la mitad). Lo que no vendiste se recupera un 20%. */
+static void newMarketDay(void)
 {
     int t;
-    for (t = 0; t < NUM_TYPES; t++)
-        if (price[t] < basePrice[t]) { price[t]++; hudDirty = 1; }
+    for (t = 0; t < NUM_TYPES; t++) {
+        int step = basePrice[t] / 10;
+        if (step < 1) step = 1;
+        if (soldToday[t] > 0) price[t] -= ((soldToday[t] + 4) / 5) * step;
+        else                  price[t] += maxi(1, basePrice[t] / 5);
+        price[t] = clampi(price[t], basePrice[t] / 2, basePrice[t]);
+        soldToday[t] = 0;
+    }
+    hudDirty = 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4572,7 +4632,7 @@ static const u8 gallo_TC[22][3] = {{13,7,4},{3,4,6},{3,4,6},{3,4,6},{3,4,6},{3,4
 #define CASA_VERTS 648
 #define CASA_QHI 113
 #define CASA_THI 34
-static const v16 casa_V[234][3] = {{0,0,-13312},{5776,0,-11993},{10408,0,-8300},{12978,0,-2962},{12978,0,2962},{10408,0,8300},{5776,0,11993},{0,0,13312},{-5776,0,11993},{-10408,0,8300},{-12978,0,2962},{-12978,0,-2962},{-10408,0,-8300},{-5776,0,-11993},{0,1229,-13312},{5776,1229,-11993},{10408,1229,-8300},{12978,1229,-2962},{12978,1229,2962},{10408,1229,8300},{5776,1229,11993},{0,1229,13312},{-5776,1229,11993},{-10408,1229,8300},{-12978,1229,2962},{-12978,1229,-2962},{-10408,1229,-8300},{-5776,1229,-11993},{2871,1229,-11980},{8045,1229,-9607},{11625,1229,-5332},{12902,1229,0},{11625,1229,5332},{8045,1229,9607},{2871,1229,11980},{-2871,1229,11980},{-8045,1229,9607},{-11625,1229,5332},{-12902,1229,0},{-11625,1229,-5332},{-8045,1229,-9607},{-2871,1229,-11980},{2623,6227,-10944},{7349,6227,-8776},{10620,6227,-4871},{11787,6227,0},{10620,6227,4871},{7349,6227,8776},{2623,6227,10944},{-2623,6227,10944},{-7349,6227,8776},{-10620,6227,4871},{-11787,6227,0},{-10620,6227,-4871},{-7349,6227,-8776},{-2623,6227,-10944},{2461,7558,-10269},{6896,7558,-8235},{9964,7558,-4570},{11060,7558,0},{9964,7558,4570},{6896,7558,8235},{2461,7558,10269},{-2461,7558,10269},{-6896,7558,8235},{-9964,7558,4570},{-11060,7558,0},{-9964,7558,-4570},{-6896,7558,-8235},{-2461,7558,-10269},{1521,11649,-6348},{4263,11649,-5091},{6160,11649,-2825},{6837,11649,0},{6160,11649,2825},{4263,11649,5091},{1521,11649,6348},{-1521,11649,6348},{-4263,11649,5091},{-6160,11649,2825},{-6837,11649,0},{-6160,11649,-2825},{-4263,11649,-5091},{-1521,11649,-6348},{597,13248,-2491},{1672,13248,-1998},{2417,13248,-1108},{2682,13248,0},{2417,13248,1108},{1672,13248,1998},{597,13248,2491},{-597,13248,2491},{-1672,13248,1998},{-2417,13248,1108},{-2682,13248,0},{-2417,13248,-1108},{-1672,13248,-1998},{-597,13248,-2491},{0,13517,0},{-9469,6554,-7444},{-10008,7425,-6161},{-10928,7425,-4431},{-11690,6554,-3267},{-11848,5324,-3351},{-11309,4454,-4634},{-10389,4454,-6364},{-9627,5324,-7528},{11690,6554,-3267},{10928,7425,-4431},{10008,7425,-6161},{9469,6554,-7444},{9627,5324,-7528},{10389,4454,-6364},{11309,4454,-4634},{11848,5324,-3351},{7659,6554,9144},{8453,7425,8002},{9712,7425,6501},{10699,6554,5521},{10836,5324,5636},{10043,4454,6778},{8783,4454,8279},{7796,5324,9259},{-10699,6554,5521},{-9712,7425,6501},{-8453,7425,8002},{-7659,6554,9144},{-7796,5324,9259},{-8783,4454,8279},{-10043,4454,6778},{-10836,5324,5636},{-4301,1229,-15360},{-4301,1229,-9626},{-4301,7578,-15360},{-4301,7578,-9626},{4301,1229,-15360},{4301,1229,-9626},{4301,7578,-15360},{4301,7578,-9626},{-4301,7578,-15360},{-4301,7578,-9626},{-3724,9620,-15360},{-3724,9620,-9626},{-2150,11116,-15360},{-2150,11116,-9626},{0,11663,-15360},{0,11663,-9626},{2150,11116,-15360},{2150,11116,-9626},{3724,9620,-15360},{3724,9620,-9626},{4301,7578,-15360},{4301,7578,-9626},{-4301,1229,-15360},{4301,1229,-15360},{4301,7578,-15360},{-4301,7578,-15360},{0,7578,-15360},{-2253,1229,-15483},{2253,1229,-15483},{2253,6554,-15483},{-2253,6554,-15483},{0,6554,-15483},{1593,7987,-15483},{0,8581,-15483},{-1593,7987,-15483},{-2253,6554,-15483},{-696,5120,-15565},{696,5120,-15565},{696,6349,-15565},{-696,6349,-15565},{-4915,0,-17613},{-4915,0,-15360},{-4915,1229,-17613},{-4915,1229,-15360},{4915,0,-17613},{4915,0,-15360},{4915,1229,-17613},{4915,1229,-15360},{-10445,0,1229},{-6713,0,2441},{-4407,0,5616},{-4407,0,9540},{-6713,0,12714},{-10445,0,13926},{-14177,0,12714},{-16483,0,9540},{-16483,0,5616},{-14177,0,2441},{-10445,4699,2377},{-7388,4699,3370},{-5499,4699,5970},{-5499,4699,9185},{-7388,4699,11785},{-10445,4699,12778},{-13502,4699,11785},{-15391,4699,9185},{-15391,4699,5970},{-13502,4699,3370},{-10445,7698,5406},{-9168,7698,5821},{-8380,7698,6907},{-8380,7698,8249},{-9168,7698,9334},{-10445,7698,9749},{-11721,7698,9334},{-12510,7698,8249},{-12510,7698,6907},{-11721,7698,5821},{-10445,8192,7578},{-16902,4440,8518},{-16637,5216,9248},{-16262,5216,10279},{-15996,4440,11008},{-15996,3343,11008},{-16262,2567,10279},{-16637,2567,9248},{-16902,3343,8518},{5325,9011,4096},{5325,9011,6554},{5325,14746,4096},{5325,14746,6554},{7782,9011,4096},{7782,9011,6554},{7782,14746,4096},{7782,14746,6554},{4915,14746,3686},{4915,14746,6963},{4915,15565,3686},{4915,15565,6963},{8192,14746,3686},{8192,14746,6963},{8192,15565,3686},{8192,15565,6963}};
+static const v16 casa_V[234][3] = {{0,0,-21299},{9241,0,-19190},{16653,0,-13280},{20765,0,-4740},{20765,0,4740},{16653,0,13280},{9241,0,19190},{0,0,21299},{-9241,0,19190},{-16653,0,13280},{-20765,0,4740},{-20765,0,-4740},{-16653,0,-13280},{-9241,0,-19190},{0,1966,-21299},{9241,1966,-19190},{16653,1966,-13280},{20765,1966,-4740},{20765,1966,4740},{16653,1966,13280},{9241,1966,19190},{0,1966,21299},{-9241,1966,19190},{-16653,1966,13280},{-20765,1966,4740},{-20765,1966,-4740},{-16653,1966,-13280},{-9241,1966,-19190},{4593,1966,-19168},{12871,1966,-15371},{18600,1966,-8531},{20644,1966,0},{18600,1966,8531},{12871,1966,15371},{4593,1966,19168},{-4593,1966,19168},{-12871,1966,15371},{-18600,1966,8531},{-20644,1966,0},{-18600,1966,-8531},{-12871,1966,-15371},{-4593,1966,-19168},{4196,9963,-17511},{11758,9963,-14042},{16992,9963,-7793},{18859,9963,0},{16992,9963,7793},{11758,9963,14042},{4196,9963,17511},{-4196,9963,17511},{-11758,9963,14042},{-16992,9963,7793},{-18859,9963,0},{-16992,9963,-7793},{-11758,9963,-14042},{-4196,9963,-17511},{3937,12092,-16430},{11033,12092,-13176},{15943,12092,-7312},{17695,12092,0},{15943,12092,7312},{11033,12092,13176},{3937,12092,16430},{-3937,12092,16430},{-11033,12092,13176},{-15943,12092,7312},{-17695,12092,0},{-15943,12092,-7312},{-11033,12092,-13176},{-3937,12092,-16430},{2434,18639,-10157},{6821,18639,-8145},{9856,18639,-4521},{10939,18639,0},{9856,18639,4521},{6821,18639,8145},{2434,18639,10157},{-2434,18639,10157},{-6821,18639,8145},{-9856,18639,4521},{-10939,18639,0},{-9856,18639,-4521},{-6821,18639,-8145},{-2434,18639,-10157},{955,21197,-3985},{2676,21197,-3196},{3867,21197,-1773},{4292,21197,0},{3867,21197,1773},{2676,21197,3196},{955,21197,3985},{-955,21197,3985},{-2676,21197,3196},{-3867,21197,1773},{-4292,21197,0},{-3867,21197,-1773},{-2676,21197,-3196},{-955,21197,-3985},{0,21627,0},{-15151,10487,-11910},{-16013,11880,-9858},{-17485,11880,-7090},{-18704,10487,-5227},{-18956,8518,-5362},{-18094,7126,-7414},{-16623,7126,-10182},{-15404,8518,-12044},{18704,10487,-5227},{17485,11880,-7090},{16013,11880,-9858},{15151,10487,-11910},{15404,8518,-12044},{16623,7126,-10182},{18094,7126,-7414},{18956,8518,-5362},{12254,10487,14631},{13524,11880,12803},{15539,11880,10401},{17119,10487,8833},{17338,8518,9017},{16068,7126,10845},{14053,7126,13247},{12473,8518,14815},{-17119,10487,8833},{-15539,11880,10401},{-13524,11880,12803},{-12254,10487,14631},{-12473,8518,14815},{-14053,7126,13247},{-16068,7126,10845},{-17338,8518,9017},{-6881,1966,-24576},{-6881,1966,-15401},{-6881,12124,-24576},{-6881,12124,-15401},{6881,1966,-24576},{6881,1966,-15401},{6881,12124,-24576},{6881,12124,-15401},{-6881,12124,-24576},{-6881,12124,-15401},{-5959,15392,-24576},{-5959,15392,-15401},{-3441,17786,-24576},{-3441,17786,-15401},{0,18661,-24576},{0,18661,-15401},{3441,17786,-24576},{3441,17786,-15401},{5959,15392,-24576},{5959,15392,-15401},{6881,12124,-24576},{6881,12124,-15401},{-6881,1966,-24576},{6881,1966,-24576},{6881,12124,-24576},{-6881,12124,-24576},{0,12124,-24576},{-3604,1966,-24773},{3604,1966,-24773},{3604,10486,-24773},{-3604,10486,-24773},{0,10486,-24773},{2549,12780,-24773},{0,13730,-24773},{-2549,12780,-24773},{-3604,10486,-24773},{-1114,8192,-24904},{1114,8192,-24904},{1114,10158,-24904},{-1114,10158,-24904},{-7864,0,-28180},{-7864,0,-24576},{-7864,1966,-28180},{-7864,1966,-24576},{7864,0,-28180},{7864,0,-24576},{7864,1966,-28180},{7864,1966,-24576},{-16712,0,1966},{-10741,0,3906},{-7051,0,8985},{-7051,0,15263},{-10741,0,20342},{-16712,0,22282},{-22683,0,20342},{-26372,0,15263},{-26372,0,8985},{-22683,0,3906},{-16712,7518,3803},{-11821,7518,5392},{-8798,7518,9553},{-8798,7518,14696},{-11821,7518,18856},{-16712,7518,20445},{-21603,7518,18856},{-24625,7518,14696},{-24625,7518,9553},{-21603,7518,5392},{-16712,12317,8650},{-14670,12317,9313},{-13407,12317,11051},{-13407,12317,13198},{-14670,12317,14935},{-16712,12317,15598},{-18754,12317,14935},{-20016,12317,13198},{-20016,12317,11051},{-18754,12317,9313},{-16712,13107,12124},{-27043,7103,13630},{-26619,8345,14796},{-26018,8345,16446},{-25594,7103,17612},{-25594,5348,17612},{-26018,4106,16446},{-26619,4106,14796},{-27043,5348,13630},{8520,14418,6554},{8520,14418,10486},{8520,23593,6554},{8520,23593,10486},{12452,14418,6554},{12452,14418,10486},{12452,23593,6554},{12452,23593,10486},{7864,23593,5898},{7864,23593,11141},{7864,24904,5898},{7864,24904,11141},{13107,23593,5898},{13107,23593,11141},{13107,24904,5898},{13107,24904,11141}};
 static const u8 casa_Q[114][4] = {{14,15,1,0},{15,16,2,1},{16,17,3,2},{17,18,4,3},{18,19,5,4},{19,20,6,5},{20,21,7,6},{21,22,8,7},{22,23,9,8},{23,24,10,9},{24,25,11,10},{25,26,12,11},{26,27,13,12},{27,14,0,13},{42,43,29,28},{43,44,30,29},{44,45,31,30},{45,46,32,31},{46,47,33,32},{47,48,34,33},{48,49,35,34},{49,50,36,35},{50,51,37,36},{51,52,38,37},{52,53,39,38},{53,54,40,39},{54,55,41,40},{55,42,28,41},{56,57,43,42},{57,58,44,43},{58,59,45,44},{59,60,46,45},{60,61,47,46},{61,62,48,47},{62,63,49,48},{63,64,50,49},{64,65,51,50},{65,66,52,51},{66,67,53,52},{67,68,54,53},{68,69,55,54},{69,56,42,55},{70,71,57,56},{71,72,58,57},{72,73,59,58},{73,74,60,59},{74,75,61,60},{75,76,62,61},{76,77,63,62},{77,78,64,63},{78,79,65,64},{79,80,66,65},{80,81,67,66},{81,82,68,67},{82,83,69,68},{83,70,56,69},{84,85,71,70},{85,86,72,71},{86,87,73,72},{87,88,74,73},{88,89,75,74},{89,90,76,75},{90,91,77,76},{91,92,78,77},{92,93,79,78},{93,94,80,79},{94,95,81,80},{95,96,82,81},{96,97,83,82},{97,84,70,83},{132,134,133,131},{135,137,138,136},{140,142,141,139},{142,144,143,141},{144,146,145,143},{146,148,147,145},{148,150,149,147},{150,152,151,149},{156,155,154,153},{161,160,159,158},{172,174,173,171},{175,177,178,176},{174,178,177,173},{173,177,175,171},{189,190,180,179},{190,191,181,180},{191,192,182,181},{192,193,183,182},{193,194,184,183},{194,195,185,184},{195,196,186,185},{196,197,187,186},{197,198,188,187},{198,189,179,188},{199,200,190,189},{200,201,191,190},{201,202,192,191},{202,203,193,192},{203,204,194,193},{204,205,195,194},{205,206,196,195},{206,207,197,196},{207,208,198,197},{208,199,189,198},{219,221,220,218},{222,224,225,223},{220,224,222,218},{219,223,225,221},{227,229,228,226},{230,232,233,231},{229,233,232,228},{228,232,230,226},{227,231,233,229},{170,169,168,167}};
 static const u8 casa_QC[114][3] = {{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{19,18,16},{21,20,18},{22,21,19},{23,22,19},{22,21,19},{20,19,17},{18,17,15},{16,15,13},{16,15,13},{5,9,15},{5,9,15},{5,9,15},{5,10,16},{6,11,18},{6,12,20},{7,13,22},{7,14,23},{7,14,24},{7,14,23},{7,13,22},{6,12,20},{5,10,17},{5,9,15},{17,16,14},{17,16,14},{17,16,15},{19,18,16},{20,19,17},{22,21,19},{24,22,20},{25,23,21},{25,24,21},{25,23,21},{23,22,20},{22,20,18},{20,19,17},{18,17,15},{21,20,17},{20,19,17},{21,20,17},{21,20,18},{22,21,19},{23,22,20},{24,23,20},{25,23,21},{25,23,21},{25,23,21},{24,23,20},{23,22,19},{22,21,18},{21,20,18},{20,19,17},{16,15,13},{8,21,10},{9,23,11},{9,23,11},{8,21,10},{7,17,9},{6,15,7},{16,15,13},{5,9,15},{6,5,4},{5,4,3},{7,5,4},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{20,19,16},{22,21,19},{23,22,19},{21,20,18},{18,18,16},{16,15,13},{17,16,15},{17,16,14},{18,17,15},{20,19,17},{22,21,19},{24,23,20},{25,24,21},{24,23,20},{22,21,18},{19,18,16},{6,5,4},{5,4,3},{5,4,3},{6,5,4},{6,12,20},{5,9,15},{7,14,23},{5,9,15},{6,12,19},{4,6,8}};
 static const u8 casa_T[64][3] = {{98,85,84},{98,86,85},{98,87,86},{98,88,87},{98,89,88},{98,90,89},{98,91,90},{98,92,91},{98,93,92},{98,94,93},{98,95,94},{98,96,95},{98,97,96},{98,84,97},{157,139,141},{157,141,143},{157,143,145},{157,145,147},{157,147,149},{157,149,151},{163,160,162},{164,163,162},{165,164,162},{166,165,162},{209,200,199},{209,201,200},{209,202,201},{209,203,202},{209,204,203},{209,205,204},{209,206,205},{209,207,206},{209,208,207},{209,199,208},{106,105,104},{106,104,103},{106,103,102},{106,102,101},{106,101,100},{106,100,99},{114,113,112},{114,112,111},{114,111,110},{114,110,109},{114,109,108},{114,108,107},{122,121,120},{122,120,119},{122,119,118},{122,118,117},{122,117,116},{122,116,115},{130,129,128},{130,128,127},{130,127,126},{130,126,125},{130,125,124},{130,124,123},{217,216,215},{217,215,214},{217,214,213},{217,213,212},{217,212,211},{217,211,210}};
@@ -4664,6 +4724,7 @@ static int padCellColor(int wx, int wz, int *r, int *g, int *b)
     int i;
     for (i = 0; i < NUM_PLOTS; i++) {
         int cx = plotCX[i], cz = plotCZ[i], ring, t = plotType[i];
+        if (PLOT_LOCKED(i)) continue;
         if (wx < cx - PAD_HALF || wx + CELL > cx + PAD_HALF || wz < cz - PAD_HALF || wz + CELL > cz + PAD_HALF) continue;
         ring = (wx == cx - PAD_HALF || wx + CELL == cx + PAD_HALF || wz == cz - PAD_HALF || wz + CELL == cz + PAD_HALF);
         if (t == PLOT_CORRAL)      { *r = ring ? 9 : 14;  *g = ring ? 17 : 22; *b = ring ? 8 : 10; }
@@ -4983,7 +5044,7 @@ static void drawMarket(void)
 static void drawHouse(void)
 {
     static const u8 glow[3] = { 31, 28, 10 };            /* las ventanas de noche */
-    if (culled(HOUSE_X, HOUSE_Z, 6)) return;
+    if (culled(HOUSE_X, HOUSE_Z, 9)) return;
     fogFor(HOUSE_X, HOUSE_Z);
     glPushMatrix();
     glTranslatef32(HOUSE_X, terrainY(HOUSE_X, HOUSE_Z), HOUSE_Z);
@@ -5000,6 +5061,52 @@ static void drawHouse(void)
 }
 
 /* Marco de salida al Llanuras Slime: dos postes y un travesano que cruzan todo el paso */
+/* v49: el paso a La Canada. Cerrado: porton de madera y letrero con el precio. Abierto: solo dos postes. */
+static void drawCanadaGate(void)
+{
+    f32 gx = I2F(RANCH_X1 + WALL_M), gz = I2F((CAN_GZ0 + CAN_GZ1) / 2);
+    int open = expOpen & EXP_CANADA, k;
+    if (culled(gx, gz, 8)) return;
+    fogFor(gx, gz);
+    glPushMatrix();
+    glTranslatef32(gx, terrainY(gx, gz), gz);
+    for (k = -1; k <= 1; k += 2) {                                        /* postes a los lados */
+        glPushMatrix();
+        glTranslatef32(0, 0, k * I2F((CAN_GZ1 - CAN_GZ0) / 2));
+        drawBox(floattov16(0.3), floattov16(3.0), floattov16(0.3), 12, 8, 4);
+        glPopMatrix(1);
+    }
+    glPushMatrix();                                                       /* travesano de arriba */
+    glTranslatef32(0, floattof32(2.8), 0);
+    drawBox(floattov16(0.25), floattov16(0.3), floattov16(4.3), 26, 9, 7);
+    glPopMatrix(1);
+    if (!open) {                                                          /* tablas del porton */
+        for (k = 0; k < 3; k++) {
+            glPushMatrix();
+            glTranslatef32(0, floattof32(0.35 + 0.75 * k), 0);
+            drawBox(floattov16(0.12), floattov16(0.45), floattov16(3.8), 19, 13, 7);
+            glPopMatrix(1);
+        }
+        glPushMatrix();                                                   /* tabla cruzada (X) */
+        glTranslatef32(-floattof32(0.15), floattof32(1.2), 0);
+        glRotateXi(ANG(22));
+        drawBox(floattov16(0.1), floattov16(0.25), floattov16(3.6), 14, 9, 4);
+        glPopMatrix(1);
+    }
+    glPopMatrix(1);
+
+    if (open) return;
+    fogFor(CAN_SIGN_X, CAN_SIGN_Z);                                       /* el letrero */
+    glPushMatrix();
+    glTranslatef32(CAN_SIGN_X, terrainY(CAN_SIGN_X, CAN_SIGN_Z), CAN_SIGN_Z);
+    drawBox(floattov16(0.1), floattov16(1.3), floattov16(0.1), 12, 8, 4);
+    glTranslatef32(0, floattof32(1.2), 0);
+    drawBox(floattov16(0.08), floattov16(0.7), floattov16(0.75), 26, 21, 12);
+    glTranslatef32(-floattof32(0.1), floattof32(0.2), 0);
+    drawBox(floattov16(0.02), floattov16(0.3), floattov16(0.5), 8, 26, 10); /* una franja verde: "se vende" */
+    glPopMatrix(1);
+}
+
 static void drawGate(void)
 {
     f32 gz = I2F(RANCH_Z0 - 1);
@@ -5098,7 +5205,7 @@ static void drawCorral(int i)
 {
     int cx = plotCX[i], cz = plotCZ[i];
     int h = PAD_HALF;
-    int tall = (plotUp[i] & (UP_WALLS | UP_ROOF)) != 0;
+    int tall = (plotUp[i] & UP_WALLS) != 0;               /* v50: el techo ya no sube los muros */
     const v16 top = tall ? floattov16(6.0) : floattov16(2.3);
 
     fogFor(I2F(cx), I2F(cz));
@@ -5233,7 +5340,7 @@ static void drawSilo(int i)
 static void drawPlotStructure(int i)
 {
     f32 cx = I2F(plotCX[i]), cz = I2F(plotCZ[i]);
-    if (culled(cx, cz, 8)) return;
+    if (PLOT_LOCKED(i) || culled(cx, cz, 8)) return;
     fogFor(cx, cz);
     glPushMatrix();
     glTranslatef32(0, terrainY(cx, cz), 0);              /* la terraza esta mas alta que el pasto */
@@ -6239,6 +6346,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawMarket();
     drawHouse();
     drawGate();
+    drawCanadaGate();
 
     drawRemotePlayers();
 
@@ -6340,32 +6448,55 @@ static void drawRemotePlayers(void)
 /* ------------------------------------------------------------------ */
 
 #define SAVE_MAGIC    0x53524453u           /* 'SRDS' */
-#define SAVE_VERSION  4                     /* v45: + lo explorado del mapa (version 3 = sin mapa; 2 = 24 slimes y 40 objetos) */
+#define SAVE_VERSION  5                     /* v49: 11 parcelas + ampliaciones compradas (4 = con mapa, 3 = sin mapa, 2 = 24 slimes) */
 #define SAVE_PATH     "slimeranch.sav"
 #define SAVE_TMP      "slimeranch.tmp"
 
-/* Todo lo que cambia en una partida. Tambien sirve como "foto" del mundo para el multijugador. */
-#define SAVE_COMMON                         \
+/* ---- v51: MODO TESTER (para probar mejoras sin juntar dinero) ----
+ * En el menu de inicio: manten L + R y aprieta SELECT. Dinero infinito y su propia partida
+ * (slimeranch_tester.sav), asi la partida de verdad no se toca.
+ * PARA QUITARLO DEL JUEGO: cambia el 1 por 0 en la linea de abajo y ya. */
+#define MODO_TESTER   1
+#define TESTER_PATH   "slimeranch_tester.sav"
+#define TESTER_TMP    "slimeranch_tester.tmp"
+#define TESTER_MONEY  999999
+static int tester = 0;
+#define SAVE_FILE()   (tester ? TESTER_PATH : SAVE_PATH)
+#define SAVE_TMPF()   (tester ? TESTER_TMP : SAVE_TMP)
+
+/* Todo lo que cambia en una partida. Tambien sirve como "foto" del mundo para el multijugador.
+ * NP = cuantas parcelas (8 hasta v48, 11 desde v49). */
+#define SAVE_COMMON_N(NP)                   \
     int money, dayClock, energy;            \
     int price[NUM_TYPES];                   \
-    int plotType[NUM_PLOTS];                \
-    int plotUp[NUM_PLOTS];                  \
-    int siloAmt[NUM_PLOTS][SILO_KINDS];     \
-    Plant gardens[NUM_SPOTS];               \
+    int plotType[NP];                       \
+    int plotUp[NP];                         \
+    int siloAmt[NP][SILO_KINDS];            \
+    Plant gardens[(NP) * SPOTS_PER];        \
     Slot slots[NUM_SLOTS];
 typedef struct {
-    SAVE_COMMON
+    SAVE_COMMON_N(NUM_PLOTS)
     Slime slimes[MAX_SLIMES];
     Item items[MAX_ITEMS];
-    u8 mapSeen[MAP_BYTES];                  /* v45: lo que ya exploraste (va al final) */
+    u8 mapSeen[MAP_BYTES];                  /* v45: lo que ya exploraste */
+    int expOpen;                            /* v49: ampliaciones compradas */
+    int soldToday[NUM_TYPES];               /* v50: lo vendido hoy (al final: los de v49 no lo traen) */
 } SaveBlob;
-#define V3_SIZE  offsetof(SaveBlob, mapSeen)   /* version 3: lo mismo sin el mapa */
+#define V5A_SIZE  offsetof(SaveBlob, soldToday)   /* version 5 de v49 */
 
-/* Guardado de antes de v37 (version 2): lo mismo pero con 24 slimes y 40 objetos. Se sigue pudiendo cargar. */
-#define V2_SLIMES 24
+/* Guardados viejos (8 parcelas). Se siguen pudiendo cargar. */
+typedef struct { SAVE_COMMON_N(BASE_PLOTS) } SaveCommon8;
+typedef struct {                            /* version 4 (v45-v48) */
+    SAVE_COMMON_N(BASE_PLOTS)
+    Slime slimes[MAX_SLIMES];
+    Item items[MAX_ITEMS];
+    u8 mapSeen[MAP_BYTES];
+} SaveBlobV4;
+#define V3_SIZE  offsetof(SaveBlobV4, mapSeen)   /* version 3 (v37-v44): lo mismo sin el mapa */
+#define V2_SLIMES 24                        /* version 2 (antes de v37): 24 slimes y 40 objetos */
 #define V2_ITEMS  40
 typedef struct {
-    SAVE_COMMON
+    SAVE_COMMON_N(BASE_PLOTS)
     Slime slimes[V2_SLIMES];
     Item items[V2_ITEMS];
 } SaveBlobV2;
@@ -6580,6 +6711,8 @@ static void buildSaveBlob(SaveBlob *b)
     memcpy(b->gardens, plants, sizeof(b->gardens));
     memcpy(b->slots, slots, sizeof(slots));
     memcpy(b->mapSeen, mapSeen, sizeof(mapSeen));
+    b->expOpen = expOpen;
+    memcpy(b->soldToday, soldToday, sizeof(soldToday));
     for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
         const Slime *s = &slimes[i];
         if (i == heldLargo && s->active) {               /* el largo de la boquilla se guarda donde estas */
@@ -6648,6 +6781,8 @@ static void applySaveBlob(const SaveBlob *b)
         else mapReset();                                  /* partida de antes del mapa: empieza con el rancho */
     }
     mapOpen = 0;  marketOpen = 0;  nearMarket = 0;
+    expOpen = b->expOpen & EXP_CANADA;  nearSign = 0;  signConfirm = 0;
+    for (i = 0; i < NUM_TYPES; i++) soldToday[i] = clampi(b->soldToday[i], 0, 9999);
     menuPlot = -1;  nearPlot = -1;  nearSilo = -1;  siloSel = 0;  selSlot = 0;
     heldLargo = -1;
     noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
@@ -6655,10 +6790,30 @@ static void applySaveBlob(const SaveBlob *b)
     lastClockTen = -1;  hudDirty = 1;
 }
 
+/* Pasa un guardado de 8 parcelas al formato nuevo (las parcelas de las ampliaciones quedan vacias) */
+static void convertOld(SaveBlob *out, const SaveCommon8 *c, const Slime *sl, int ns, const Item *it, int ni, const u8 *map)
+{
+    int i;
+    memset(out, 0, sizeof(*out));
+    out->money = c->money;  out->dayClock = c->dayClock;  out->energy = c->energy;
+    memcpy(out->price, c->price, sizeof(c->price));
+    memcpy(out->plotType, c->plotType, sizeof(c->plotType));
+    memcpy(out->plotUp, c->plotUp, sizeof(c->plotUp));
+    memcpy(out->siloAmt, c->siloAmt, sizeof(c->siloAmt));
+    memcpy(out->gardens, c->gardens, sizeof(c->gardens));
+    for (i = BASE_PLOTS * SPOTS_PER; i < NUM_SPOTS; i++) out->gardens[i].plot = i / SPOTS_PER;
+    memcpy(out->slots, c->slots, sizeof(c->slots));
+    memcpy(out->slimes, sl, ns * sizeof(Slime));
+    memcpy(out->items, it, ni * sizeof(Item));
+    if (map) memcpy(out->mapSeen, map, MAP_BYTES);
+    out->expOpen = 0;
+}
+
 /* Lee un archivo de guardado; 1 si es valido */
 static int readSaveFile(const char *path, SaveBlob *out)
 {
-    static SaveBlobV2 old;
+    static SaveBlobV4 v4;
+    static SaveBlobV2 v2;
     SaveHeader h;
     FILE *f = fopen(path, "rb");
     int ok = 0;
@@ -6667,18 +6822,24 @@ static int readSaveFile(const char *path, SaveBlob *out)
         if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
             fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
             ok = 1;
-        else if (h.version == 3 && h.size == V3_SIZE &&       /* sin mapa: se lee igual y el mapa queda en 0 */
-                 fread(out, V3_SIZE, 1, f) == 1 && blobSum(out, V3_SIZE) == h.sum) {
-            memset(out->mapSeen, 0, sizeof(out->mapSeen));
+        else if (h.version == SAVE_VERSION && h.size == V5A_SIZE &&
+                 fread(out, V5A_SIZE, 1, f) == 1 && blobSum(out, V5A_SIZE) == h.sum) {
+            memset(out->soldToday, 0, sizeof(out->soldToday));
+            ok = 1;
+        }
+        else if (h.version == 4 && h.size == sizeof(SaveBlobV4) &&
+                 fread(&v4, sizeof(SaveBlobV4), 1, f) == 1 && blobSum(&v4, sizeof(SaveBlobV4)) == h.sum) {
+            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, MAX_SLIMES, v4.items, MAX_ITEMS, v4.mapSeen);
+            ok = 1;
+        }
+        else if (h.version == 3 && h.size == V3_SIZE &&       /* sin mapa: el mapa queda en 0 */
+                 fread(&v4, V3_SIZE, 1, f) == 1 && blobSum(&v4, V3_SIZE) == h.sum) {
+            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, MAX_SLIMES, v4.items, MAX_ITEMS, NULL);
             ok = 1;
         }
         else if (h.version == 2 && h.size == sizeof(SaveBlobV2) &&
-                 fread(&old, sizeof(SaveBlobV2), 1, f) == 1 && blobSum(&old, sizeof(SaveBlobV2)) == h.sum) {
-            /* partida de antes: lo comun es igual; los slimes y objetos van a los primeros lugares */
-            memset(out, 0, sizeof(*out));
-            memcpy(out, &old, offsetof(SaveBlobV2, slimes));
-            memcpy(out->slimes, old.slimes, sizeof(old.slimes));
-            memcpy(out->items, old.items, sizeof(old.items));
+                 fread(&v2, sizeof(SaveBlobV2), 1, f) == 1 && blobSum(&v2, sizeof(SaveBlobV2)) == h.sum) {
+            convertOld(out, (const SaveCommon8 *)&v2, v2.slimes, V2_SLIMES, v2.items, V2_ITEMS, NULL);
             ok = 1;
         }
     }
@@ -6708,7 +6869,7 @@ static int saveGame(void)
     static SaveBlob tmp;
     if (!fsReady) return 0;
     buildSaveBlob(&tmp);
-    if (!writeSaveFile(SAVE_PATH, SAVE_TMP, &tmp)) return 0;
+    if (!writeSaveFile(SAVE_FILE(), SAVE_TMPF(), &tmp)) return 0;
     saveBlob = tmp;
     hasSave = 1;
     return 1;
@@ -6716,7 +6877,7 @@ static int saveGame(void)
 
 static void refreshSaveInfo(void)
 {
-    hasSave = fsReady ? readSaveFile(SAVE_PATH, &saveBlob) : 0;
+    hasSave = fsReady ? readSaveFile(SAVE_FILE(), &saveBlob) : 0;
 }
 
 #define CFG_PATH "slimeranch.cfg"
@@ -6746,13 +6907,13 @@ static void newGameWorld(void)
     money = START_MONEY;
     dayClock = DAY_FRAMES * 9 / 24;
     energy = ENERGY_MAX;  energyCool = 0;  tired = 0;  sprintNow = 0;
-    for (i = 0; i < NUM_TYPES; i++) price[i] = basePrice[i];
+    for (i = 0; i < NUM_TYPES; i++) { price[i] = basePrice[i];  soldToday[i] = 0; }
     initPlots();
     for (i = 0; i < NUM_SLOTS; i++) { slots[i].item = 0; slots[i].count = 0; slots[i].hsum = 0; }
     for (i = 0; i < MAX_SLIMES; i++) slimes[i].active = 0;
     for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
     placeStarter();
-    mapReset();  mapOpen = 0;  marketOpen = 0;
+    mapReset();  mapOpen = 0;  marketOpen = 0;  expOpen = 0;  nearSign = 0;
     selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
@@ -6791,6 +6952,7 @@ static void titlePrint(int sel, const char *msg)
     else if (!sndDir[0]) uiText(2, 20, TX_DIM, "Sin carpeta slimeranch_audio");
     else uiText(2, 20, TX_DIM, "Audio: %d/%d sfx, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
     if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
+    else if (tester) uiText(2, 22, TX_WARN, "MODO TESTER: dinero infinito");
     uiEnd();
 }
 
@@ -6898,6 +7060,15 @@ static int titleMenu(void)
                 dirty = 1;
             }
         }
+#if MODO_TESTER
+        if ((down & KEY_SELECT) && (held & KEY_L) && (held & KEY_R)) {   /* combinacion secreta */
+            tester = !tester;
+            refreshSaveInfo();                            /* el tester tiene su propia partida */
+            if (sel == TITLE_CONT && !hasSave) sel = TITLE_NEW;
+            msg = tester ? "Modo tester activado" : "Modo tester apagado";  msgT = 120;  dirty = 1;
+            SFX_BUY();
+        }
+#endif
         if (down & (KEY_A | KEY_START)) {
             if (sel == TITLE_NEW) { setBrightness(3, 0); return TITLE_NEW; }
             if (sel == TITLE_CONT) {
@@ -7059,7 +7230,7 @@ static void sleepThroughNight(void)
     for (k = 0; k < d; k++) updatePlants();
     for (k = 0; k < MAX_SLIMES; k++)
         if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / 5);
-    for (k = 0; k < d / 300 && k < 60; k++) recoverPrices();
+    if (dayClock + d >= DAY_FRAMES) newMarketDay();            /* paso la medianoche durmiendo */
 }
 
 /* Pantalla de abajo del cuarto */
@@ -7220,7 +7391,6 @@ static int runGame(f32 px, f32 pz, int yaw)
     int grounded = 1;
     int pitch = ANG(10);                   /* pitch positivo = mirar hacia abajo */
     int spawnTimer = 120;
-    int priceTimer = 300;
     int fireTimer = 0;
     int touchFrames = 0;
     int region = 1, lastRegion = -1;
@@ -7262,6 +7432,7 @@ static int runGame(f32 px, f32 pz, int yaw)
 
         if (menuPlot >= 0) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
 
+        if (tester && money < TESTER_MONEY) { money = TESTER_MONEY;  hudDirty = 1; }   /* v51: modo tester */
         updateEnergy((menuPlot < 0) && (held & KEY_START) != 0, (u != 0 || r != 0));
         {
             int wasGrounded = grounded;
@@ -7323,6 +7494,11 @@ static int runGame(f32 px, f32 pz, int yaw)
                 if (nm != nearMarket) { nearMarket = nm; hudDirty = 1; }
                 if (!nm && marketOpen) { marketOpen = 0; hudDirty = 1; }   /* al irte se cierran los precios */
             }
+            {
+                f32 sdx = px - CAN_SIGN_X, sdz = pz - CAN_SIGN_Z;
+                int ns = (menuPlot < 0 && !(expOpen & EXP_CANADA) && abs(sdx) < floattof32(3.5) && abs(sdz) < floattof32(3.5));
+                if (ns != nearSign) { nearSign = ns; signConfirm = 0; hudDirty = 1; }
+            }
             if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
                 siloSel = (siloSel + 1) % SILO_KINDS;
                 hudDirty = 1;
@@ -7340,6 +7516,23 @@ static int runGame(f32 px, f32 pz, int yaw)
                     menuConfirm = 0;
                     if (plotType[nearPlot] != PLOT_EMPTY) buildMenu(nearPlot);
                     noteTimer = 0;
+                    hudDirty = 1;
+                } else if (nearSign) {                            /* comprar La Canada (pide confirmar) */
+                    static char msg[32];
+                    if (!signConfirm) {
+                        signConfirm = 1;
+                        snprintf(msg, sizeof msg, "SELECT otra vez: pagar $%d", CAN_PRICE);
+                        noteText = msg;  noteTimer = 240;  SFX_BLIP();
+                    } else if (money >= CAN_PRICE) {
+                        money -= CAN_PRICE;
+                        expOpen |= EXP_CANADA;
+                        nearSign = 0;  signConfirm = 0;
+                        noteText = "La Ca\xA4" "ada esta abierta!";  noteTimer = 240;  SFX_BUY();
+                    } else {
+                        signConfirm = 0;
+                        snprintf(msg, sizeof msg, "Te faltan $%d", CAN_PRICE - money);
+                        noteText = msg;  noteTimer = 180;  SFX_ERROR();
+                    }
                     hudDirty = 1;
                 } else if (nearMarket) {
                     marketOpen = 1;
@@ -7461,7 +7654,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         }
 
         /* ---- precios y mensajes ---- */
-        if (--priceTimer <= 0) { priceTimer = 300; recoverPrices(); }
+
         if (saleMsgTimer > 0 && --saleMsgTimer == 0) hudDirty = 1;
         if (noteTimer > 0 && --noteTimer == 0) hudDirty = 1;
         if (tick % 30 == 0) {                      /* contador de slimes con hambre: solo si cambia */
@@ -7495,7 +7688,7 @@ int main(void)
     while (1) {
         if (titleMenu() == TITLE_CONT) {
             applySaveBlob(&saveBlob);
-            runGame(HOUSE_X, HOUSE_Z - I2F(6), 0);          /* empiezas frente a la casa, mirando al rancho */
+            runGame(HOUSE_X, HOUSE_Z - I2F(9), 0);          /* empiezas frente a la casa, mirando al rancho */
         } else {
             newGameWorld();
             runGame(0, I2F(38), ANG(180));
