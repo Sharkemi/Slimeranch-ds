@@ -83,6 +83,7 @@
 #include <fat.h>
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <malloc.h>                    /* memalign */
@@ -103,10 +104,11 @@ typedef int f32;
 #define F2I(v) ((v) >> 12)
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
-#define MAX_SLIMES    24
-#define MAX_ITEMS     40                    /* comida y plorts sueltos en el mundo */
-#define MAX_WILD      8 
-#define MAX_HENS      5                     /* gallinas silvestres a la vez */                    /* slimes silvestres a la vez */
+#define RANCH_MAX     48                    /* slimes que caben en el rancho (v37) */
+#define MAX_WILD      8                     /* slimes silvestres a la vez (siempre tienen su lugar) */
+#define MAX_SLIMES    (RANCH_MAX + MAX_WILD + 4)   /* +4 de margen: los que sueltas fuera del rancho */
+#define MAX_ITEMS     64                    /* comida y plorts sueltos en el mundo */
+#define MAX_HENS      5                     /* gallinas silvestres a la vez */
 #define MAX_OBJS      200                   /* arboles y rocas cargados */
 #define NUM_PLOTS     8                     /* parcelas del rancho */
 #define SPOTS_PER     1                     /* un huerto = una sola planta */
@@ -181,6 +183,10 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define MKT_X         I2F(42)
 #define MKT_Z         I2F(102)
 #define MKT_R         floattof32(2.1)
+/* v40: faroles a los lados del camino principal del rancho (se encienden de noche) */
+#define NUM_LAMPS     6
+static const signed char lampX[NUM_LAMPS] = { -5, 5, -5, 5, -5, 5 };
+static const unsigned char lampZ[NUM_LAMPS] = { 38, 50, 62, 74, 86, 94 };
 #define HOUSE_X       I2F(15)
 #define HOUSE_Z       I2F(101)
 #define HOUSE_R       floattof32(3.6)
@@ -286,7 +292,7 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define ACTIVE_R      64                    /* mas lejos, lo del rancho se congela */
 #define DESPAWN_R     46                    /* mas lejos, lo de afuera desaparece */
 #define DRAW_R        32                    /* distancia maxima de dibujo */
-#define FOG_D0SQ      196                   /* la niebla empieza a 14 unidades */
+#define FOG_D0SQ      324                   /* la niebla empieza a 18 unidades (v38; antes 14) */
 #define FOG_D1SQ      1156                  /* y es total a 34 */
 
 #define CAM_TURN      260
@@ -390,9 +396,14 @@ static int   lightK = 32;                   /* 10..32: que tan iluminado esta to
 static int   skyT = 32;                          /* 0 noche .. 32 dia pleno */
 static int   skyTintG = 31, skyTintB = 31;
 /* colores (0..31) del horizonte y del cenit de las texturas del cielo */
-#define SKY_D_R 13
-#define SKY_D_G 28
-#define SKY_D_B 22
+#define SKY_D_R FOG_D_R                     /* niebla de dia: el menta del horizonte (Emi eligio dejarlo como antes) */
+#define SKY_D_G FOG_D_G
+#define SKY_D_B FOG_D_B
+#ifndef FOG_D_R
+#define FOG_D_R 13
+#define FOG_D_G 28
+#define FOG_D_B 22
+#endif
 #define SKY_DT_R 2
 #define SKY_DT_G 20
 #define SKY_DT_B 25
@@ -570,6 +581,17 @@ static const v16 HZ[6] = {
 /* ------------------------------------------------------------------ */
 /* Terreno                                                             */
 /* ------------------------------------------------------------------ */
+
+static unsigned hash2(int a, int b, int s);
+/* v39: ruido suave (0..255) que cambia cada 3 puntos de la reja (12 unidades): manchas del suelo */
+static int patchNoise(int i, int j, int s)
+{
+    int ci = i / 3, cj = j / 3, fi = i % 3, fj = j % 3;
+    int a = hash2(ci, cj, s) & 0xFF, b = hash2(ci + 1, cj, s) & 0xFF;
+    int c = hash2(ci, cj + 1, s) & 0xFF, d = hash2(ci + 1, cj + 1, s) & 0xFF;
+    int top = (a * (3 - fi) + b * fi) / 3, bot = (c * (3 - fi) + d * fi) / 3;
+    return (top * (3 - fj) + bot * fj) / 3;
+}
 
 static unsigned hash2(int a, int b, int s)
 {
@@ -768,6 +790,20 @@ static void initTerrain(void)
                 r = 7 + (hv & 3);   g = 19 + ((hv >> 2) & 5);  b = 7 + ((hv >> 5) & 3);
             }
 
+            /* v39: manchas grandes en el suelo (pasto mas oscuro, mas claro o seco; arena con tonos) */
+            {
+                int pn = patchNoise(i, j, 11), pd = patchNoise(i, j, 23);   /* 0..255, cambian cada ~12 unidades */
+                if (zn == Z_REEF || zn == Z_QUARRY || zn == Z_RUINS) {
+                    int d = (pn - 128) / 48;                               /* -2..2 */
+                    r += d;  g += d;  b += d / 2;
+                } else {
+                    int d = (pn - 128) / 21;                               /* -6..5: pasto mas oscuro o mas claro */
+                    int dry = clampi((pd - 140) / 12, 0, 9);               /* manchas de pasto seco, amarillento */
+                    if (zn == Z_RANCH) dry = dry * (32 - clampi((int)((h * 32) / TERRACE_H), 0, 32)) >> 5;
+                    g += d;  r += d / 2 + dry;  b += d / 3 - dry / 2;
+                }
+            }
+
             /* roca en lo empinado y en lo alto */
             t = clampi(((dh - floattof32(0.8)) * 32) / floattof32(1.2), 0, 32);
             if (h > I2F(5)) t = maxi(t, clampi(((h - I2F(5)) * 32) / I2F(5), 0, 32));
@@ -791,6 +827,10 @@ static void initTerrain(void)
                 int wp = 0;
                 if (abs(x) <= 4 && z >= 2 && z <= 100) wp = (x == 0) ? 28 : 12;
                 if (z >= 96 && z <= 104 && x >= 0 && x <= 16) wp = (z == 100) ? 28 : ((z == 96 || z == 104) ? 10 : 0);
+                /* v40: ramales hacia las parcelas (entre las filas de parcelas, y a las del fondo) */
+                if (z >= 52 && z <= 56 && x >= -40 && x <= 28) wp = maxi(wp, 24);
+                if (z >= 48 && z <= 60 && x >= -40 && x <= 28 && (z == 48 || z == 60)) wp = maxi(wp, 8);
+                if (z >= 96 && z <= 104 && x >= -8 && x <= 0) wp = maxi(wp, (z == 100) ? 28 : ((z == 96 || z == 104) ? 10 : 0));
                 if (wp) { r += ((21 - r) * wp) >> 5;  g += ((16 - g) * wp) >> 5;  b += ((9 - b) * wp) >> 5; }
             }
             latC[j * GRID_N + i] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(b, 0, 31));
@@ -884,6 +924,8 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
+    for (i = 0; i < NUM_LAMPS; i++)
+        pushOutCircle(x, z, I2F(lampX[i]), I2F(lampZ[i]), floattof32(0.2), radius);
     /* casa: caja de 7.2 x 5.2 (antes era un circulo y por las esquinas se atravesaba) y los 3 postes del porche */
     pushOutRect(x, z, radius, HOUSE_X - HOUSE_HX, HOUSE_X + HOUSE_HX, HOUSE_Z - HOUSE_HZ, HOUSE_Z + HOUSE_HZ);
     pushOutCircle(x, z, HOUSE_X,                    HOUSE_Z - floattof32(3.4), floattof32(0.2), radius);
@@ -2371,6 +2413,8 @@ static void plotMenuDef(ListMenu *m)
 }
 
 /* Lo de siempre: hora, dinero, energia, mochila y ayuda */
+static int countRanch(void);
+
 static void drawHud(int region)
 {
     int i;
@@ -2468,6 +2512,10 @@ static void drawHud(int region)
             int col = 2 + (i & 3) * 7, row = 19 + (i >> 2);
             uiItemIcon(col * 8, row * 8, ITEM_PLORT0 + i);
             uiText(col + 1, row, TX_NORMAL, "$%d", price[i]);
+        }
+        {
+            int nr = countRanch();
+            uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
         }
     } else {
         uiText(2, 18, TX_DIM, "D-pad mover    L saltar");
@@ -2888,6 +2936,33 @@ static void spawnWildHen(void)
         spawnItem(ITEM_FOOD0 + ((rand() & 1) ? F_PAVO : F_GALLINA), x, 0, z, 0, 0, 0);
         return;
     }
+}
+
+/* Slimes que ocupan lugar del rancho (el largo pegado a la boquilla tambien cuenta) */
+static int countRanch(void)
+{
+    int i, n = 0;
+    for (i = 0; i < MAX_SLIMES; i++)
+        if (slimes[i].active && (i == heldLargo || inRanchM(slimes[i].x, slimes[i].z, 0))) n++;
+    return n;
+}
+
+/* Si ya no quedan lugares, se va el slime de afuera mas lejano (nunca uno del rancho) */
+static int freeWildSlot(void)
+{
+    int i, best = -1;
+    f32 bd = -1;
+    for (i = 0; i < MAX_SLIMES; i++) {
+        const Slime *s = &slimes[i];
+        f32 dx, dz, d;
+        if (!s->active) return i;
+        if (s->sucked || i == heldLargo || inRanchM(s->x, s->z, 0)) continue;
+        dx = (s->x - gpx) >> 6;  dz = (s->z - gpz) >> 6;
+        d = dx * dx + dz * dz;
+        if (d > bd) { bd = d; best = i; }
+    }
+    if (best >= 0) slimes[best].active = 0;
+    return best;
 }
 
 static int countWild(void)
@@ -3599,6 +3674,13 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
     }
 
     if (IS_SLIME(sl->item)) {
+        if (inRanchM(px, pz, 0) && countRanch() >= RANCH_MAX) {   /* el rancho ya esta lleno */
+            noteText = "Rancho lleno: 48 slimes";
+            noteTimer = 150;
+            hudDirty = 1;
+            return 0;
+        }
+        freeWildSlot();                                   /* asegura un lugar libre */
         for (i = 0; i < MAX_SLIMES; i++) {
             Slime *s = &slimes[i];
             if (s->active) continue;
@@ -3928,16 +4010,26 @@ static void slimeBand(int k, int k2)
     glEnd();
 }
 
-/* Slimes lejanos (en la niebla): un anillo menos, para ahorrar poligonos */
+/* Detalle de cada slime (v37): 0 completo, 1 lejos (en la niebla: un anillo menos),
+ * 2 minimo (cuerpo, cupula y ojos; sin sombra ni rasgos), 3 no se dibuja.
+ * Lo decide planDetail() para no pasarse de los 2048 poligonos de la DS. */
+#define LOD_FULL 0
+#define LOD_LOW  1
+#define LOD_TINY 2
+#define LOD_SKIP 3
 static int slimeLowDetail = 0;
 
 /* Cuerpo del slime: (r,g,b) abajo y (r2,g2,b2) arriba. Un largo lleva un color en cada mitad. */
 static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
 {
-    const v16 rt = SB_R[SB_RINGS - 1], yt = SB_Y[SB_RINGS - 1];
+    v16 rt = SB_R[SB_RINGS - 1], yt = SB_Y[SB_RINGS - 1];
     int i, j;
 
-    if (slimeLowDetail) {                                /* lejos: de la base directo a lo mas ancho de arriba */
+    if (slimeLowDetail == LOD_TINY) {                    /* minimo: la base y la cupula sale de lo mas ancho */
+        setColor(SH(r, 75), SH(g, 75), SH(b, 75));
+        slimeBand(0, 2);
+        rt = SB_R[2];  yt = SB_Y[2];
+    } else if (slimeLowDetail) {                                /* lejos: de la base directo a lo mas ancho de arriba */
         setColor(SH(r, 75), SH(g, 75), SH(b, 75));
         slimeBand(0, 2);
     } else {
@@ -3946,8 +4038,10 @@ static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
         setColor(SH(r, 82), SH(g, 82), SH(b, 82));
         slimeBand(1, 2);
     }
-    setColor(SH(r2, 93), SH(g2, 93), SH(b2, 93));
-    slimeBand(2, 3);
+    if (slimeLowDetail != LOD_TINY) {
+        setColor(SH(r2, 93), SH(g2, 93), SH(b2, 93));
+        slimeBand(2, 3);
+    }
 
     glBegin(GL_TRIANGLES);                               /* cupula de arriba */
     setColor(r2, g2, b2);
@@ -4061,6 +4155,7 @@ static void drawSlimeModel(int type, int phase)
     int ta = partA(type), tb = partB(type);
     drawSlimeBody2(slimeCol[ta][0], slimeCol[ta][1], slimeCol[ta][2],
                    slimeCol[tb][0], slimeCol[tb][1], slimeCol[tb][2]);
+    if (slimeLowDetail == LOD_TINY) return;              /* minimo: sin rasgos */
     if (ta == tb) {
         glPushMatrix();
         glTranslatef32(0, ACCENT_DY, 0);
@@ -4079,7 +4174,7 @@ static void drawSlimeModel(int type, int phase)
     glPopMatrix(1);
 }
 
-static void drawSlime(const Slime *s)
+static void drawSlime(const Slime *s, int lod)
 {
     int largo = IS_LARGO(s->type);
     f32 base = largo ? LARGO_SCALE : floattof32(0.75);
@@ -4087,9 +4182,9 @@ static void drawSlime(const Slime *s)
     v16 sh;
     f32 shr;
 
-    if (culled(s->x, s->z, 2)) return;
+    if (lod >= LOD_SKIP || culled(s->x, s->z, 2)) return;
     fogFor(s->x, s->z);
-    slimeLowDetail = (fogK > 4);                          /* ya en la niebla: menos detalle */
+    slimeLowDetail = lod;
 
     if (s->sucked) {
         sy = mulf32(base, 5300);
@@ -4112,7 +4207,7 @@ static void drawSlime(const Slime *s)
     shr = (largo ? floattof32(1.35) : floattof32(0.8)) - (s->y >> 2);
     if (shr < 800) shr = 800;
     sh = (v16)shr;
-    drawShadow(s->x, s->z, sh);
+    if (lod < LOD_TINY) drawShadow(s->x, s->z, sh);
 
     gy = terrainY(s->x, s->z);
     shotOffset(1, (int)(s - slimes), &ox, &oy, &oz);     /* recien disparado: se ve saliendo de la boquilla */
@@ -4131,7 +4226,7 @@ static void drawSlime(const Slime *s)
         glPopMatrix(1);
         glTranslatef32(0, mulf32(base, floattof32(0.6)), 0);
         if (largo) glScalef32(5461, 5461, 5461);          /* alas mas grandes para el largo */
-        drawHadaWings(sinLerp((tick * 3000) & 0x7FFF) >> 6);
+        if (lod < LOD_TINY) drawHadaWings(sinLerp((tick * 3000) & 0x7FFF) >> 6);
         glPopMatrix(1);
         lightK = savedLight;
         return;
@@ -4221,13 +4316,13 @@ static void drawHenShape(int heading, int food)
     glPopMatrix(1);
 }
 
-static void drawItem(const Item *it)
+static void drawItem(const Item *it, int lod)
 {
     f32 ox, oy, oz;
-    if (culled(it->x, it->z, 1)) return;
+    if (lod >= LOD_SKIP || culled(it->x, it->z, 1)) return;
     fogFor(it->x, it->z);
 
-    drawShadow(it->x, it->z, floattov16(0.25));
+    if (lod == LOD_FULL) drawShadow(it->x, it->z, floattov16(0.25));
     shotOffset(0, (int)(it - items), &ox, &oy, &oz);     /* recien disparado: se ve saliendo de la boquilla */
 
     glPushMatrix();
@@ -4273,12 +4368,146 @@ static int padCellColor(int wx, int wz, int *r, int *g, int *b)
     return -1;
 }
 
+/* ------------------------------------------------------------------ */
+/* v41: texturas del suelo (32x32, 16 tonos de gris). Se multiplican por el color de cada
+ * vertice, asi que el pasto sigue verde, las manchas, la niebla y la noche siguen igual:
+ * la textura solo agrega detalle (hojitas, piedritas). Se generan al empezar (sin archivos).
+ * Para cambiarlas por dibujos propios: llenar groundTexPx[t] con indices 0..15 (0 = oscuro, 15 = blanco). */
+/* ------------------------------------------------------------------ */
+#define GT_GRASS 0
+#define GT_DIRT  1
+#define GT_COUNT 2
+#define GT_SIZE  32
+#define GT_NEAR  16                         /* hasta donde se ve la textura (unidades) */
+static int groundTex[GT_COUNT];
+static u8  groundTexPx[GT_COUNT][GT_SIZE * GT_SIZE / 2];  /* 4 bits por pixel (dos por byte, el de la izquierda abajo) */
+static u16 groundTexPal[16];
+
+static void gtPut(int t, int x, int y, int v)
+{
+    int k = (y & (GT_SIZE - 1)) * GT_SIZE + (x & (GT_SIZE - 1));
+    u8 *b = &groundTexPx[t][k >> 1];
+    if (k & 1) *b = (u8)((*b & 0x0F) | (v << 4)); else *b = (u8)((*b & 0xF0) | v);
+}
+static int gtGet(int t, int x, int y)
+{
+    int k = (y & (GT_SIZE - 1)) * GT_SIZE + (x & (GT_SIZE - 1));
+    return (k & 1) ? (groundTexPx[t][k >> 1] >> 4) : (groundTexPx[t][k >> 1] & 15);
+}
+
+static void initGroundTex(void)
+{
+    int i, x, y, k;
+    for (i = 0; i < 16; i++) {                          /* gris de 17 a 31: nunca oscurece demasiado */
+        int v = 17 + i * 14 / 15;
+        groundTexPal[i] = (u16)RGB15(v, v, v);
+    }
+    /* pasto: casi blanco con hojitas cortas mas oscuras (verticales, un poco inclinadas) */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) gtPut(GT_GRASS, x, y, (hash2(x, y, 51) & 7) ? 15 : 14);
+    for (k = 0; k < 40; k++) {
+        unsigned h = hash2(k, 0, 52);
+        int bx = h & 31, by = (h >> 5) & 31, len = 2 + ((h >> 10) & 1), lean = ((h >> 12) & 3) - 1, sh = 10 + ((h >> 14) & 1);
+        for (i = 0; i < len; i++) gtPut(GT_GRASS, bx + (i * lean) / 2, by - i, sh + i);   /* abajo mas oscura */
+    }
+    /* tierra: puntitos y piedritas */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) gtPut(GT_DIRT, x, y, (hash2(x, y, 61) & 3) ? 15 : 13);
+    for (k = 0; k < 26; k++) {
+        unsigned h = hash2(k, 1, 62);
+        int px = h & 31, py = (h >> 5) & 31, big = (h >> 10) & 1;
+        gtPut(GT_DIRT, px, py, 10);
+        if (big) { gtPut(GT_DIRT, px + 1, py, 10); gtPut(GT_DIRT, px, py + 1, 9); gtPut(GT_DIRT, px + 1, py + 1, 8); }
+    }
+    (void)gtGet;
+    glGenTextures(GT_COUNT, groundTex);
+    for (i = 0; i < GT_COUNT; i++) {
+        glBindTexture(0, groundTex[i]);
+        glTexImage2D(0, 0, GL_RGB16, TEXTURE_SIZE_32, TEXTURE_SIZE_32, 0,
+                     TEXGEN_TEXCOORD | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T, groundTexPx[i]);
+        glColorTableEXT(0, 0, 16, 0, 0, groundTexPal);
+    }
+    glBindTexture(0, 0);
+}
+
+/* Que textura lleva una celda segun el color del suelo: pasto si es verde, tierra si no; -1 sin textura */
+static int groundTexFor(unsigned c)
+{
+    int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+    if (g >= r + 6 && g >= b + 6) return GT_GRASS;
+    return GT_DIRT;
+}
+
+/* v39: matas de pasto y florecitas cerca de ti, solo sobre suelo verde.
+ * Cada casilla de 2x2 unidades puede tener una (decidido por hash: siempre en el mismo lugar).
+ * Crecen al acercarte (no aparecen de golpe). Cada mata son 3 hojas (3 triangulos); una flor, 1 cuadro mas. */
+#define GRASS_R      11                     /* radio donde se dibujan */
+#define GRASS_STEP   2
+static int grassDrawn = 0;                  /* (pruebas) cuantas se dibujaron */
+static void drawGrass(void)
+{
+    int gx0 = (F2I(gpx) - GRASS_R) & ~1, gz0 = (F2I(gpz) - GRASS_R) & ~1;
+    int gx, gz;
+    grassDrawn = 0;
+    if (lightK < 10) return;                                 /* de noche casi no se ven: se ahorran */
+    for (gz = gz0; gz <= gz0 + 2 * GRASS_R + 2; gz += GRASS_STEP) {
+        for (gx = gx0; gx <= gx0 + 2 * GRASS_R + 2; gx += GRASS_STEP) {
+            unsigned hv = hash2(gx, gz, 41);
+            f32 x, z, dx, dz, gy;
+            int d2, sc, li, lj, c, cr, cg, cb, k, flower;
+            if ((hv & 7) > 3) continue;                       /* la mitad de las casillas */
+            x = I2F(gx) + (int)((hv >> 3) & 0x1FFF);         /* un punto al azar dentro de la casilla */
+            z = I2F(gz) + (int)((hv >> 16) & 0x1FFF);
+            dx = x - gpx;  dz = z - gpz;
+            d2 = (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
+            if (d2 > GRASS_R * GRASS_R) continue;
+            if (mulf32(dx, camFX) + mulf32(dz, camFZ) < -I2F(1)) continue;   /* detras de ti */
+            li = ((F2I(x) + 2) >> 2) + GRID_OFF;  lj = ((F2I(z) + 2) >> 2) + GRID_OFF;
+            if (li < 0 || lj < 0 || li >= GRID_N || lj >= GRID_N) continue;
+            c = latC[lj * GRID_N + li];
+            cr = c & 31;  cg = (c >> 5) & 31;  cb = (c >> 10) & 31;
+            if (cg < cr + 8 || cg < cb + 8) continue;          /* solo sobre pasto (no tierra, arena ni piedra) */
+            if (padCellColor(F2I(x) & ~3, F2I(z) & ~3, &k, &k, &k) >= 0) continue;   /* ni en parcelas */
+            if (abs(x - HOUSE_X) < HOUSE_HX + I2F(1) && abs(z - HOUSE_Z) < HOUSE_HZ + I2F(1)) continue;   /* ni en la casa */
+            if (abs(x - MKT_X) < I2F(4) && abs(z - MKT_Z) < I2F(4)) continue;                            /* ni en el mercado */
+            gy = terrainY(x, z);
+            sc = 4096 - clampi((d2 - (GRASS_R - 3) * (GRASS_R - 3)) * 4096 / (GRASS_R * GRASS_R - (GRASS_R - 3) * (GRASS_R - 3)), 0, 4096);
+            if (sc < 400) continue;
+            fogFor(x, z);
+            flower = ((hv >> 30) == 0);                        /* 1 de cada 4 matas lleva flor */
+            glPushMatrix();
+            glTranslatef32(x, gy, z);
+            glRotateYi((hv >> 7) & 0x7FFF);
+            glScalef32(sc, sc, sc);
+            glBegin(GL_TRIANGLES);
+            setColor(cr - 3, cg - 4, cb - 2);                   /* hojas un poco mas oscuras que el suelo */
+            glVertex3v16(floattov16(-0.18), 0, 0); glVertex3v16(floattov16(0.02), 0, floattov16(0.05)); glVertex3v16(floattov16(-0.22), floattov16(0.42), floattov16(0.06));
+            setColor(cr - 1, cg - 1, cb - 1);
+            glVertex3v16(floattov16(-0.07), 0, 0); glVertex3v16(floattov16(0.09), 0, 0); glVertex3v16(floattov16(0.03), floattov16(0.55), floattov16(-0.04));
+            setColor(cr - 4, cg - 5, cb - 3);
+            glVertex3v16(floattov16(0.03), 0, floattov16(-0.04)); glVertex3v16(floattov16(0.2), 0, 0); glVertex3v16(floattov16(0.26), floattov16(0.38), floattov16(-0.02));
+            glEnd();
+            if (flower) {
+                static const unsigned char fc[4][3] = { { 31, 31, 28 }, { 31, 24, 6 }, { 29, 14, 22 }, { 22, 20, 31 } };
+                const unsigned char *f = fc[(hv >> 5) & 3];
+                const v16 w = floattov16(0.1), y = floattov16(0.55), cx = floattov16(0.03);
+                glBegin(GL_QUADS);                             /* dos rombos cruzados: se ven desde cualquier lado */
+                setColor(f[0], f[1], f[2]);
+                glVertex3v16(cx - w, y, 0); glVertex3v16(cx, y - w, 0); glVertex3v16(cx + w, y, 0); glVertex3v16(cx, y + w, 0);
+                setColor(f[0] - 3, f[1] - 3, f[2] - 3);
+                glVertex3v16(cx, y, -w); glVertex3v16(cx, y - w, 0); glVertex3v16(cx, y, w); glVertex3v16(cx, y + w, 0);
+                glEnd();
+            }
+            glPopMatrix(1);
+            grassDrawn++;
+        }
+    }
+}
+
 static void drawTerrain(void)
 {
     int ci = (gpx >> 14) + GRID_OFF;
     int cj = (gpz >> 14) + GRID_OFF;
     int i0 = ci - 8, j0 = cj - 8;
-    int a, b;
+    int a, b, curTex = -1;
     f32 ox = 0, oy = 0, oz = 0;
 
     /* color de cada punto de la ventana, con niebla */
@@ -4333,9 +4562,11 @@ static void drawTerrain(void)
             c10 = winC[b * 17 + a + 1];
             c01 = winC[(b + 1) * 17 + a];
             c11 = winC[(b + 1) * 17 + a + 1];
+            int isPad = 0;
             {
                 int pr, pg, pb;
                 if (padCellColor((i - GRID_OFF) * CELL, (j - GRID_OFF) * CELL, &pr, &pg, &pb) >= 0) {
+                    isPad = 1;
                     f32 dx = wx + I2F(2) - gpx, dz = wz + I2F(2) - gpz;
                     int d2 = (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
                     int k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
@@ -4348,17 +4579,26 @@ static void drawTerrain(void)
             glTranslatef32(wx - ox, base - oy, wz - oz);
             ox = wx;  oy = base;  oz = wz;
 
+            {                                            /* v41: textura de la celda (solo se cambia si es otra) */
+                /* solo cerca: la DS no tiene mipmaps y a lo lejos la textura "chispea" */
+                f32 tdx = wx + I2F(2) - gpx, tdz = wz + I2F(2) - gpz;
+                int td2 = (mulf32(tdx, tdx) + mulf32(tdz, tdz)) >> 12;
+                int tt = (td2 > GT_NEAR * GT_NEAR) ? -1 : isPad ? GT_DIRT : groundTexFor(latC[j * GRID_N + i]);   /* parcelas: tierra */
+                if (tt != curTex) { glBindTexture(0, tt < 0 ? 0 : groundTex[tt]); curTex = tt; }
+            }
             glBegin(GL_TRIANGLES);
-            glColor(c00); glVertex3v16(0, (v16)d00, 0);
-            glColor(c10); glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
-            glColor(c01); glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
+            /* la textura se repite cada 2 unidades: 64 pixeles por celda de 4 */
+            glColor(c00); glTexCoord2t16(0, 0);                                 glVertex3v16(0, (v16)d00, 0);
+            glColor(c10); glTexCoord2t16(inttot16(64), 0);                      glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
+            glColor(c01); glTexCoord2t16(0, inttot16(64));                      glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
 
-            glColor(c11); glVertex3v16(floattov16(4.0) - 1, (v16)d11, floattov16(4.0) - 1);
-            glColor(c01); glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
-            glColor(c10); glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
+            glColor(c11); glTexCoord2t16(inttot16(64), inttot16(64));           glVertex3v16(floattov16(4.0) - 1, (v16)d11, floattov16(4.0) - 1);
+            glColor(c01); glTexCoord2t16(0, inttot16(64));                      glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
+            glColor(c10); glTexCoord2t16(inttot16(64), 0);                      glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
             glEnd();
         }
     }
+    glBindTexture(0, 0);                                 /* lo demas va sin textura */
     glPopMatrix(1);
 }
 
@@ -4498,6 +4738,50 @@ static void drawHouse(void)
 }
 
 /* Marco de salida al Dry Reef: dos postes y un travesano que cruzan todo el paso */
+/* v40: faroles del camino. De noche la luz brilla (sin sombra de noche) */
+static void drawLamps(void)
+{
+    int i, savedLight = lightK, lit = (skyT < 20);
+    for (i = 0; i < NUM_LAMPS; i++) {
+        f32 x = I2F(lampX[i]), z = I2F(lampZ[i]);
+        if (culled(x, z, 2)) continue;
+        fogFor(x, z);
+        glPushMatrix();
+        glTranslatef32(x, terrainY(x, z), z);
+        drawBox(floattov16(0.1), floattov16(2.2), floattov16(0.1), 9, 6, 3);          /* poste de madera */
+        glTranslatef32(0, floattof32(2.2), 0);
+        drawBox(floattov16(0.2), floattov16(0.08), floattov16(0.2), 7, 5, 3);         /* base del farol */
+        glTranslatef32(0, floattof32(0.08), 0);
+        if (lit) lightK = 32;
+        drawBox(floattov16(0.16), floattov16(0.32), floattov16(0.16), lit ? 31 : 24, lit ? 29 : 24, lit ? 16 : 20);
+        lightK = savedLight;
+        glTranslatef32(0, floattof32(0.3), 0);
+        drawBox(floattov16(0.22), floattov16(0.06), floattov16(0.22), 7, 5, 3);       /* tapa */
+        glPopMatrix(1);
+    }
+    if (!lit) return;
+    /* de noche: un charco de luz calida en el suelo bajo cada farol (translucido) */
+    lightK = 32;
+    glPolyFmt(POLY_ALPHA(7) | POLY_CULL_NONE | POLY_ID(6));
+    for (i = 0; i < NUM_LAMPS; i++) {
+        f32 x = I2F(lampX[i]), z = I2F(lampZ[i]);
+        const v16 r = floattov16(2.2), r2 = floattov16(1.55);
+        v16 y = (v16)(SHADOW_LIFT + 40);
+        if (culled(x, z, 3)) continue;
+        fogFor(x, z);
+        glPushMatrix();
+        glTranslatef32(x, terrainY(x, z), z);
+        glBegin(GL_QUADS);                                /* octagono (dos cuadros cruzados) */
+        setColor(31, 26, 12);
+        glVertex3v16(-r, y, 0); glVertex3v16(-r2, y, -r2); glVertex3v16(r2, y, -r2); glVertex3v16(r, y, 0);
+        glVertex3v16(-r, y, 0); glVertex3v16(-r2, y, r2);  glVertex3v16(r2, y, r2);  glVertex3v16(r, y, 0);
+        glEnd();
+        glPopMatrix(1);
+    }
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+    lightK = savedLight;
+}
+
 static void drawGate(void)
 {
     f32 gz = I2F(RANCH_Z0 - 1);
@@ -4622,7 +4906,25 @@ static void drawCorral(int i)
         glPopMatrix(1);
     }
 
-    glPolyFmt(POLY_ALPHA(9) | POLY_CULL_NONE | POLY_ID(2));
+    {                                                    /* v40: bordes de neon arriba y abajo (se ven de lejos) */
+        const v16 e = (v16)I2F(h), t = floattov16(0.12), lo = floattov16(0.05);
+        int k;
+        glPushMatrix();
+        glTranslatef32(I2F(cx), 0, I2F(cz));
+        glBegin(GL_QUADS);
+        for (k = 0; k < 2; k++) {
+            v16 y0 = k ? (v16)(top - t) : lo, y1 = k ? top : (v16)(lo + t);
+            setColor(12, 30, 31);
+            glVertex3v16(-e, y0, -e); glVertex3v16(e, y0, -e); glVertex3v16(e, y1, -e); glVertex3v16(-e, y1, -e);
+            glVertex3v16(-e, y0, e);  glVertex3v16(e, y0, e);  glVertex3v16(e, y1, e);  glVertex3v16(-e, y1, e);
+            setColor(10, 26, 28);
+            glVertex3v16(-e, y0, -e); glVertex3v16(-e, y0, e); glVertex3v16(-e, y1, e); glVertex3v16(-e, y1, -e);
+            glVertex3v16(e, y0, -e);  glVertex3v16(e, y0, e);  glVertex3v16(e, y1, e);  glVertex3v16(e, y1, -e);
+        }
+        glEnd();
+        glPopMatrix(1);
+    }
+    glPolyFmt(POLY_ALPHA(12) | POLY_CULL_NONE | POLY_ID(2));
     drawBarrierSide(cx, cz - h, 1, top, 0);
     drawBarrierSide(cx, cz + h, 1, top, 0);
     drawBarrierSide(cx - h, cz, 0, top, 0);
@@ -5406,7 +5708,7 @@ static void initSky(void)
     skyDecode(SKY_DAY_RLE, (int)sizeof(SKY_DAY_RLE));
     glBindTexture(0, skyTex[0]);
     glTexImage2D(0, 0, GL_RGB256, TEXTURE_SIZE_512, TEXTURE_SIZE_64, 0, TEXGEN_TEXCOORD, skyBuf);
-    glColorTableEXT(0, 0, 256, 0, 0, SKY_DAY_PAL);
+    glColorTableEXT(0, 0, 256, 0, 0, SKY_DAY_PAL);       /* v40: el cielo turquesa original (a Emi le gusta asi) */
 
     skyDecode(SKY_NIGHT_RLE, (int)sizeof(SKY_NIGHT_RLE));
     glBindTexture(0, skyTex[1]);
@@ -5558,6 +5860,129 @@ static void drawSky(int yaw, int pitch)
 /* Dibuja todo un cuadro en 3D (primera persona) */
 static void drawRemotePlayers(void);
 
+/* ------------------------------------------------------------------ */
+/* Presupuesto de poligonos (v37)                                      */
+/* ------------------------------------------------------------------ */
+/* La DS dibuja como mucho 2048 poligonos y 6144 vertices por cuadro; lo que pase de ahi
+ * simplemente no aparece. Con 48 slimes en el rancho eso se puede pasar, asi que antes de
+ * dibujar slimes y objetos se mira cuanto gasto ya el resto (el contador de la propia DS)
+ * y se reparte lo que queda: los mas cercanos con todo el detalle, los lejanos mas simples. */
+#define POLY_LIMIT   2040
+#define VERT_LIMIT   5900                   /* margen: al recortar en el borde de la pantalla salen vertices extra */
+#define VIEW_P       192                    /* aspiradora y mira (se dibujan despues; miden 185 y 740) */
+#define VIEW_V       768
+
+#ifndef GPU_COUNT_STUB
+/* Poligonos y vertices que ya tiene la DS en este cuadro (registro RAM_COUNT, 0x4000604) */
+static void gpuCount(int *p, int *v)
+{
+    u32 c;
+    while (GFX_STATUS & BIT(27)) ;              /* que termine de procesar lo ya enviado */
+    c = *(vu32 *)0x04000604;
+    *p = c & 0xFFF;
+    *v = (c >> 16) & 0x1FFF;
+}
+#endif
+
+/* Costo de un slime segun su detalle (poligonos y vertices; medido, ver pruebas) */
+static const unsigned char bodyP[3] = { 27, 21, 14 }, bodyV[3] = { 72, 58, 40 };
+static const unsigned char accP[NUM_TYPES] = { 0, 5, 8, 12, 6, 19, 0 },
+                           accV[NUM_TYPES] = { 0, 15, 24, 36, 18, 72, 0 };
+static void slimeCost(int type, int lod, int *p, int *v)
+{
+    int ta = partA(type), tb = partB(type);
+    *p = bodyP[lod];  *v = bodyV[lod];
+    if (lod == LOD_TINY) return;
+    *p += accP[ta];  *v += accV[ta];
+    if (tb != ta) { *p += accP[tb];  *v += accV[tb]; }
+    if (hasPart(type, T_HADA)) { *p += 8;  *v += 24; }      /* alas */
+}
+/* Costo de un objeto: su forma, mas la sombra si va completo */
+static const unsigned char foodP[NUM_FOODS] = { 10, 10, 25, 10, 10, 10, 10, 5, 25 },
+                           foodV[NUM_FOODS] = { 40, 40, 100, 40, 40, 40, 40, 20, 100 };
+static void itemCost(int kind, int lod, int *p, int *v)
+{
+    if (IS_PLORT(kind)) { *p = 8;  *v = 24; }
+    else { *p = foodP[kind - ITEM_FOOD0];  *v = foodV[kind - ITEM_FOOD0]; }
+    if (lod == LOD_FULL) { *p += 1;  *v += 4; }
+}
+
+static unsigned char slimeLod[MAX_SLIMES], itemLod[MAX_ITEMS];
+static int planDrop = 0;                    /* cuantos se quedaron sin dibujar en el ultimo cuadro (pruebas) */
+
+static void planDetail(int vac)
+{
+    static short ent[MAX_SLIMES + MAX_ITEMS];   /* >= 0 slime, < 0 objeto (~indice) */
+    static int dist[MAX_SLIMES + MAX_ITEMS];
+    static unsigned char want[MAX_SLIMES + MAX_ITEMS];
+    int n = 0, i, j, usedP, usedV, bp, bv, p, v, p2, v2;
+
+    for (i = 0; i < MAX_SLIMES; i++) slimeLod[i] = LOD_SKIP;
+    for (i = 0; i < MAX_ITEMS; i++)  itemLod[i]  = LOD_SKIP;
+    planDrop = 0;
+
+    /* lo que se ve: con su distancia (en cuartos de metro, al cuadrado) */
+    for (i = 0; i < MAX_SLIMES + MAX_ITEMS; i++) {
+        f32 x, z;
+        int dx, dz, w;
+        if (i < MAX_SLIMES) {
+            const Slime *s = &slimes[i];
+            if (!s->active || i == heldLargo || culled(s->x, s->z, 2)) continue;
+            x = s->x;  z = s->z;
+            fogFor(x, z);
+            w = (fogK > 4) ? LOD_LOW : LOD_FULL;           /* ya en la niebla: menos detalle (como antes) */
+        } else {
+            const Item *it = &items[i - MAX_SLIMES];
+            if (!it->active || culled(it->x, it->z, 1)) continue;
+            x = it->x;  z = it->z;
+            w = LOD_FULL;
+        }
+        dx = (x - gpx) >> 10;  dz = (z - gpz) >> 10;
+        /* de cerca a lejos (insercion: son pocos) */
+        for (j = n; j > 0 && dist[j - 1] > dx * dx + dz * dz; j--) {
+            ent[j] = ent[j - 1];  dist[j] = dist[j - 1];  want[j] = want[j - 1];
+        }
+        ent[j] = (short)(i < MAX_SLIMES ? i : ~(i - MAX_SLIMES));
+        dist[j] = dx * dx + dz * dz;
+        want[j] = (unsigned char)w;
+        n++;
+    }
+    if (n == 0) return;
+
+    gpuCount(&usedP, &usedV);
+    bp = POLY_LIMIT - usedP - (vac >= 0 ? VIEW_P : 0);
+    bv = VERT_LIMIT - usedV - (vac >= 0 ? VIEW_V : 0);
+    if (vac >= 0 && heldLargo >= 0 && slimes[heldLargo].active) {     /* el largo de la boquilla */
+        slimeCost(slimes[heldLargo].type, LOD_FULL, &p, &v);
+        bp -= p;  bv -= v;
+    }
+
+    /* 1) todos los que quepan, al minimo (de cerca a lejos) */
+    for (i = 0; i < n; i++) {
+        int e = ent[i];
+        if (e >= 0) slimeCost(slimes[e].type, LOD_TINY, &p, &v);
+        else        itemCost(items[~e].kind, LOD_LOW, &p, &v);
+        if (p > bp || v > bv) { planDrop = n - i; n = i; break; }
+        bp -= p;  bv -= v;
+        if (e >= 0) slimeLod[e] = LOD_TINY; else itemLod[~e] = LOD_LOW;
+    }
+    /* 2) con lo que sobra, se mejoran los cercanos */
+    for (i = 0; i < n; i++) {
+        int e = ent[i], l;
+        if (e >= 0) {
+            slimeCost(slimes[e].type, LOD_TINY, &p, &v);
+            for (l = want[i]; l < LOD_TINY; l++) {
+                slimeCost(slimes[e].type, l, &p2, &v2);
+                if (p2 - p <= bp && v2 - v <= bv) { bp -= p2 - p;  bv -= v2 - v;  slimeLod[e] = (unsigned char)l;  break; }
+            }
+        } else {
+            itemCost(items[~e].kind, LOD_LOW, &p, &v);
+            itemCost(items[~e].kind, LOD_FULL, &p2, &v2);
+            if (p2 - p <= bp && v2 - v <= bv) { bp -= p2 - p;  bv -= v2 - v;  itemLod[~e] = LOD_FULL; }
+        }
+    }
+}
+
 static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 {
     int i;
@@ -5571,6 +5996,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     glTranslatef32(-px, -(EYE_H + py), -pz);
 
     drawTerrain();
+    drawGrass();
 
     for (i = 0; i < numObjs; i++) {
         if (culled(objs[i].x, objs[i].z, 2)) continue;
@@ -5591,10 +6017,13 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawMarket();
     drawHouse();
     drawGate();
+    drawLamps();
 
-    for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i]);
-    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i]);   /* el pegado va en la boquilla */
     drawRemotePlayers();
+
+    planDetail(vac);                                       /* cuanto detalle cabe para slimes y objetos */
+    for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i], itemLod[i]);
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i], slimeLod[i]);   /* el pegado va en la boquilla */
 
     /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla (vac = -1: sin ellas, en el menu de inicio) */
     fogK = 0;
@@ -5690,22 +6119,33 @@ static void drawRemotePlayers(void)
 /* ------------------------------------------------------------------ */
 
 #define SAVE_MAGIC    0x53524453u           /* 'SRDS' */
-#define SAVE_VERSION  2
+#define SAVE_VERSION  3                     /* v37: 60 slimes y 64 objetos (antes 24 y 40, version 2) */
 #define SAVE_PATH     "slimeranch.sav"
 #define SAVE_TMP      "slimeranch.tmp"
 
 /* Todo lo que cambia en una partida. Tambien sirve como "foto" del mundo para el multijugador. */
-typedef struct {
-    int money, dayClock, energy;
-    int price[NUM_TYPES];
-    int plotType[NUM_PLOTS];
-    int plotUp[NUM_PLOTS];
-    int siloAmt[NUM_PLOTS][SILO_KINDS];
-    Plant gardens[NUM_SPOTS];
+#define SAVE_COMMON                         \
+    int money, dayClock, energy;            \
+    int price[NUM_TYPES];                   \
+    int plotType[NUM_PLOTS];                \
+    int plotUp[NUM_PLOTS];                  \
+    int siloAmt[NUM_PLOTS][SILO_KINDS];     \
+    Plant gardens[NUM_SPOTS];               \
     Slot slots[NUM_SLOTS];
+typedef struct {
+    SAVE_COMMON
     Slime slimes[MAX_SLIMES];
     Item items[MAX_ITEMS];
 } SaveBlob;
+
+/* Guardado de antes de v37 (version 2): lo mismo pero con 24 slimes y 40 objetos. Se sigue pudiendo cargar. */
+#define V2_SLIMES 24
+#define V2_ITEMS  40
+typedef struct {
+    SAVE_COMMON
+    Slime slimes[V2_SLIMES];
+    Item items[V2_ITEMS];
+} SaveBlobV2;
 
 typedef struct { u32 magic, version, size, sum; } SaveHeader;
 
@@ -5986,14 +6426,25 @@ static void applySaveBlob(const SaveBlob *b)
 /* Lee un archivo de guardado; 1 si es valido */
 static int readSaveFile(const char *path, SaveBlob *out)
 {
+    static SaveBlobV2 old;
     SaveHeader h;
     FILE *f = fopen(path, "rb");
     int ok = 0;
     if (!f) return 0;
-    if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == SAVE_MAGIC && h.version == SAVE_VERSION &&
-        h.size == sizeof(SaveBlob) && fread(out, sizeof(SaveBlob), 1, f) == 1 &&
-        blobSum(out, sizeof(SaveBlob)) == h.sum)
-        ok = 1;
+    if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == SAVE_MAGIC) {
+        if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
+            fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
+            ok = 1;
+        else if (h.version == 2 && h.size == sizeof(SaveBlobV2) &&
+                 fread(&old, sizeof(SaveBlobV2), 1, f) == 1 && blobSum(&old, sizeof(SaveBlobV2)) == h.sum) {
+            /* partida de antes: lo comun es igual; los slimes y objetos van a los primeros lugares */
+            memset(out, 0, sizeof(*out));
+            memcpy(out, &old, offsetof(SaveBlobV2, slimes));
+            memcpy(out->slimes, old.slimes, sizeof(old.slimes));
+            memcpy(out->items, old.items, sizeof(old.items));
+            ok = 1;
+        }
+    }
     fclose(f);
     return ok;
 }
@@ -6503,6 +6954,7 @@ static void initEngine(void)
 
     glInit();
     initSky();
+    initGroundTex();
     initPairs();                       /* tabla de los 21 largos */
     sfxInit();
     glEnable(GL_ANTIALIAS | GL_TEXTURE_2D);
@@ -6741,8 +7193,10 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (noteTimer > 0 && --noteTimer == 0) hudDirty = 1;
         if (tick % 30 == 0) {                      /* contador de slimes con hambre: solo si cambia */
             static int lastHungry = -1;
-            int hc = countHungry();
+            static int lastRanch = -1;
+            int hc = countHungry(), nr = countRanch();
             if (hc != lastHungry) { lastHungry = hc; hudDirty = 1; }
+            if (nr != lastRanch) { lastRanch = nr; hudDirty = 1; }
         }
 
         renderScene(px, py, pz, yaw, pitch, vac);
