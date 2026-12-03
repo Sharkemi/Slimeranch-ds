@@ -1,5 +1,14 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 68)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 71)
+ *
+ *  v71: sonido nuevo al volverse largo: sfx_largo.pcm (campanitas que suben con brillo; herramientas/sonidos_v71.py).
+ *
+ *  v70: los slimes se comen los plorts aunque esten llenos (y el plort no les quita el hambre).
+ *  El amalgama saca un tentaculo: atrapa al slime que tiene cerca y lo jala para comerselo;
+ *  y grune (voz grave propia) de vez en cuando.
+ *
+ *  v69: los menus de compra (parcela, mejoras de corral/huerto y taller) se manejan con botones
+ *  como la Slimepedia: Arriba/Abajo elige, A compra, B sale; la camara no se mueve mientras.
  *
  *  v68: HUERTOS en toda la parcela: las verduras son 16 matas en 4 surcos y las frutas un arbol
  *  grande con 16 frutas en la copa (se cosecha la pieza de enfrente; con Tierra nutritiva cada una
@@ -125,14 +134,15 @@ typedef int f32;
 #define F2I(v) ((v) >> 12)
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
-#define RANCH_MAX     64                    /* slimes que caben en el rancho (v37: 48; v60: 64, para que La Canada tambien tenga) */
+#define RANCH_MAX     80                    /* slimes que caben en el rancho (v37: 48; v60: 64; v76: 80 = 10 de cada tipo) */
+#define OLD_MAX_SLIMES 76                   /* v76: los guardados de v60-v75 traian 64 + 8 + 4 lugares */
 #define SAVE_SLIMES1  60                    /* v60: los guardados de antes traian 48 + 8 + 4 lugares */
 #define MAX_WILD      8                     /* slimes silvestres a la vez (siempre tienen su lugar) */
 #define MAX_SLIMES    (RANCH_MAX + MAX_WILD + 4)   /* +4 de margen: los que sueltas fuera del rancho */
 #define MAX_ITEMS     64                    /* comida y plorts sueltos en el mundo */
 #define MAX_HENS      5                     /* gallinas silvestres a la vez */
 #define MAX_OBJS      340                   /* arboles y rocas cargados */
-#define NUM_PLOTS     11                    /* parcelas del rancho: 8 de siempre + 3 de La Canada (v49) */
+#define NUM_PLOTS     15                    /* parcelas del rancho: 8 de siempre + 3 de La Canada (v49) + 4 de El Mirador (v72) */
 #define BASE_PLOTS    8                     /* las que hay desde el principio */
 #define SPOTS_PER     1                     /* un huerto = una sola planta */
 #define NUM_SPOTS     (NUM_PLOTS * SPOTS_PER)
@@ -140,8 +150,13 @@ typedef int f32;
 #define MAX_PLANTS    (NUM_SPOTS + 20)
 #define NUM_SLOTS     4
 #define STACK_MAX     (20 + upLevel[PU_PACK] * 10)     /* v56: la mochila crece con las mejoras */
-#define NUM_TYPES     7                     /* tipos de slime (y de plort) */
+#define NUM_TYPES     8                     /* tipos de slime (y de plort) */
 #define T_HADA        6                     /* slime nocturno: se desvanece de dia */
+#define T_AGUA        7                     /* v76: Slime de Agua: no come, filtra agua y suelta plorts solo */
+#define AGUA_PLORT_T  (4 * 3600)            /* v76: un plort cada 4 horas del juego (4 min) mientras este mojado */
+#define AGUA_HOME_R   I2F(40)               /* v76: busca su estanque o su poza hasta esta distancia */
+#define AGUA_ALPHA    22                    /* v77: que tan transparente es el Slime de Agua (31 = nada) */
+#define POND_IN       4                     /* v76: el agua del estanque mide 8 x 8 */
 #define HADA_DAY_T    10                    /* skyT desde el que cuenta como de dia */
 #define HADA_FADE     1800                  /* 30 s a la luz del dia y se desvanece */
 #define NUM_FOODS     9                     /* comidas distintas: frutas, verduras y carnes */
@@ -224,6 +239,33 @@ static const unsigned char foodCol[NUM_FOODS][3] = {
 #define CAN_SIGN_X    I2F(51)               /* el letrero, dentro del rancho junto al porton */
 #define CAN_SIGN_Z    I2F(61)
 #define EXP_CANADA    1                     /* bits de expOpen */
+/* v72: la salida de La Canada al Denso Verde (al este, cerrada hasta comprar La Canada) */
+#define CEX_Z0        76
+#define CEX_Z1        84
+#define CEX_X1        132                   /* hasta donde llega el pasillo entre las montanas */
+/* v72: EL MIRADOR. Una ampliacion al oeste, entre el rancho y el mar: 4 parcelas y una loma alta
+ * con un mirador de madera. Desde arriba se ve todo el mapa. Tiene su salida a La Playa. */
+#define MIR_X0        (-98)
+#define MIR_X1        (-68)
+#define MIR_Z0        50
+#define MIR_Z1        112
+#define MIR_GZ0       64                    /* el paso desde el rancho: de z 64 a 72, de x -68 a -50 */
+#define MIR_GZ1       72
+#define MEX_Z0        64                    /* la salida a La Playa (en linea con el paso) */
+#define MEX_Z1        72
+#define MEX_X0        (-112)                /* hasta donde llega el pasillo hacia la arena */
+#define MIR_PRICE     5000
+#define MIR_SIGN_X    I2F(-49)              /* el letrero, dentro del rancho junto al porton */
+#define MIR_SIGN_Z    I2F(61)
+#define MIR_HILL_H    6                     /* la loma: arriba plana, con una rampa al este */
+#define MIR_HILL_Z0   96
+#define MIR_HILL_Z1   108
+#define MIR_TOP_X1    (-88)                 /* la parte plana va de x -101 a -88 */
+#define MIR_RAMP_X1   (-68)                 /* la rampa baja hasta x -68 */
+#define MIR_LOOK_X    (-95)                 /* el mirador de madera */
+#define MIR_LOOK_Z    102
+#define EXP_MIRADOR   2
+#define EXP_ALL       (EXP_CANADA | EXP_MIRADOR)
 static int expOpen = 0;                     /* ampliaciones compradas (se guarda) */
 #define TERRACE_H     I2F(4)                /* altura de la terraza sobre el pasto */
 #define GATE_HALF     7                     /* ancho del paso entre las montanas */
@@ -232,8 +274,8 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define FENCE_H       floattof32(1.15)      /* lo bajo que vuela algo para chocar con ella */
 
 /* Rancho: mercado, casa y parcelas */
-#define MKT_X         I2F(42)
-#define MKT_Z         I2F(102)
+#define MKT_X         I2F(28)                /* v73: junto a la casa (a su derecha), mirando hacia la subida */
+#define MKT_Z         I2F(103)
 #define MKT_R         floattof32(0.8)               /* v43b: el mercado es mas chico (a la altura de la boquilla) */
 #define HOUSE_X       I2F(15)
 #define HOUSE_Z       I2F(106)               /* v48: mas atras, lejos del borde de la subida */
@@ -248,7 +290,22 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define TPOD_Z        TALLER_Z
 #define RES_MAX       999
 #define TALLER_MID  (NUM_PLOTS * 2)                        /* su boquilla compite por el modelo completo como las maquinas */
-#define SELL_X        (MKT_X - floattof32(0.6))   /* anillo verde de venta, cara oeste: mira hacia la casa */
+#define SELL_X        MKT_X                       /* anillo verde de venta: v73 en la cara de enfrente (hacia la subida) */
+#define SELL_Z        (MKT_Z - floattof32(0.6))
+#define MKT_ROT       ANG(270)                    /* v73: el modelo mira hacia -x; se gira para que mire hacia -z */
+/* v73: la subida a la casa: camino de piedra, pasto con flores y un pozo */
+#define PATH_X        0                           /* el camino de tierra que sube a la casa (x = 0) */
+#define WELL_X        I2F(38)                     /* v75: arriba, entre las cajas y el arbol (Emi: en la rampa se veia raro) */
+#define WELL_Z        I2F(112)
+#define WELL_R        floattof32(1.25)
+/* v74: decoracion de la parte alta, a la derecha del mercado. Es provisional: ese lado se guarda
+ * para el lugar de intercambios (con los rancheros), y entonces se acomoda o se quita. */
+#define DECO_TREE_X   46                          /* arbol de sombra */
+#define DECO_TREE_Z   114
+#define BENCH_X       I2F(45)                     /* banca bajo el arbol, mirando hacia la subida */
+#define BENCH_Z       I2F(110)
+#define CRATE_X       I2F(32)                     /* cajas y barril junto al mercado */
+#define CRATE_Z       I2F(105)
 #define SELL_R        floattof32(0.95)
 #define SELL_Y0       floattof32(0.35)
 #define SELL_Y1       floattof32(1.9)
@@ -263,7 +320,8 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define PLOT_GARDEN   2
 #define PLOT_SILO     3
 #define PLOT_COOP     4
-#define NUM_BUILDS    4
+#define PLOT_POND     5                     /* v76: estanque (para los Slimes de Agua) */
+#define NUM_BUILDS    5
 #define START_MONEY   250
 
 /* Cultivos */
@@ -274,6 +332,12 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define GTREE_SC      floattof32(1.8)       /* v68: el arbol del huerto, tan grande como los de afuera */
 #define GROW_PLOT     1200                  /* cuadros que tarda en crecer una parcela */
 #define BERRY_MAX     3
+/* v75: la fruta silvestre cuelga de los arboles en las zonas que tienen (Llanuras, Denso Verde y palmeras de La Playa).
+ * En la Cantera y Las Ruinas no hay arboles: ahi sigue en arbustos. Una planta "de arbol" tiene plot = PLANT_TREE. */
+#define PLANT_TREE    (-2)
+#define TREE_FRUITS   6
+#define TREE_VAR      0x880                 /* arbol redondo (tipo 2) de tamano medio */
+#define FRUIT_MAX(p)  ((p)->plot == PLANT_TREE ? TREE_FRUITS : BERRY_MAX)
 #define BERRY_REGROW  600
 #define WILD_REGROW   2400
 #define HARV_R        I2F(4)                /* alcance para cosechar */
@@ -572,8 +636,8 @@ static int   chunkCX = 9999, chunkCZ = 9999;
 
 /* Dinero y mercado */
 static int   money = START_MONEY;
-static const int basePrice[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40 };   /* v60: Fresa 10 -> 14 */
-static int   price[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40 };
+static const int basePrice[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40, 30 };   /* v76: Agua 30 */   /* v60: Fresa 10 -> 14 */
+static int   price[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40, 30 };
 static int   soldToday[NUM_TYPES];          /* v50: plorts vendidos hoy (bajan el precio de manana) */
 static int   lastSale = 0, lastSaleType = 0, saleMsgTimer = 0, saleFlash = 0;
 
@@ -587,14 +651,14 @@ static const char *zoneName[6] = { "Llanuras Slime", "Rancho", "Denso Verde", "C
 static int zone = 0;
 
 static const char *itemName[NUM_ITEMS] = {
-    "Slime Fresa", "Slime Arandano", "Slime Ambar", "Slime Lava", "Slime Limon", "Slime Antiguo", "Slime Hada",
+    "Slime Fresa", "Slime Arandano", "Slime Ambar", "Slime Lava", "Slime Limon", "Slime Antiguo", "Slime Hada", "Slime Agua",
     "Baya", "Raiz", "Gallina", "Mora", "Naranja", "Luna", "Calabaza", "Pepino", "Gallo",
-    "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo", "Plort Hada",
+    "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo", "Plort Hada", "Plort Agua",
     "Piedra de color", "Resina", "Cristal", "Concha", "Coral", "Pieza antigua", "Agua"
 };
 static const unsigned char stoneCols[4][3] = { { 22, 10, 30 }, { 8, 26, 30 }, { 31, 26, 6 }, { 31, 9, 14 } };
 static const char *resShort[NUM_RES] = { "Piedra", "Resina", "Crist.", "Concha", "Coral", "Pieza" };
-static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig", "Hada" };
+static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig", "Hada", "Agua" };
 static const char *foodShort[NUM_FOODS] = { "Baya", "Raiz", "Gall", "Mora", "Nara", "Luna", "Cala", "Pepi", "Gallo" };
 
 static const int slimeCol[NUM_TYPES][3] = {
@@ -604,14 +668,15 @@ static const int slimeCol[NUM_TYPES][3] = {
     { 24,  3,  2 },   /* Lava */
     { 24, 30,  4 },   /* Limon */
     { 14, 10, 20 },   /* Antiguo */
-    { 23, 21, 31 }    /* Hada (brilla de noche) */
+    { 23, 21, 31 },   /* Hada (brilla de noche) */
+    {  9, 26, 30 }    /* v76: Agua (celeste) */
 };
 
 /* Dieta: cada slime come UNA categoria (fruta, verdura o carne); la Fresa (-1) come de todo.
  * Su comida FAVORITA es un item concreto: da 2 plorts; cualquier otra de su categoria da 1. */
-static const signed char slimeCat[NUM_TYPES] = { -1, FC_FRUIT, FC_VEG, FC_MEAT, FC_VEG, FC_FRUIT, FC_FRUIT };
-static const signed char slimeFav[NUM_TYPES] = { -1, F_MORA, F_CALABAZA, F_PAVO, F_PEPINO, F_NARANJA, F_LUNA };
-static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 };   /* Lava, Limon y Antiguo saltan alto (x2); la Hada vuela (x1.7 y cae despacio) */   /* comida favorita (da 2 plorts) */
+static const signed char slimeCat[NUM_TYPES] = { -1, FC_FRUIT, FC_VEG, FC_MEAT, FC_VEG, FC_FRUIT, FC_FRUIT, -2 };   /* v76: -2 = no come nada (Agua) */
+static const signed char slimeFav[NUM_TYPES] = { -1, F_MORA, F_CALABAZA, F_PAVO, F_PEPINO, F_NARANJA, F_LUNA, -1 };
+static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963, 3277 };   /* v76: el Agua da saltitos */   /* Lava, Limon y Antiguo saltan alto (x2); la Hada vuela (x1.7 y cae despacio) */   /* comida favorita (da 2 plorts) */
 
 /* ---- Slimes LARGOS (mezcla de dos tipos) ----
  * Un largo se guarda en el mismo campo "type" del slime: 0..6 son los tipos puros y
@@ -682,9 +747,11 @@ static const char *typeShort(int t) { return itemName[ITEM_SLIME0 + t] + 6; }
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
 /* Parcelas como en el mapa del rancho: 2 a la derecha y 4 (2x2) a la izquierda en el pasto, y 2 en la terraza del fondo junto a la casa */
 /* (centros = 2 mod 4 para que cada parcela cubra celdas completas del terreno y no se pelee con el suelo) */
-static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30, 82, 82, 98 };   /* las 3 ultimas: La Canada */
-static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98, 58, 78, 70 };
-#define PLOT_LOCKED(i)  ((i) >= BASE_PLOTS && !(expOpen & EXP_CANADA))
+static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30, 82, 82, 98, -90, -76, -90, -76 };   /* 8..10: La Canada, 11..14: El Mirador */
+static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98, 58, 78, 70, 57, 57, 79, 79 };
+#define MIR_PLOT0       11
+#define PLOT_EXP(i)     ((i) < BASE_PLOTS ? 0 : (i) < MIR_PLOT0 ? EXP_CANADA : EXP_MIRADOR)   /* que ampliacion la trae */
+#define PLOT_LOCKED(i)  (PLOT_EXP(i) && !(expOpen & PLOT_EXP(i)))
 static int plotType[NUM_PLOTS];
 
 /* Silo: guarda comida y plorts (9 comidas + 7 plorts) */
@@ -757,14 +824,15 @@ static int menuPlot = -1, menuSel = 0, nearPlot = -1, nearHouse = 0;
 static const char *noteText = "";
 static int noteTimer = 0;
 
-static const char *plotName[5] = { "Libre", "Corral", "Huerto", "Silo", "Gallinero" };
-static const char *buildName[NUM_BUILDS] = { "Corral", "Huerto", "Silo", "Gallinero" };
-static const int   buildCost[NUM_BUILDS] = { 250, 200, 150, 300 };
+static const char *plotName[NUM_BUILDS + 1] = { "Libre", "Corral", "Huerto", "Silo", "Gallinero", "Estanque" };
+static const char *buildName[NUM_BUILDS] = { "Corral", "Huerto", "Silo", "Gallinero", "Estanque" };
+static const int   buildCost[NUM_BUILDS] = { 250, 200, 150, 300, 300 };
 static const char *buildDesc[NUM_BUILDS] = {
     "Barrera: solo frena slimes.",
     "Dispara comida al tubo.",
     "Guarda comida y plorts.",
-    "Gallina + gallo: crian mas."
+    "Gallina + gallo: crian mas.",
+    "Hogar de los Slimes de Agua."
 };
 
 /* Hexagono unitario para la base del slime */
@@ -926,10 +994,24 @@ static int mountRaw(int i, int j, int x, int z)
                 maxi(z - (146 + (vnoise(i, 0, 2, 52) - 2048) * 6 / 4096), -(146 + (vnoise(i, 0, 2, 53) - 2048) * 8 / 4096) - z));
     rr = abs(x - ridgeX(j));
     if (rr < 8 && !(z >= GAP_Z0 && z <= GAP_Z1)) ridge = 10 - rr;
+    if (z >= MIR_Z0 - 3 && z <= MIR_Z1 + 3) ridge = 0;   /* v72: junto a El Mirador el risco lo hace su borde */
     dr = mini(rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3),
               mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3), rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1)));
     if (rectD(x, z, -7, 7, 6, 36) == 0) dr = 0;          /* el camino al rancho */
     if (dr > 0) ring = (dr <= 10) ? dr : maxi(0, 22 - dr);
+    {                                                     /* v72: El Mirador */
+        int dm = mini(rectD(x, z, MIR_X0 - 3, MIR_X1 + 3, MIR_Z0 - 3, MIR_Z1 + 3), rectD(x, z, MIR_X1, RANCH_X0, MIR_GZ0, MIR_GZ1));
+        if (dm == 0 || dr == 0) ring = 0;
+        else if (dm < dr) {
+            if (x < MIR_X0 - 3) {                         /* del lado del mar: un borde bajito, deja la arena libre */
+                int dw = MIR_X0 - 3 - x;
+                ring = (z < MIR_Z0 - 3 || z > MIR_Z1 + 3) ? 0 : (dw <= 5) ? 2 + dw : maxi(0, 7 - (dw - 5) * 2);
+            } else ring = (dm <= 10) ? dm : maxi(0, 22 - dm);
+        }
+    }
+    ring = mini(ring, rectD(x, z, MEX_X0, MIR_X0, MEX_Z0, MEX_Z1) * 2);     /* v72: las salidas: pasillos */
+    ring = mini(ring, rectD(x, z, CAN_X1, CEX_X1, CEX_Z0, CEX_Z1) * 2);
+    if (rectD(x, z, MEX_X0, MIR_X0, MEX_Z0, MEX_Z1) == 0 || rectD(x, z, CAN_X1, CEX_X1, CEX_Z0, CEX_Z1) == 0) ridge = 0;
     return clampi(maxi(edge, maxi(ridge, ring)), 0, 40);
 }
 
@@ -972,6 +1054,10 @@ static int inRanchM(f32 x, f32 z, int m)
         z >= I2F(RANCH_Z0 - m) && z <= I2F(RANCH_Z1 + m)) return 1;
     if (x >= I2F(CAN_X0 - m) && x <= I2F(CAN_X1 + m) &&           /* La Canada cuenta como rancho */
         z >= I2F(CAN_Z0 - m) && z <= I2F(CAN_Z1 + m)) return 1;
+    if (x >= I2F(MIR_X0 - m) && x <= I2F(MIR_X1 + m) &&           /* v72: El Mirador tambien */
+        z >= I2F(MIR_Z0 - m) && z <= I2F(MIR_Z1 + m)) return 1;
+    if (x >= I2F(MIR_X1) && x <= I2F(RANCH_X0) &&                 /* y su paso */
+        z >= I2F(MIR_GZ0 - m) && z <= I2F(MIR_GZ1 + m)) return 1;
     return x >= I2F(RANCH_X1) && x <= I2F(CAN_X0) &&              /* y el paso entre los dos */
            z >= I2F(CAN_GZ0 - m) && z <= I2F(CAN_GZ1 + m);
 }
@@ -1016,7 +1102,9 @@ static int inPassage(f32 x, f32 z)
     }
     return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
            (abs(F2I(x) + 92) < 14 && z > I2F(GAP_Z0 - 2) && z < I2F(GAP_Z1 + 2)) ||     /* v54: el paso a La Playa */
-           (x > I2F(RANCH_X1) && x < I2F(CAN_X0) && z > I2F(CAN_GZ0 - 2) && z < I2F(CAN_GZ1 + 2));   /* paso a La Canada */
+           (x > I2F(RANCH_X1) && x < I2F(CAN_X0) && z > I2F(CAN_GZ0 - 2) && z < I2F(CAN_GZ1 + 2)) ||   /* paso a La Canada */
+           (x > I2F(CAN_X1) && x < I2F(CEX_X1 + 6) && z > I2F(CEX_Z0 - 3) && z < I2F(CEX_Z1 + 3)) ||   /* v72: salida al Denso Verde */
+           (x > I2F(MEX_X0 - 6) && x < I2F(MIR_X0) && z > I2F(MEX_Z0 - 3) && z < I2F(MEX_Z1 + 3));     /* v72: salida a La Playa */
 }
 
 /* Altura dentro del rancho: terraza (TERRACE_H) al sur, pasto (0) al norte */
@@ -1026,6 +1114,13 @@ static f32 ranchH(int x, int z)
     if (x <= -4) fr = clampi((z - 84) * 32 / 4, 0, 32);       /* escalon de una celda: no se sube */
     else         fr = clampi((z - 84) * 32 / 12, 0, 32);      /* escalera: 12 unidades de largo */
     return TERRACE_H * fr / 32;
+}
+/* v72: altura dentro de El Mirador: plano, salvo la loma del sur (arriba plana y una rampa al este) */
+static f32 mirH(int x, int z)
+{
+    if (z < MIR_HILL_Z0 || z > MIR_HILL_Z1 || x >= MIR_RAMP_X1) return 0;
+    if (x <= MIR_TOP_X1) return I2F(MIR_HILL_H);
+    return I2F(MIR_HILL_H) * (MIR_RAMP_X1 - x) / (MIR_RAMP_X1 - MIR_TOP_X1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1205,7 +1300,8 @@ static void initTerrain(void)
                     mulf32(n3 - 2048, floattof32(0.4));
             int dr = rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
             int dcn = mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3), rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1));
-            int w  = clampi((mini(dr, dcn) - 4) * 4096 / 10, 0, 4096);   /* plano dentro y cerca del rancho */
+            int dmr = mini(rectD(x, z, MIR_X0 - 3, MIR_X1 + 3, MIR_Z0 - 3, MIR_Z1 + 3), rectD(x, z, MIR_X1, RANCH_X0, MIR_GZ0, MIR_GZ1));   /* v72 */
+            int w  = clampi((mini(mini(dr, dcn), dmr) - 4) * 4096 / 10, 0, 4096);   /* plano dentro y cerca del rancho */
             int d  = mountDist(x, z);
 
             h = mulf32(h, w);
@@ -1249,6 +1345,10 @@ static void initTerrain(void)
                     if (h < WATER_Y) waterG[j * GRID_N + i] = W_FRESH;
                 }
             }
+            if (dmr == 0 && dr != 0) {                        /* v72: El Mirador (encima de lo que diga la playa) */
+                h = mirH(x, z);
+                waterG[j * GRID_N + i] = W_NONE;
+            }
             if (d > 0) {                                      /* anillo de montanas */
                 /* parabola suave al pie y luego pendiente fija (maximo 5.6 de alto por celda) */
                 f32 m = (d <= 8) ? d * d * 328 : 8 * 8 * 328 + (d - 8) * 5734;
@@ -1285,7 +1385,9 @@ static void initTerrain(void)
             zn = zoneAt(x, z);
             if (zn == Z_RANCH) {
                 int tf = clampi((int)((h * 32) / TERRACE_H), 0, 32);                       /* 0 pasto .. 32 terraza */
+                if (x < RANCH_X0 - 3) tf = (x > MIR_TOP_X1 && z >= MIR_HILL_Z0 && z <= MIR_HILL_Z1 && h > 0) ? 14 : 0;   /* v72: El Mirador: pasto (la rampa, camino de tierra) */
                 r = 6 + (hv & 3);   g = 20 + ((hv >> 2) & 3);  b = 6 + ((hv >> 5) & 3);   /* pasto del rancho */
+                if (x > -4 && z >= 84 && z <= 92) tf = 0;                                  /* v73: la subida con pasto */
                 r += ((19 + (hv & 1) - r) * tf) >> 5;  g += ((17 - g) * tf) >> 5;  b += ((12 - b) * tf) >> 5;   /* terraza de tierra */
             } else if (zn == Z_BEACH) {                                                   /* v54: arena clara de playa */
                 r = 28 + (hv & 3);  g = 25 + ((hv >> 2) & 3);  b = 16 + ((hv >> 4) & 3);
@@ -1309,6 +1411,7 @@ static void initTerrain(void)
                     int d = (pn - 128) / 21;                               /* -6..5: pasto mas oscuro o mas claro */
                     int dry = clampi((pd - 140) / 12, 0, 9);               /* manchas de pasto seco, amarillento */
                     if (zn == Z_RANCH) dry = dry * (32 - clampi((int)((h * 32) / TERRACE_H), 0, 32)) >> 5;
+                    if (zn == Z_RANCH && x > -4 && z >= 84 && z <= 92) { dry = 0;  if (d < 0) d = 0; }   /* v73: el jardin de la subida, verde parejo */
                     g += d;  r += d / 2 + dry;  b += d / 3 - dry / 2;
                 }
             }
@@ -1337,6 +1440,7 @@ static void initTerrain(void)
             /* roca en lo empinado y en lo alto */
             t = clampi(((dh - floattof32(0.8)) * 32) / floattof32(1.2), 0, 32);
             if (h > I2F(5)) t = maxi(t, clampi(((h - I2F(5)) * 32) / I2F(5), 0, 32));
+            if (zn == Z_RANCH && x > -4 && z >= 84 && z <= 92) t = 0;                 /* v73: la subida es jardin, no roca */
             rr = 13 + (hv & 3);
             if (zn == Z_REEF)        { r += ((rr + 10 - r) * t) >> 5; g += ((rr + 2 - g) * t) >> 5; b += ((rr - 4 - b) * t) >> 5; }
             else if (zn == Z_QUARRY) { r += ((rr - 3 - r) * t) >> 5;  g += ((rr - 1 - g) * t) >> 5; b += ((rr + 6 - b) * t) >> 5; }
@@ -1460,7 +1564,7 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
         pushOutCircle(x, z, objs[i].x, objs[i].z, objs[i].r, radius);
 
     for (i = FIRST_WILD; i < MAX_PLANTS; i++)
-        if (plants[i].active && FOOD_IS_FRUIT(plants[i].food))
+        if (plants[i].active && FOOD_IS_FRUIT(plants[i].food) && plants[i].plot != PLANT_TREE)
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
     for (i = 0; i < NUM_SPOTS; i++)                      /* v68: el tronco del arbol de un huerto */
         if (plants[i].active && plants[i].stage > 0 && FOOD_IS_FRUIT(plants[i].food))
@@ -1479,7 +1583,10 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
                 pushOutCircle(x, z, I2F(gordoDef[g].x), I2F(gordoDef[g].z), mulf32(gordoScale(g), floattof32(0.92)), radius);
     }
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
-    pushOutRect(x, z, radius, MKT_X + floattof32(0.32), MKT_X + floattof32(0.68), MKT_Z - floattof32(1.66), MKT_Z + floattof32(1.66));   /* la pantalla de atras */
+    pushOutRect(x, z, radius, MKT_X - floattof32(1.66), MKT_X + floattof32(1.66), MKT_Z + floattof32(0.32), MKT_Z + floattof32(0.68));   /* la pantalla de atras */
+    pushOutCircle(x, z, WELL_X, WELL_Z, WELL_R, radius);                                          /* v73: el pozo */
+    pushOutRect(x, z, radius, BENCH_X - floattof32(1.3), BENCH_X + floattof32(1.3), BENCH_Z - floattof32(0.35), BENCH_Z + floattof32(0.35));   /* v74: banca */
+    pushOutRect(x, z, radius, CRATE_X - floattof32(0.6), CRATE_X + floattof32(1.1), CRATE_Z - floattof32(0.6), CRATE_Z + floattof32(1.9));     /* v74: cajas y barril */
     /* casa de cupula (v47/v48; v55 sin anexo, como la arreglo Emi): cupula y entrada */
     pushOutCircle(x, z, HOUSE_X, HOUSE_Z, floattof32(5.04), radius);                              /* la cupula (modelo x1.6) */
     pushOutRect(x, z, radius, HOUSE_X - floattof32(1.68), HOUSE_X + floattof32(1.68), HOUSE_Z - floattof32(6.0), HOUSE_Z - floattof32(3.2));   /* la entrada */
@@ -1489,7 +1596,7 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 cx, cz, h;
-        if (plotType[i] == PLOT_EMPTY || plotType[i] == PLOT_GARDEN) continue;
+        if (plotType[i] == PLOT_EMPTY || plotType[i] == PLOT_GARDEN || plotType[i] == PLOT_POND) continue;   /* v76: el estanque no tiene barrera */
         cx = I2F(plotCX[i]);
         cz = I2F(plotCZ[i]);
         if (*x < cx - I2F(PAD_HALF + 2) || *x > cx + I2F(PAD_HALF + 2) ||
@@ -1518,7 +1625,27 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
     if ((flags & OB_PLAYER) || yrel < FENCE_H) {
         const f32 g0 = I2F(CAN_GZ0), g1 = I2F(CAN_GZ1);
         const f32 cx0 = I2F(CAN_X0 - WALL_M), cx1 = I2F(CAN_X1 + WALL_M), cz0 = I2F(CAN_Z0 - WALL_M), cz1 = I2F(CAN_Z1 + WALL_M);
-        pushOutRect(x, z, radius, xw0 - FENCE_T, xw0 + FENCE_T, z0 - FENCE_T, z1 + FENCE_T);
+        const f32 m0 = I2F(MIR_GZ0), m1 = I2F(MIR_GZ1);
+        pushOutRect(x, z, radius, xw0 - FENCE_T, xw0 + FENCE_T, z0 - FENCE_T, m0);          /* oeste, con el paso a El Mirador (v72) */
+        pushOutRect(x, z, radius, xw0 - FENCE_T, xw0 + FENCE_T, m1, z1 + FENCE_T);
+        if (!(expOpen & EXP_MIRADOR))
+            pushOutRect(x, z, radius, xw0 - FENCE_T, xw0 + FENCE_T, m0, m1);
+        if (*x < xw0 + I2F(2)) {                                                             /* v72: el paso y El Mirador */
+            const f32 mx0 = I2F(MIR_X0 - WALL_M), mx1 = I2F(MIR_X1 + WALL_M), mz0 = I2F(MIR_Z0 - WALL_M), mz1 = I2F(MIR_Z1 + WALL_M);
+            const f32 e0 = I2F(MEX_Z0), e1 = I2F(MEX_Z1);
+            pushOutRect(x, z, radius, mx1, xw0, m0 - FENCE_T, m0 + FENCE_T);
+            pushOutRect(x, z, radius, mx1, xw0, m1 - FENCE_T, m1 + FENCE_T);
+            pushOutRect(x, z, radius, mx1 - FENCE_T, mx1 + FENCE_T, mz0 - FENCE_T, m0);
+            pushOutRect(x, z, radius, mx1 - FENCE_T, mx1 + FENCE_T, m1, mz1 + FENCE_T);
+            pushOutRect(x, z, radius, mx0 - FENCE_T, mx0 + FENCE_T, mz0 - FENCE_T, e0);    /* oeste, con la salida a La Playa */
+            pushOutRect(x, z, radius, mx0 - FENCE_T, mx0 + FENCE_T, e1, mz1 + FENCE_T);
+            if (!(expOpen & EXP_MIRADOR))
+                pushOutRect(x, z, radius, mx0 - FENCE_T, mx0 + FENCE_T, e0, e1);
+            pushOutRect(x, z, radius, I2F(MEX_X0), mx0, e0 - FENCE_T, e0 + FENCE_T);        /* el pasillo hacia la arena */
+            pushOutRect(x, z, radius, I2F(MEX_X0), mx0, e1 - FENCE_T, e1 + FENCE_T);
+            pushOutRect(x, z, radius, mx0, mx1, mz0 - FENCE_T, mz0 + FENCE_T);
+            pushOutRect(x, z, radius, mx0, mx1, mz1 - FENCE_T, mz1 + FENCE_T);
+        }
         pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, z0 - FENCE_T, g0);          /* este, con el paso a La Canada */
         pushOutRect(x, z, radius, xw1 - FENCE_T, xw1 + FENCE_T, g1, z1 + FENCE_T);
         if (!(expOpen & EXP_CANADA))                                                         /* el porton cerrado */
@@ -1528,7 +1655,12 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
             pushOutRect(x, z, radius, xw1, cx0, g1 - FENCE_T, g1 + FENCE_T);
             pushOutRect(x, z, radius, cx0 - FENCE_T, cx0 + FENCE_T, cz0 - FENCE_T, g0);
             pushOutRect(x, z, radius, cx0 - FENCE_T, cx0 + FENCE_T, g1, cz1 + FENCE_T);
-            pushOutRect(x, z, radius, cx1 - FENCE_T, cx1 + FENCE_T, cz0 - FENCE_T, cz1 + FENCE_T);
+            pushOutRect(x, z, radius, cx1 - FENCE_T, cx1 + FENCE_T, cz0 - FENCE_T, I2F(CEX_Z0));   /* v72: con la salida al Denso Verde */
+            pushOutRect(x, z, radius, cx1 - FENCE_T, cx1 + FENCE_T, I2F(CEX_Z1), cz1 + FENCE_T);
+            if (!(expOpen & EXP_CANADA))
+                pushOutRect(x, z, radius, cx1 - FENCE_T, cx1 + FENCE_T, I2F(CEX_Z0), I2F(CEX_Z1));
+            pushOutRect(x, z, radius, cx1, I2F(CEX_X1), I2F(CEX_Z0) - FENCE_T, I2F(CEX_Z0) + FENCE_T);   /* el pasillo */
+            pushOutRect(x, z, radius, cx1, I2F(CEX_X1), I2F(CEX_Z1) - FENCE_T, I2F(CEX_Z1) + FENCE_T);
             pushOutRect(x, z, radius, cx0, cx1, cz0 - FENCE_T, cz0 + FENCE_T);
             pushOutRect(x, z, radius, cx0, cx1, cz1 - FENCE_T, cz1 + FENCE_T);
         }
@@ -1748,11 +1880,11 @@ static void sfxStopAll(void)
 #define SND_MAXBYTES  (128 * 1024)          /* un efecto no puede pasar de 4 segundos */
 enum { SN_ASPIRAR, SN_ABSORBE, SN_ABSORBE_LARGO, SN_DISPARO, SN_VENDER1, SN_VENDER2,
        SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_SALTO_JUG,
-       SN_CHILLIDO1, SN_CHILLIDO2, SN_CHILLIDO3, SN_PLORT, SN_SUSTO, SN_COUNT };   /* v61: chillidos, plort y susto */
+       SN_CHILLIDO1, SN_CHILLIDO2, SN_CHILLIDO3, SN_PLORT, SN_SUSTO, SN_LARGO, SN_COUNT };   /* v71: SN_LARGO */   /* v61: chillidos, plort y susto */
 static const char *const sndFile[SN_COUNT] = {
     "sfx_aspirar", "sfx_absorbe", "sfx_absorbe_largo", "sfx_disparo", "sfx_vender1", "sfx_vender2",
     "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2", "sfx_salto_jugador",
-    "sfx_chillido1", "sfx_chillido2", "sfx_chillido3", "sfx_plort", "sfx_susto" };
+    "sfx_chillido1", "sfx_chillido2", "sfx_chillido3", "sfx_plort", "sfx_susto", "sfx_largo" };
 static s16 *sndData[SN_COUNT];              /* NULL = no esta en la SD: se usa el chip */
 static u32  sndBytes[SN_COUNT];
 static int  sndLoaded = 0;
@@ -1773,7 +1905,7 @@ static int sndPlayF(int id, int vol, int pan, int freq)
 #define SND_VAR()              (SND_RATE - 820 + rand() % 1640)
 #define sndPlayV(id, vol, pan) sndPlayF(id, vol, pan, SND_VAR())
 /* v61: tono de la voz de cada slime (los chicos agudos, el Antiguo y el Lava mas graves) */
-static const short slimeVoice[7] = { 17600, 16900, 15800, 13900, 16400, 13200, 19400 };
+static const short slimeVoice[NUM_TYPES] = { 17600, 16900, 15800, 13900, 16400, 13200, 19400, 18300 };
 
 /* Cuanto se oye algo del mundo (0..128, 0 = muy lejos) y de que lado (pan) */
 static int sndPlace(f32 x, f32 z, int range, int *pan)
@@ -1966,6 +2098,27 @@ static int addPlant(f32 x, f32 z, f32 gy, int food)
     return 0;
 }
 
+/* v75: un arbol con fruta: el arbol (Obj) y la planta en el mismo lugar */
+static int treeZone(int zn) { return zn == Z_REEF || zn == Z_MOSS || zn == Z_BEACH; }
+static int treeFruitScale(int zn) { int v = TREE_VAR & 0x3FF; return (zn == Z_MOSS) ? 5734 + v * 4 : 4506 + v * 2 + v / 2; }
+static int addTreePlant(f32 x, f32 z, f32 gy, int food)
+{
+    int i;
+    Obj *o;
+    if (numObjs >= MAX_OBJS) return 0;
+    for (i = FIRST_WILD; i < MAX_PLANTS; i++) if (!plants[i].active) break;
+    if (i >= MAX_PLANTS) return 0;
+    addPlant(x, z, gy, food);
+    plants[i].plot = PLANT_TREE;
+    plants[i].count = TREE_FRUITS;
+    o = &objs[numObjs++];
+    o->x = x;  o->z = z;  o->gy = gy;
+    o->kind = OBJ_TREE;
+    o->var = TREE_VAR;
+    o->r = mulf32(TREE_R, treeFruitScale(zoneAt(F2I(x), F2I(z)))) * 3 / 4;
+    return 1;
+}
+
 /* Que comida silvestre crece en cada zona: la favorita de los slimes que viven ahi
  * sale en la mitad de las plantas de la zona, el resto es comida comun. */
 static int wildFood(int zn, int isBush, unsigned q)
@@ -2036,6 +2189,7 @@ static int zoneRes(int zn, f32 x, f32 z, unsigned hv)
 static const short caveVein[CAVE_VEINS][2] = { { 22, -139 }, { 26, -143 }, { 30, -146 }, { 42, -144 }, { 44, -137 }, { 37, -134 } };
 
 /* Genera de nuevo lo que hay en los 5 x 5 trozos alrededor del trozo (cx, cz) */
+static void addDecoTree(int cx, int cz);
 static void rebuildChunks(int cx, int cz)
 {
     int a, b, k, i;
@@ -2122,7 +2276,9 @@ static void rebuildChunks(int cx, int cz)
                     if (isRock && rockBig(o)) o->r = mulf32(o->r, floattof32(1.8));   /* v54: peñascos */
                     if (!isRock) o->r = mulf32(TREE_R, treeScale(o)) * 3 / 4;
                 } else {
-                    addPlant(x, z, gy, wildFood(zoneAt(F2I(x), F2I(z)), isBush, q));
+                    int zz = zoneAt(F2I(x), F2I(z)), fd = wildFood(zz, isBush, q);
+                    if (isBush && FOOD_IS_FRUIT(fd) && treeZone(zz)) addTreePlant(x, z, gy, fd);   /* v75 */
+                    else addPlant(x, z, gy, fd);
                 }
             }
             /* v56: una veta de recursos en 2 de cada 3 trozos de las zonas que tienen */
@@ -2154,6 +2310,7 @@ static void rebuildChunks(int cx, int cz)
             }
         }
     }
+    addDecoTree(cx, cz);                                  /* v74 */
     /* v57: las vetas de cristal de la cueva (siempre en el mismo lugar; su clave no choca con la de un trozo) */
     if (abs(cx * 16 + 8 - CAVE_CX) < 56 && abs(cz * 16 + 8 - CAVE_CZ) < 56)
         for (k = 0; k < CAVE_VEINS && numObjs < MAX_OBJS; k++) {
@@ -2163,6 +2320,20 @@ static void rebuildChunks(int cx, int cz)
             o->var = R_CRISTAL | (k << 4) | ((((0xC0 + k) << 8) | 0xC0) << 8);
             o->r = floattof32(0.6);
         }
+}
+
+/* v74: el arbol de sombra de la terraza (no sale del azar: se pone siempre en el mismo lugar) */
+static void addDecoTree(int cx, int cz)
+{
+    Obj *o;
+    if (numObjs >= MAX_OBJS) return;
+    if (DECO_TREE_X < (cx - CHUNK_R) * 16 || DECO_TREE_X >= (cx + CHUNK_R + 1) * 16 ||
+        DECO_TREE_Z < (cz - CHUNK_R) * 16 || DECO_TREE_Z >= (cz + CHUNK_R + 1) * 16) return;
+    o = &objs[numObjs++];
+    o->x = I2F(DECO_TREE_X);  o->z = I2F(DECO_TREE_Z);  o->gy = terrainY(o->x, o->z);
+    o->kind = OBJ_TREE;
+    o->var = 900;                                         /* grande (x1.6) */
+    o->r = mulf32(TREE_R, treeScale(o)) * 3 / 4;
 }
 
 /* Parcelas del rancho: al empezar todas estan libres */
@@ -2314,11 +2485,11 @@ static void updatePlants(void)
         if (p->stage == 1) {
             if (--p->timer <= 0) {
                 p->stage = 2;
-                p->count = FOOD_IS_FRUIT(p->food) ? BERRY_MAX : 1;
+                p->count = FOOD_IS_FRUIT(p->food) ? FRUIT_MAX(p) : 1;
                 p->timer = BERRY_REGROW;
             }
         } else if (p->stage == 2) {
-            if (FOOD_IS_FRUIT(p->food) && p->count < BERRY_MAX) {
+            if (FOOD_IS_FRUIT(p->food) && p->count < FRUIT_MAX(p)) {
                 if (--p->timer <= 0) { p->count++; p->timer = BERRY_REGROW; }
             }
         } else if (p->plot < 0) {                   /* verdura silvestre cosechada */
@@ -2529,9 +2700,9 @@ enum {
     UC_BG0 = 0,  UC_BGL0 = 8,                 /* fondo: 8 tonos de arriba a abajo y 8 un poco mas claros */
     UC_PANEL = 16, UC_BORDER, UC_SHADE, UC_CARD, UC_SEL, UC_BTN, UC_BTNB, UC_BAR, UC_BARBK, UC_TAB,
     UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
-    UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59,
+    UC_FOOD0 = 50, UC_FOODD0 = 59,             /* v76: los slimes se pasaron al final (ya son 8) */
     UC_MAP0 = 68,                             /* mapa (v45): 8 tipos de suelo x 2 tonos */
-    UC_FOG0 = 90, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_RES0, UC_RESD0 = UC_RES0 + NUM_RES, UC_N = UC_RESD0 + NUM_RES      /* v54: 11 tipos de suelo (68..89) */
+    UC_FOG0 = 90, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_RES0, UC_RESD0 = UC_RES0 + NUM_RES, UC_SLIME0 = UC_RESD0 + NUM_RES, UC_SLIMED0 = UC_SLIME0 + NUM_TYPES, UC_N = UC_SLIMED0 + NUM_TYPES      /* v54: 11 tipos de suelo (68..89) */
 };
 #define TX_NORMAL  0                        /* colores del texto = paletas 0..7 de la consola */
 #define TX_ACCENT  1
@@ -3149,8 +3320,9 @@ static void upgradeMenuDef(ListMenu *m)
     m->id = 1;
     m->title = plotType[menuPlot] == PLOT_CORRAL ? "MEJORAS DEL CORRAL" :
                plotType[menuPlot] == PLOT_GARDEN ? "MEJORAS DEL HUERTO" :
-               plotType[menuPlot] == PLOT_COOP ? "GALLINERO" : "OPCIONES DE LA PARCELA";
-    m->hint = "SELECT: cerrar";
+               plotType[menuPlot] == PLOT_COOP ? "GALLINERO" :
+               plotType[menuPlot] == PLOT_POND ? "ESTANQUE" : "OPCIONES DE LA PARCELA";
+    m->hint = "A:comprar B:salir";
     m->tab = "OPCIONES";
     m->big = 1;
     m->count = menuCount;
@@ -3162,7 +3334,7 @@ static void upgradeMenuDef(ListMenu *m)
         m->state[i] = (act <= ACT_SOIL && (plotUp[menuPlot] & (1 << act))) ? LM_DONE :
                       (act == ACT_DELCROP && plants[menuPlot * SPOTS_PER].stage == 0) ? LM_EMPTY : LM_PRICE;
     }
-    m->button = menuConfirm ? "OTRA VEZ PARA CONFIRMAR" : "TOCA PARA COMPRAR";
+    m->button = menuConfirm ? "A OTRA VEZ: CONFIRMAR" : "A O TOCA: COMPRAR";
     m->desc = upDesc[menuAct[menuSel]];
     if (plotType[menuPlot] == PLOT_COOP) {               /* el gallinero dice como va */
         static char st[40];
@@ -3179,14 +3351,15 @@ static const char *const bIcon[NUM_BUILDS][8] = {
     { "1......1", "1......1", "12222221", "1......1", "1......1", "12222221", "1......1", "........" },   /* cerca */
     { "...3....", "..333...", "...3.3..", "..3.333.", ".333.3..", "22222222", "22222222", "........" },   /* matas */
     { "..1111..", ".122221.", ".122221.", ".111111.", ".122221.", ".122221.", ".111111.", "........" },   /* silo */
-    { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12221..", ".12221..", "........" } }; /* casita */
+    { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12221..", ".12221..", "........" },    /* casita */
+    { "........", "........", ".111111.", "13322331", "12233221", "13322331", ".111111.", "........" } }; /* v76: estanque */
 static void buildMenuDef(ListMenu *m)
 {
     int i;
     memset(m, 0, sizeof *m);
     m->id = 2;
     m->title = "PARCELA LIBRE";
-    m->hint = "SELECT: cerrar";
+    m->hint = "A:comprar B:salir";
     m->tab = "CONSTRUIR";
     m->count = NUM_BUILDS;
     m->sel = menuSel;
@@ -3196,9 +3369,9 @@ static void buildMenuDef(ListMenu *m)
         m->price[i] = buildCost[i];
         m->icon[i] = bIcon[i];
     }
-    m->button = "TOCA PARA COMPRAR";
+    m->button = "A O TOCA: COMPRAR";
     m->desc = buildDesc[menuSel];
-    m->desc2 = "Pronto: Incinerador/Estanque";
+    m->big = 1;                                           /* v76: 5 construcciones (con el estanque) */
     m->note = noteTimer > 0 ? noteText : NULL;
 }
 
@@ -3232,7 +3405,7 @@ static void tallerMenuDef(ListMenu *m)
     memset(m, 0, sizeof *m);
     m->id = 6;
     m->title = "TALLER";
-    m->hint = "SELECT: cerrar";
+    m->hint = "A:comprar B:salir";
     m->tab = "MEJORAS";
     m->big = 1;                                           /* v57: 6 mejoras (con 2 lineas abajo) */
     m->count = NUM_PUP;
@@ -3270,7 +3443,7 @@ static void tallerMenuDef(ListMenu *m)
                     break;
     }
     if (lvl < pupMax[k]) resNeedText(d2, sizeof d2, &pupCost[k][lvl]); else d2[0] = 0;
-    m->button = "TOCA PARA MEJORAR";
+    m->button = "A O TOCA: MEJORAR";
     m->desc = d1;
     m->desc2 = d2;
     m->note = noteTimer > 0 ? noteText : NULL;
@@ -3304,7 +3477,11 @@ static int mapCellX = 9999, mapCellZ = 9999;
 static int mapOpen = 0;                     /* el mapa esta en la pantalla de abajo */
 static int marketOpen = 0;                  /* los precios del mercado estan a la vista (SELECT) */
 static int nearMarket = 0;
-static int nearSign = 0, signConfirm = 0;   /* v49: junto al letrero de La Canada */
+static int nearSign = 0, signConfirm = 0;   /* v49: junto al letrero de una ampliacion (v72: 1 = La Canada, 2 = El Mirador) */
+static const int expBit[3]   = { 0, EXP_CANADA, EXP_MIRADOR };
+static const int expPrice[3] = { 0, CAN_PRICE, MIR_PRICE };
+static const char *const expName[3] = { "", "La Ca\xA4" "ada", "El Mirador" };
+static const char *const expOpenMsg[3] = { "", "La Ca\xA4" "ada esta abierta!", "El Mirador esta abierto!" };
 static int mapYaw = 0;                      /* hacia donde miras (para la flechita) */
 
 #define MAP_SEEN(i)  ((mapSeen[(i) >> 3] >> ((i) & 7)) & 1)
@@ -3384,6 +3561,21 @@ static void mapReset(void)
         }
     mapRecount();
     mapCellX = mapCellZ = 9999;
+}
+
+/* v72: desde El Mirador: se descubre todo. 1 si habia algo por descubrir. */
+static int mapRevealAll(void)
+{
+    int k, nw = 0;
+    if (!mapReady) mapReset();
+    for (k = 0; k < MAP_W * MAP_H; k++)
+        if (!MAP_SEEN(k)) { mapSeen[k >> 3] |= (u8)(1 << (k & 7));  nw = 1; }
+    if (nw) mapRecount();
+    return nw;
+}
+static int lookoutAt(f32 x, f32 z)                       /* parado arriba de la loma */
+{
+    return x < I2F(MIR_TOP_X1 + 1) && x > I2F(MIR_X0 - 3) && z > I2F(MIR_HILL_Z0) && z < I2F(MIR_HILL_Z1);
 }
 
 /* Cada cuadro: si cambiaste de celda, descubre lo de alrededor. 1 = el mapa cambio. */
@@ -3480,7 +3672,7 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
         int x0, y0;
         if (plotType[i] == PLOT_EMPTY) continue;
         x0 = MAP_SX(I2F(plotCX[i] - PAD_HALF));  y0 = MAP_SY(I2F(plotCZ[i] - PAD_HALF));
-        uiRRect(x0, y0, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, plotType[i] == PLOT_GARDEN ? UC_MAP0 + 10 : UC_PLOT, UC_PLOT, 0, 1, -1);
+        uiRRect(x0, y0, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, plotType[i] == PLOT_GARDEN ? UC_MAP0 + 10 : plotType[i] == PLOT_POND ? UC_MAP0 + 18 : UC_PLOT, UC_PLOT, 0, 1, -1);
     }
     uiFill(MAP_SX(HOUSE_X) - 2, MAP_SY(HOUSE_Z) - 2, MAP_SX(HOUSE_X) + 3, MAP_SY(HOUSE_Z) + 3, UC_HOUSE);
     uiFill(MAP_SX(MKT_X) - 1, MAP_SY(MKT_Z) - 2, MAP_SX(MKT_X) + 2, MAP_SY(MKT_Z) + 3, UC_MKT);
@@ -3540,7 +3732,7 @@ enum { PI_SLIME, PI_LARGO, PI_AMAL, PI_GORDO, PI_ITEM, PI_ZONE, PI_NOTE };
 typedef struct { u8 cat, icon; short arg; const char *name, *hint, *text; } PediaEntry;
 
 /* ---- SLIMEPEDIA: TEXTOS (generado) ---- */
-#define PEDIA_N  47
+#define PEDIA_N  49
 static const PediaEntry pediaDef[PEDIA_N] = {
     { 0, PI_SLIME, 0, "Slime Fresa", "Vive en las Llanuras",
       "El primer slime que conoce todo ranchero. Es rosado, tranquilo y muy confiado: se deja aspirar sin hacer drama.\nCome DE TODO: frutas, verduras y carne. No tiene favorita, as\xA1" " que cualquier bocado le saca un plort.\nSu plort es el m\xA0" "s barato del mercado, pero como nunca hace berrinche con la comida, es perfecto para empezar tu rancho.\nVive en las Llanuras Slime y en La Playa." },
@@ -3556,22 +3748,24 @@ static const PediaEntry pediaDef[PEDIA_N] = {
       "Morado y muy viejo, o eso parece. Le encanta dormir: de 10:00 a 17:00 se echa una siesta si no tiene mucha hambre. Un susto o comida cerca lo despiertan.\nSolo come FRUTA. Su favorita es la Naranja. Salta alto.\nVive en Las Ruinas. Su plort es de los m\xA0" "s valiosos." },
     { 0, PI_SLIME, 6, "Slime Hada", "Sale de noche",
       "Un slime lila con alitas que solo sale de NOCHE. Flota y cae despacito.\nCon la luz del d\xA1" "a se desvanece en unos 30 segundos. Si lo quieres en tu rancho, ponle Luz lunar a su corral. Y techo, porque vuela.\nSolo come FRUTA. Su favorita es la Luna, que crece en las Llanuras Slime. Su plort es el m\xA0" "s caro de todos." },
+    { 0, PI_SLIME, 7, "Slime de Agua", "En las pozas de La Playa",
+      "Celeste, transparente y siempre mojado. Vive en las pozas de agua dulce de La Playa, flotando tranquilo.\nNO come nada: filtra el agua y suelta un plort \x82" "l solito cada 4 horas, mientras est\x82" " en el agua. Tampoco come plorts, as\xA1" " que nunca se vuelve largo.\nFuera del agua se pone triste y no produce. En el rancho constr\xA3" "yele un Estanque: solito busca el agua y se queda ah\xA1" "." },
     { 0, PI_LARGO, 0, "Slimes largos", "Dale un plort a un slime",
       "Si un slime se come el plort de OTRO tipo, se vuelve un largo: una mezcla de los dos, m\xA0" "s grande y saltar\xA1" "n.\nCome lo de sus dos partes y suelta un plort de cada tipo (4 si le das la favorita de alguna).\nNo cabe en la mochila: la aspiradora lo deja pegado a la boquilla y se suelta disparando.\nCUIDADO: un largo nunca debe comerse un tercer plort." },
     { 0, PI_AMAL, 0, "Slime amalgama", "Algo que no debe pasar...",
       "Lo que pasa cuando un largo se come un tercer plort. Morado lodoso, con muchos ojos y p\xA3" "as.\nNo come comida: come SLIMES. Si lo traes pegado a la boquilla mucho rato, te muerde. Los dem\xA0" "s slimes le tienen miedo y huyen.\nEl agua lo deshace. Por suerte no dura: en un minuto se disuelve solo." },
     { 0, PI_GORDO, 2, "Gordos", "Gigantes en zonas lejanas",
       "Slimes GIGANTES que no se mueven de su lugar. Hay tres: el Ambar en el Denso Verde, el Lava en la Cantera A\xA4" "il y el Antiguo en Las Ruinas.\nDisp\xA0" "rales su comida (la favorita cuenta doble). Cuando se llenan... \xAD" "revientan! Sueltan un mont\xA2" "n de plorts y recursos.\nDonde estaban queda un teletransportador de ida y vuelta a tu rancho." },
-    { 1, PI_ITEM, ITEM_FOOD0 + F_BAYA, "Baya", "Arbustos de todas partes",
-      "La fruta m\xA0" "s com\xA3" "n. Crece en arbustos por todo el mapa. Ning\xA3" "n slime la tiene de favorita, pero todos los que comen fruta la aceptan con gusto.\nPuedes sembrarla en un huerto: disp\xA0" "rala al depositador y crecer\xA0" " un \xA0" "rbol grande cargado de bayas. A veces se caen solas del arbusto." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_BAYA, "Baya", "Arboles y arbustos",
+      "La fruta m\xA0" "s com\xA3" "n. Crece en los \xA0" "rboles de las Llanuras, del Denso Verde y en las palmeras de La Playa, y en los arbustos de donde no hay \xA0" "rboles. Ning\xA3" "n slime la tiene de favorita, pero todos los que comen fruta la aceptan con gusto.\nPuedes sembrarla en un huerto: disp\xA0" "rala al depositador y crecer\xA0" " un \xA0" "rbol grande cargado de bayas. A veces se caen solas." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_RAIZ, "Ra\xA1" "z", "Casi en todas partes",
       "Una verdura morada y terrosa. Sale en casi todas las zonas.\nAl Ambar y al Lim\xA2" "n les sirve, aunque no es su favorita. Tambi\x82" "n se puede sembrar en un huerto." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_GALLINA, "Gallina", "Corretea por la pradera",
       "Carne con patas. Las gallinas silvestres corretean por la pradera: asp\xA1" "ralas para llev\xA0" "rtelas.\nEn un gallinero, gallinas y un gallo cr\xA1" "an m\xA0" "s gallinas, y cada ma\xA4" "ana el nido se llena.\nSe las comen los Lava y los Fresa." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_MORA, "Mora", "Arbustos de la Cantera",
       "Fruta oscura y dulce. Crece en los arbustos de la Cantera A\xA4" "il.\nEs la favorita del Ar\xA0" "ndano: con ella suelta 2 plorts." },
-    { 1, PI_ITEM, ITEM_FOOD0 + F_NARANJA, "Naranja", "Arbustos de Las Ruinas",
-      "Fruta jugosa que crece en Las Ruinas y en La Playa.\nEs la favorita del Antiguo. Si\x82" "mbrala en el rancho y tendr\xA0" "s siestas muy productivas." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_NARANJA, "Naranja", "Las Ruinas y las palmeras",
+      "Fruta jugosa. Crece en los arbustos de Las Ruinas y en las palmeras de La Playa.\nEs la favorita del Antiguo. Si\x82" "mbrala en el rancho y tendr\xA0" "s siestas muy productivas." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_LUNA, "Luna", "Crece en las Llanuras",
       "Una fruta p\xA0" "lida que crece en las Llanuras Slime. Dicen que brilla un poquito de noche.\nEs la favorita del Hada. Con un huerto de Lunas tus Hadas estar\xA0" "n felices." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_CALABAZA, "Calabaza", "Crece en el Denso Verde",
@@ -3593,9 +3787,11 @@ static const PediaEntry pediaDef[PEDIA_N] = {
     { 2, PI_ITEM, ITEM_RES0 + R_PIEZA, "Pieza antigua", "Entre columnas viejas",
       "Piezas de m\xA0" "quinas que nadie sabe qui\x82" "n construy\xA2" ". Est\xA0" "n tiradas en Las Ruinas.\nEl taller las usa para las mejoras m\xA0" "s avanzadas." },
     { 3, PI_ZONE, 3, "El Rancho", "Tu hogar",
-      "Tu hogar: una cuenca rodeada de monta\xA4" "as con una sola puerta al norte.\nAqu\xA1" " est\xA0" "n tu casa (dormir y guardar), el mercado de plorts, el taller y las parcelas: corrales, huertos, silos y gallineros.\nEn el rancho no aparecen slimes silvestres: el lugar es para los tuyos." },
+      "Tu hogar: una cuenca rodeada de monta\xA4" "as con una sola puerta al norte.\nAqu\xA1" " est\xA0" "n tu casa (dormir y guardar), el mercado de plorts, el taller y las parcelas: corrales, huertos, silos, gallineros y estanques.\nEn el rancho no aparecen slimes silvestres: el lugar es para los tuyos." },
     { 3, PI_ZONE, 4, "La Ca\xA4" "ada", "Se compra en un letrero",
-      "Una ampliaci\xA2" "n del rancho al este. Se compra en el letrero de su entrada por $2000.\nTrae 3 parcelas m\xA0" "s para que tu rancho siga creciendo." },
+      "Una ampliaci\xA2" "n del rancho al este. Se compra en el letrero de su entrada por $2000.\nTrae 3 parcelas m\xA0" "s para que tu rancho siga creciendo, y un port\xA2" "n al fondo que sale directo al Denso Verde." },
+    { 3, PI_ZONE, 4, "El Mirador", "Se compra en un letrero",
+      "Una ampliaci\xA2" "n del rancho al oeste, entre tu rancho y el mar. Se compra en el letrero de su entrada por $5000.\nTrae 4 parcelas y una loma con un mirador de madera: desde arriba ves todo el mapa. Su port\xA2" "n del oeste baja a La Playa." },
     { 3, PI_ZONE, 2, "Llanuras Slime", "Afuera del rancho",
       "La pradera abierta que rodea tu rancho. Aqu\xA1" " viven los Fresa, crecen bayas, ra\xA1" "ces y Lunas, y corretean las gallinas.\nTiene un lago y un r\xA1" "o de agua dulce: ah\xA1" " puedes llenar el tanque de agua. De noche salen las Hadas." },
     { 3, PI_ZONE, 5, "Denso Verde", "Un bosque al este",
@@ -3607,7 +3803,7 @@ static const PediaEntry pediaDef[PEDIA_N] = {
     { 3, PI_ZONE, 7, "Las Ruinas", "Muy al noreste",
       "Restos de construcciones antiguas con columnas de piedra. Viven los Antiguos y crecen naranjas.\nAqu\xA1" " se encuentran piezas antiguas, y el Gordo Antiguo espera muchas frutas." },
     { 3, PI_ZONE, 8, "La Playa", "Detr\xA0" "s del risco del oeste",
-      "Al oeste, detr\xA0" "s de un risco con un solo paso: arena, conchas, coral... y el mar slime.\nEl mar slime es espeso y no se puede nadar. Si te hundes pierdes la mochila y despiertas junto a tu casa a las 6:00." },
+      "Al oeste, detr\xA0" "s de un risco con un solo paso (y otro desde El Mirador): arena, conchas, coral... y el mar slime. En sus pozas de agua dulce viven los Slimes de Agua.\nEl mar slime es espeso y no se puede nadar. Si te hundes pierdes la mochila y despiertas junto a tu casa a las 6:00." },
     { 4, PI_NOTE, 0, "Mi primer Fresa", "C\xA0" "psula en las Llanuras",
       "Mi primer slime fue un Fresa. Le puse Chicle. Me segu\xA1" "a a todos lados y se com\xA1" "a TODO lo que dejaba en la mesa.\nUn consejo: los slimes contentos sueltan plorts, y los plorts se venden en el mercado. Pero no vendas muchos del mismo tipo el mismo d\xA1" "a: el precio baja.\n- Lupe" },
     { 4, PI_NOTE, 1, "Bienvenida", "C\xA0" "psula en las Llanuras",
@@ -3640,16 +3836,18 @@ static const PediaEntry pediaDef[PEDIA_N] = {
 /* ---- FIN TEXTOS ---- */
 
 /* numero de algunas entradas (el orden de la lista de textos) */
-#define PE_LARGO   7
-#define PE_AMAL    8
-#define PE_GORDO   9
-#define PE_FOOD0   10
-#define PE_RES0    19
-#define PE_RANCH   25
-#define PE_CANADA  26
-#define PE_CAVE    30
-#define PE_NOTE0   33
-static const signed char pediaZoneEntry[NUM_ZONES] = { 27, PE_RANCH, 28, 29, 31, 32 };   /* por zona (Z_...) */
+#define PE_AGUA    7                        /* v76 */
+#define PE_LARGO   8
+#define PE_AMAL    9
+#define PE_GORDO   10
+#define PE_FOOD0   11
+#define PE_RES0    20
+#define PE_RANCH   26
+#define PE_CANADA  27
+#define PE_MIRADOR 28                       /* v72 */
+#define PE_CAVE    32
+#define PE_NOTE0   35
+static const signed char pediaZoneEntry[NUM_ZONES] = { 29, PE_RANCH, 30, 31, 33, 34 };   /* por zona (Z_...) */
 static const char *const pediaCatName[PEDIA_CATS] = { "SLIMES", "COMIDA", "RECURSOS", "ZONAS", "NOTAS" };
 static u32 pediaSeen[2], pediaRead[2];      /* bits: ya la viste / ya la leiste (se guardan) */
 static int pediaOpen = 0, pediaCat = 0, pediaSel[PEDIA_CATS], pediaRd = -1, pediaPg = 0, pediaQuiet = 0;
@@ -3670,6 +3868,14 @@ static int pediaNumSeen(int cat, int onlyNew)
 }
 
 /* La descubres: se marca y sale un aviso abajo (loud = 0: sin aviso, p. ej. la nota de una capsula) */
+/* v72: corre un lugar los bits desde 'at' (una entrada nueva en medio, en partidas de antes) */
+static void pediaShift(u32 *b, int at)
+{
+    unsigned long long v = ((unsigned long long)b[1] << 32) | b[0];
+    unsigned long long lo = v & ((1ull << at) - 1);
+    v = ((v >> at) << (at + 1)) | lo;
+    b[0] = (u32)v;  b[1] = (u32)(v >> 32);
+}
 static void pediaUnlock(int id, int loud)
 {
     static char msg[40];
@@ -3703,6 +3909,7 @@ static void pediaScan(f32 px, f32 pz)
     for (z = 0; z < NUM_ZONES; z++) if ((mapZones >> z) & 1) pediaUnlock(pediaZoneEntry[z], 1);
     if (caveIn) pediaUnlock(PE_CAVE, 1);
     if (expOpen & EXP_CANADA) pediaUnlock(PE_CANADA, 1);
+    if (expOpen & EXP_MIRADOR) pediaUnlock(PE_MIRADOR, 1);
     for (i = 0; i < MAX_SLIMES; i++)
         if (slimes[i].active && !slimes[i].sucked && PNEAR(slimes[i].x, slimes[i].z, 11)) pediaUnlockKind(slimes[i].type, 1);
     for (i = 0; i < NUM_GORDOS; i++)
@@ -3726,6 +3933,7 @@ static void pediaFromState(void)
     pediaUnlock(PE_RANCH, 0);
     for (i = 0; i < NUM_ZONES; i++) if ((mapZones >> i) & 1) pediaUnlock(pediaZoneEntry[i], 0);
     if (expOpen & EXP_CANADA) pediaUnlock(PE_CANADA, 0);
+    if (expOpen & EXP_MIRADOR) pediaUnlock(PE_MIRADOR, 0);
     for (i = 0; i < NUM_CAPS; i++) if ((capsOpen >> i) & 1) { pediaUnlock(PE_NOTE0 + i, 0);  if (i == 8) pediaUnlock(PE_CAVE, 0); }
     for (i = 0; i < NUM_GORDOS; i++) if (gordoFed[i] > 0 || ((gordoDone >> i) & 1)) pediaUnlock(PE_GORDO, 0);
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) pediaUnlockKind(slimes[i].type, 0);
@@ -4255,7 +4463,7 @@ static void drawHud(int region)
 
     /* abajo: silo, precios o controles */
     uiPanel(3, 139, 253, 189);
-    if (nearSilo >= 0) {                                 /* panel del silo: 4 columnas x 4 filas (9 comidas y 7 plorts) */
+    if (nearSilo >= 0) {                                 /* panel del silo: 5 columnas x 4 filas (9 comidas y 8 plorts) */
         if (noteTimer > 0) uiText(2, 18, TX_WARN, "%.28s", noteText);
         else {
             uiText(2, 18, TX_ACCENT, "SILO");
@@ -4264,10 +4472,11 @@ static void drawHud(int region)
         }
         for (i = 0; i < SILO_KINDS; i++) {
             const char *nm = (i < NUM_FOODS) ? foodShort[i] : plortShort[i - NUM_FOODS];
-            int col = 2 + (i >> 2) * 7, row = 19 + (i & 3), sel = (i == siloSel);
-            if (sel) uiRRect(col * 8 - 2, row * 8 - 1, (col + 6) * 8 + 2, row * 8 + 9, UC_SEL, UC_SEL, 2, 1, -1);
-            uiText(col, row, sel ? TX_ONSEL : TX_DIM, "%-4.4s", nm);            /* nombre tenue y cantidad resaltada */
-            uiText(col + 4, row, sel ? TX_ONSEL : (siloAmt[nearSilo][i] ? TX_ACCENT : TX_DIM), "%2d", siloAmt[nearSilo][i]);
+            int col = 2 + (i >> 2) * 6, row = 19 + (i & 3), sel = (i == siloSel);   /* v76: 5 columnas con icono (17 clases) */
+            (void)nm;
+            if (sel) uiRRect(col * 8 - 2, row * 8 - 1, (col + 3) * 8 + 2, row * 8 + 9, UC_SEL, UC_SEL, 2, 1, -1);
+            uiItemIcon(col * 8, row * 8, ITEM_FOOD0 + i);
+            uiText(col + 1, row, sel ? TX_ONSEL : (siloAmt[nearSilo][i] ? TX_ACCENT : TX_DIM), "%2d", siloAmt[nearSilo][i]);
         }
         uiEnd();
         return;
@@ -4333,7 +4542,7 @@ static void drawHud(int region)
         else if (nearMarket)
             uiText(2, 21, TX_ACCENT, "Mercado  SELECT: precios");
         else if (nearSign)
-            uiText(2, 21, TX_ACCENT, "La Ca\xA4" "ada $%d: SELECT", CAN_PRICE);
+            uiText(2, 21, TX_ACCENT, "%s $%d: SELECT", expName[nearSign], expPrice[nearSign]);
         else if (region == 1) {
             int nr = countRanch();
             uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
@@ -4548,6 +4757,61 @@ static void amalDissolve(Slime *s)
     hudDirty = 1;
 }
 
+/* v70: TENTACULO del amalgama. Cuando un slime esta cerca (1.6 a 5.5) lo lanza (TONG_EXT cuadros),
+ * lo atrapa y lo jala hasta su boca (se lo come al tocarlo). Si aspiras al slime atrapado, se suelta. */
+#define TONG_MIN   floattof32(1.6)
+#define TONG_MAX   floattof32(5.5)
+#define TONG_EXT   10                                  /* cuadros para estirarse */
+#define TONG_PULL  100                                 /* cuadros jalando como mucho */
+#define TONG_SPEED floattof32(0.06)                    /* lo que jala por cuadro */
+static short tongT[MAX_SLIMES], tongCd[MAX_SLIMES];
+static signed char tongTo[MAX_SLIMES];
+static int amalGrowlT = 0;
+static void amalGrowl(const Slime *s, int vol)
+{
+    if (!sndAtF(SN_CHILLIDO1 + rand() % 3, s->x, s->z, vol, 16, 5200 + rand() % 1400))   /* su chillido, muy grave: un grunido */
+        sfxAt(s->x, s->z, DutyCycle_50, 160 + rand() % 40, 90, 24, vol);
+}
+static void amalTongue(int i)
+{
+    Slime *s = &slimes[i];
+    int j, best = -1;
+    f32 bd = mulf32(TONG_MAX, TONG_MAX), dx, dz;
+    if (tongT[i] > 0) {                                   /* ya esta afuera */
+        Slime *o = &slimes[(int)tongTo[i]];
+        if (!o->active || o->sucked || tongTo[i] == heldLargo || IS_AMAL(o->type) || tongT[i] > TONG_EXT + TONG_PULL) {
+            tongT[i] = 0;  tongCd[i] = 120 + rand() % 90;  return;   /* se le escapo (o te lo llevaste) */
+        }
+        tongT[i]++;
+        if (tongT[i] == TONG_EXT) { amalGrowl(s, 90);  sfxAt(o->x, o->z, DutyCycle_25, 1300, 700, 8, 70); }   /* lo atrapo */
+        if (tongT[i] > TONG_EXT) {                        /* lo jala hacia la boca */
+            f32 d;
+            dx = s->x - o->x;  dz = s->z - o->z;
+            d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+            if (d > TONG_SPEED) { o->x += mulf32(divf32(dx, d), TONG_SPEED);  o->z += mulf32(divf32(dz, d), TONG_SPEED); }
+            o->vx = o->vz = 0;
+            if (o->y > 0 && o->vy > 0) o->vy = 0;
+            scaredT[(int)tongTo[i]] = 30;
+        }
+        return;
+    }
+    if (tongCd[i] > 0) { tongCd[i]--;  return; }
+    for (j = 0; j < MAX_SLIMES; j++) {                    /* el slime mas cercano a su alcance */
+        const Slime *o = &slimes[j];
+        f32 d2;
+        if (j == i || !o->active || IS_AMAL(o->type) || o->sucked || j == heldLargo || o->y > floattof32(1.0)) continue;
+        dx = o->x - s->x;  dz = o->z - s->z;
+        if (abs(dx) > TONG_MAX || abs(dz) > TONG_MAX) continue;
+        d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 < mulf32(TONG_MIN, TONG_MIN) || d2 >= bd) continue;
+        bd = d2;  best = j;
+    }
+    if (best < 0) return;
+    for (j = 0; j < MAX_SLIMES; j++) if (tongT[j] > 0 && tongTo[j] == best) return;   /* ya lo tiene otro */
+    tongTo[i] = (signed char)best;  tongT[i] = 1;
+    sfxAt(s->x, s->z, DutyCycle_25, 500, 1500, 6, 80);    /* fiuu: lanza el tentaculo */
+}
+
 /* v57: lo que hace el amalgama cada cuadro (saltar hacia su presa va en updateSlimes) */
 static int amalBiteCd = 0, amalHeldT = 0;
 static unsigned short amalLife[MAX_SLIMES];           /* v60: cuanto lleva vivo cada amalgama */
@@ -4555,8 +4819,9 @@ static void updateAmalgams(void)
 {
     int i, j, nAmal = 0;
     if (amalBiteCd > 0) amalBiteCd--;
+    if (amalGrowlT > 0) amalGrowlT--;
     for (i = 0; i < MAX_SLIMES; i++) {                    /* v60: al minuto se disuelve, este donde este */
-        if (!slimes[i].active || !IS_AMAL(slimes[i].type)) { amalLife[i] = 0;  continue; }
+        if (!slimes[i].active || !IS_AMAL(slimes[i].type)) { amalLife[i] = 0;  tongT[i] = 0;  tongCd[i] = 0;  continue; }
         if (++amalLife[i] >= AMAL_LIFE) {
             if (i == heldLargo) heldLargo = -1;
             slimes[i].sucked = 0;
@@ -4575,8 +4840,13 @@ static void updateAmalgams(void)
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
         f32 dx, dz;
-        if (!s->active || !IS_AMAL(s->type) || s->sucked || i == heldLargo) continue;
+        if (!s->active || !IS_AMAL(s->type) || s->sucked || i == heldLargo) { tongT[i] = 0;  continue; }
         if (isFrozen(s->x, s->z)) continue;
+        amalTongue(i);                                       /* v70 */
+        if (amalGrowlT <= 0 && abs(s->x - gpx) < I2F(12) && abs(s->z - gpz) < I2F(12)) {   /* v70: grune de vez en cuando */
+            amalGrowl(s, 70);
+            amalGrowlT = 180 + rand() % 180;
+        }
         /* el agua lo disuelve (lago, rio, mar) */
         if (s->y <= floattof32(0.05) && waterAt(s->x, s->z) != W_NONE) { amalDissolve(s);  continue; }
         /* se come los slimes que toca */
@@ -4587,6 +4857,7 @@ static void updateAmalgams(void)
             dx = o->x - s->x;  dz = o->z - s->z;  r = LARGO_R + slimeRad(o->type);
             if (abs(o->y - s->y) > LARGO_H || mulf32(dx, dx) + mulf32(dz, dz) > mulf32(r, r)) continue;
             o->active = 0;
+            if (tongT[i] > 0 && tongTo[i] == j) { tongT[i] = 0;  tongCd[i] = 150 + rand() % 90; }   /* v70: se lo trago */
             sfxAt(s->x, s->z, DutyCycle_50, 300, 80, 14, 110);     /* ñam oscuro */
             if (++s->owed >= 2 && nAmal < AMAL_MAX) {               /* lleno: se divide en dos */
                 int k;
@@ -5028,6 +5299,62 @@ static void updateItems(void)
 /* Slimes                                                              */
 /* ------------------------------------------------------------------ */
 
+/* ---- v76: Slime de Agua: su casa es un estanque del rancho o una poza de La Playa ---- */
+static const short aguaPool[2][2] = { { -122, 46 }, { -119, -67 } };   /* las pozas de agua dulce de la playa */
+#define AGUA_PER_POOL 3
+static int pondAt(f32 x, f32 z)                    /* estanque con (x, z) dentro del agua, o -1 */
+{
+    int i;
+    for (i = 0; i < NUM_PLOTS; i++) {
+        if (plotType[i] != PLOT_POND || PLOT_LOCKED(i)) continue;
+        if (abs(x - I2F(plotCX[i])) < I2F(POND_IN) && abs(z - I2F(plotCZ[i])) < I2F(POND_IN)) return i;
+    }
+    return -1;
+}
+static int aguaWet(const Slime *s) { return !s->sucked && (waterAt(s->x, s->z) == W_FRESH || pondAt(s->x, s->z) >= 0); }
+/* Hacia donde queda su casa: 1 si esta lejos de ella (y deja el vector en dx, dz) */
+static int aguaHome(const Slime *s, f32 *dx, f32 *dz)
+{
+    int i;
+    f32 bd = AGUA_HOME_R, bx = 0, bz = 0, r = 0;
+    for (i = 0; i < NUM_PLOTS + 2; i++) {
+        f32 x, z, d;
+        if (i < NUM_PLOTS) {
+            if (plotType[i] != PLOT_POND || PLOT_LOCKED(i)) continue;
+            x = I2F(plotCX[i]) - s->x;  z = I2F(plotCZ[i]) - s->z;
+        } else {
+            x = I2F(aguaPool[i - NUM_PLOTS][0]) - s->x;  z = I2F(aguaPool[i - NUM_PLOTS][1]) - s->z;
+        }
+        if (abs(x) >= bd || abs(z) >= bd) continue;
+        d = sqrtf32(mulf32(x, x) + mulf32(z, z));
+        if (d < bd) { bd = d;  bx = x;  bz = z;  r = (i < NUM_PLOTS) ? I2F(POND_IN) - floattof32(1.5) : I2F(4); }
+    }
+    if (r == 0 || bd <= r) return 0;
+    *dx = bx;  *dz = bz;
+    return 1;
+}
+/* Los silvestres: hasta 3 en cada poza, cuando andas cerca (pero no encima) */
+static void spawnAgua(void)
+{
+    int p, i, n;
+    for (p = 0; p < 2; p++) {
+        f32 cx = I2F(aguaPool[p][0]), cz = I2F(aguaPool[p][1]), dx = cx - gpx, dz = cz - gpz;
+        if (abs(dx) > I2F(38) || abs(dz) > I2F(38)) continue;
+        if (abs(dx) < I2F(12) && abs(dz) < I2F(12)) continue;
+        for (n = 0, i = 0; i < MAX_SLIMES; i++)
+            if (slimes[i].active && slimes[i].type == T_AGUA && abs(slimes[i].x - cx) < I2F(12) && abs(slimes[i].z - cz) < I2F(12)) n++;
+        if (n >= AGUA_PER_POOL) continue;
+        for (i = 0; i < MAX_SLIMES; i++) if (!slimes[i].active) break;
+        if (i >= MAX_SLIMES) return;
+        {
+            int a = rand() & 0x7FFF;
+            f32 r = I2F(1) + (rand() % 3) * 4096;
+            initSlime(&slimes[i], T_AGUA, cx + mulf32(sinLerp(a), r), cz + mulf32(cosLerp(a), r));
+        }
+        return;
+    }
+}
+
 static void initSlime(Slime *s, int type, f32 x, f32 z)
 {
     if (s >= slimes && s < slimes + MAX_SLIMES) {          /* v61: lo de la cara empieza de cero */
@@ -5048,7 +5375,7 @@ static void initSlime(Slime *s, int type, f32 x, f32 z)
     s->ignoreVac = 0;
     s->digest = 0;
     s->owed = 0;
-    s->hunger = HUNGER_START;
+    s->hunger = (type == T_AGUA) ? 0 : HUNGER_START;
     s->bumped = 0;
     s->fade = 0;
 }
@@ -5121,7 +5448,7 @@ static int countWild(void)
 
 /* Un slime silvestre aparece lejos del jugador, fuera del rancho y en terreno suave */
 /* Que slimes viven en cada zona (0 Fresa todo, 1 Arandano fruta, 2 Ambar verdura, 3 Lava carne, 4 Limon verdura, 5 Antiguo fruta) */
-static const int zoneSlime[6][2] = { {0, 0}, {0, 0}, {2, 4}, {1, 3}, {5, 5}, {0, 1} };   /* v54: Playa: Fresa y Arandano (el de agua vendra despues) */   /* Reef: Fresa, Moss: Ambar+Limon, Quarry: Arandano+Lava, Ruinas: Antiguo */
+static const int zoneSlime[6][2] = { {0, 0}, {0, 0}, {2, 4}, {1, 3}, {5, 5}, {0, 1} };   /* v54: Playa: Fresa y Arandano (v76: el de Agua sale aparte, en las pozas) */   /* Reef: Fresa, Moss: Ambar+Limon, Quarry: Arandano+Lava, Ruinas: Antiguo */
 
 static void spawnWild(void)
 {
@@ -5186,7 +5513,7 @@ static void despawnFar(void)
 
 static int dietAllowsPure(int t, int food)
 {
-    return slimeCat[t] < 0 || slimeCat[t] == foodCat[food];
+    return slimeCat[t] == -1 || (slimeCat[t] >= 0 && slimeCat[t] == foodCat[food]);   /* v76: -2 (Agua) no come */
 }
 
 /* Un slime PURO se come el plort de otro tipo (y se vuelve largo).
@@ -5194,6 +5521,7 @@ static int dietAllowsPure(int t, int food)
 static int canEatPlort(int slimeType, int plortType)
 {
     if (IS_AMAL(slimeType)) return 0;
+    if (slimeType == T_AGUA || plortType == T_AGUA) return 0;   /* v76: el Agua ni come plorts ni hace largos */
     if (IS_LARGO(slimeType)) return !hasPart(slimeType, plortType);
     return plortType != slimeType;
 }
@@ -5215,14 +5543,14 @@ static int findFood(const Slime *s, f32 *dx, f32 *dz)
     f32 best = mulf32(SEEK_R, SEEK_R);
     if (!IS_AMAL(s->type) && hasPart(s->type, 1)) best = mulf32(SEEK_R * 8 / 5, SEEK_R * 8 / 5);   /* v64: el Arandano huele la comida de mas lejos (y se la gana a los demas) */
 
-    if (s->hunger < HUNGER_EAT) return 0;
+    int hungry = s->hunger >= HUNGER_EAT;              /* v70: los plorts se los comen aunque esten llenos */
 
     for (j = 0; j < MAX_ITEMS; j++) {
         const Item *it = &items[j];
         f32 ex, ez, d2;
         if (!it->active || it->sucked) continue;
         if (IS_PLORT(it->kind)) { if (!canEatPlort(s->type, it->kind - ITEM_PLORT0)) continue; }
-        else if (!IS_FOOD(it->kind) || !dietAllows(s->type, it->kind - ITEM_FOOD0)) continue;
+        else if (!hungry || !IS_FOOD(it->kind) || !dietAllows(s->type, it->kind - ITEM_FOOD0)) continue;
         ex = it->x - s->x;
         ez = it->z - s->z;
         d2 = mulf32(ex, ex) + mulf32(ez, ez);
@@ -5257,8 +5585,12 @@ static int natDrop(Plant *p)
     if (!p->active || p->plot >= 0 || p->stage != 2) return 0;
     if (FOOD_IS_FRUIT(p->food)) {
         if (p->count <= 0) return 0;
-        if (!spawnItem(ITEM_FOOD0 + p->food, p->x + vx * 20, floattof32(0.8), p->z + vz * 20, vx, 0, vz)) return 0;
-        if (p->count == BERRY_MAX) p->timer = BERRY_REGROW;
+        int ang = rand() & 0x7FFF;                         /* v70: cae a un lado del arbusto (no debajo, donde no la alcanzan) */
+        f32 sx = sinLerp(ang), cz = cosLerp(ang);
+        f32 rr = (p->plot == PLANT_TREE) ? floattof32(1.5) : floattof32(0.9), fy = (p->plot == PLANT_TREE) ? floattof32(2.2) : floattof32(0.8);   /* v75: del arbol cae de la copa */
+        if (!spawnItem(ITEM_FOOD0 + p->food, p->x + mulf32(sx, rr), fy, p->z + mulf32(cz, rr),
+                       mulf32(sx, floattof32(0.03)), 0, mulf32(cz, floattof32(0.03)))) return 0;
+        if (p->count == FRUIT_MAX(p)) p->timer = BERRY_REGROW;
         p->count--;
     } else {
         if (!spawnItem(ITEM_FOOD0 + p->food, p->x, floattof32(0.3), p->z, vx, floattof32(0.12), vz)) return 0;
@@ -5320,6 +5652,7 @@ static void collideSlimes(void)
             f32 dx, dz, dy, d2, d, nx, nz, half;
 
             if (!b->active || b->sucked) continue;
+            if (b->x - a->x > I2F(2) || a->x - b->x > I2F(2) || b->z - a->z > I2F(2) || a->z - b->z > I2F(2)) continue;   /* v76: lejos, ni se calcula */
             minD = slimeRad(a->type) + slimeRad(b->type);      /* los largos ocupan mas lugar */
 
             dy = a->y - b->y;
@@ -5441,7 +5774,7 @@ static void updateSlimes(void)
         if (s->ignoreVac > 0) s->ignoreVac--;
         if (isFrozen(s->x, s->z)) continue;
 
-        if (s->hunger < HUNGER_MAX && (int)((tick + i) % HUNGER_TICK) == 0) s->hunger++;   /* v60: mas lento */
+        if (s->type != T_AGUA && s->hunger < HUNGER_MAX && (int)((tick + i) % HUNGER_TICK) == 0) s->hunger++;   /* v60: mas lento (v76: el Agua no tiene hambre) */
 
         if (s->sucked) {
             /* en la succion: la aspiradora lo mueve, sin gravedad */
@@ -5504,9 +5837,16 @@ static void updateSlimes(void)
                     s->heading = angleFromDir(nx, nz);
                     s->vx = mulf32(nx, hs);
                     s->vz = mulf32(nz, hs);
+                } else if (s->type == T_AGUA && aguaHome(s, &fx, &fz) && (d = sqrtf32(mulf32(fx, fx) + mulf32(fz, fz))) > 0) {
+                    /* v76: el Agua vuelve a su estanque (o a su poza) */
+                    f32 nx = divf32(fx, d), nz = divf32(fz, d);
+                    s->heading = angleFromDir(nx, nz);
+                    s->vx = mulf32(nx, hs * 3 / 2);
+                    s->vz = mulf32(nz, hs * 3 / 2);
                 } else {
                     /* salto al azar */
                     s->heading = (s->heading + (rand() % 16384) - 8192) & 0x7FFF;
+                    if (s->type == T_AGUA) hs = hs * 2 / 5;                /* v76: en casa se mueve poquito */
                     s->vx = mulf32(sinLerp(s->heading), hs);
                     s->vz = mulf32(cosLerp(s->heading), hs);
                 }
@@ -5570,7 +5910,7 @@ static void updateSlimes(void)
 /* Comer y soltar plorts */
 static void updateEating(void)
 {
-    int i, j;
+    int i, j, hungry;
     f32 eatR;
 
     for (i = 0; i < MAX_SLIMES; i++) {
@@ -5605,9 +5945,13 @@ static void updateEating(void)
             continue;
         }
         if (s->owed > 0) continue;
+        if (s->type == T_AGUA) {                          /* v76: filtra el agua y suelta su plort solo (mojado) */
+            if (aguaWet(s) && ++s->fade >= AGUA_PLORT_T) { s->fade = 0;  s->owed = 1;  s->digest = 40; }
+            continue;
+        }
 
-        /* sin hambre suficiente no come, aunque tenga comida enfrente */
-        if (s->hunger < HUNGER_EAT) continue;
+        /* sin hambre suficiente no come comida, aunque la tenga enfrente (v70: los plorts si) */
+        hungry = s->hunger >= HUNGER_EAT;
         eatR = IS_LARGO(s->type) ? EAT_R + floattof32(0.35) : EAT_R;   /* el largo es mas ancho */
 
         for (j = 0; j < MAX_ITEMS; j++) {
@@ -5620,7 +5964,7 @@ static void updateEating(void)
                 if (!canEatPlort(s->type, it->kind - ITEM_PLORT0)) continue;
                 food = -1;
             } else {
-                if (!IS_FOOD(it->kind)) continue;
+                if (!hungry || !IS_FOOD(it->kind)) continue;
                 food = it->kind - ITEM_FOOD0;
                 if (!dietAllows(s->type, food)) continue;
             }
@@ -5637,8 +5981,10 @@ static void updateEating(void)
             it->active = 0;                  /* se la comio */
             if (!sndAt(SN_COMER, s->x, s->z, 100, 16))
                 sfxAt(s->x, s->z, SFX_NOISE, 2500, 800, 5, 70);                  /* nom */
-            s->hunger -= HUNGER_FOOD;
-            if (s->hunger < 0) s->hunger = 0;
+            if (food >= 0) {                 /* v70: un plort no llena */
+                s->hunger -= HUNGER_FOOD;
+                if (s->hunger < 0) s->hunger = 0;
+            }
             s->digest = DIGEST_FRAMES;
             if (food < 0 && IS_LARGO(s->type)) {
                 /* v57: un largo con un tercer plort: se vuelve Slime amalgama */
@@ -5656,9 +6002,11 @@ static void updateEating(void)
                 s->fade = 0;
                 if (s->y == 0 && s->vy == 0) s->vy = floattof32(0.22);   /* saltito al crecer */
                 noteText = "Nacio un slime largo!";
-                sfxAt(s->x, s->z, DutyCycle_25, 523, 523, 6, 90);               /* arpegio: se vuelve largo */
-                sfxPlay(DutyCycle_25, 659, 659, 6, 80, 6, 64);
-                sfxPlay(DutyCycle_25, 784, 1047, 12, 80, 12, 64);
+                if (!sndAtF(SN_LARGO, s->x, s->z, 120, 20, SND_RATE)) {           /* v71: campanitas que brillan (sfx_largo) */
+                    sfxAt(s->x, s->z, DutyCycle_25, 523, 523, 6, 90);           /* sin el archivo: el arpegio de chip */
+                    sfxPlay(DutyCycle_25, 659, 659, 6, 80, 6, 64);
+                    sfxPlay(DutyCycle_25, 784, 1047, 12, 80, 12, 64);
+                }
                 noteTimer = 150;
             } else if (IS_LARGO(s->type)) {
                 /* largo: 1 plort de cada parte; con la favorita de cualquiera, 2 de cada una */
@@ -5772,8 +6120,12 @@ static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
         if (mulf32(dx, fx) + mulf32(dz, fz) <= mulf32(d, VAC_CONE)) continue;
 
         if (FOOD_IS_FRUIT(p->food)) {
-            if (spawnItem(ITEM_FOOD0 + p->food, p->x, floattof32(1.1), p->z, 0, 0, 0)) {
-                if (p->count == BERRY_MAX) p->timer = BERRY_REGROW;
+            f32 hx = p->x, hy = floattof32(1.1), hz = p->z;
+            if (p->plot == PLANT_TREE) {                     /* v75: se desprende de la copa, del lado donde estas */
+                hx -= mulf32(divf32(dx, d), floattof32(1.4));  hz -= mulf32(divf32(dz, d), floattof32(1.4));  hy = floattof32(2.2);
+            }
+            if (spawnItem(ITEM_FOOD0 + p->food, hx, hy, hz, 0, 0, 0)) {
+                if (p->count == FRUIT_MAX(p)) p->timer = BERRY_REGROW;
                 p->count--;
                 harvestCd = HARVEST_CD;
             }
@@ -5825,6 +6177,7 @@ static void waterSuck(f32 px, f32 py, f32 pz, f32 fx, f32 fz, int pitch)
         f32 eyeY = py + EYE_H - mulf32(d, divf32(sinLerp(pitch), cosLerp(pitch)));   /* a que altura va la mirada ahi */
         if (waterAt(x, z) == W_FRESH && eyeY < WATER_Y + I2F(1)) hit = 1;
     }
+    if (abs(px - WELL_X) < I2F(3) && abs(pz - WELL_Z) < I2F(3)) hit = 1;   /* v73: el pozo del rancho */
     if (!hit) { waterSuckT = 0; return; }
     if (upLevel[PU_TANK] == 0) {
         if (waterWarnCd == 0) { noteText = "Te falta el tanque de agua";  noteTimer = 120;  waterWarnCd = 200;  hudDirty = 1; }
@@ -6162,7 +6515,7 @@ static void updateMarket(void)
         if (it->y < SELL_Y0 || it->y > SELL_Y1) continue;
 
         dx = it->x - SELL_X;
-        dz = it->z - MKT_Z;
+        dz = it->z - SELL_Z;
         if (mulf32(dx, dx) + mulf32(dz, dz) > mulf32(SELL_R, SELL_R)) continue;
 
         t = it->kind - ITEM_PLORT0;
@@ -6743,6 +7096,61 @@ static void drawSlimeBody(int r, int g, int b)
     drawSlimeBody2(r, g, b, r, g, b);
 }
 
+/* v77: el Slime de Agua (diseno de Emi): bajito, plano y ancho de abajo como los slimes de las
+ * primeras versiones, y un poco transparente para que se vea liquido. Mismos poligonos que un slime normal. */
+static const v16 AG_R[SB_RINGS] = { floattov16(1.10), floattov16(1.02), floattov16(0.86), floattov16(0.52) };
+static const v16 AG_Y[SB_RINGS] = { floattov16(0.00), floattov16(0.14), floattov16(0.44), floattov16(0.74) };
+#define AG_TOP  floattov16(0.86)
+static void aguaBand(int k, int k2)
+{
+    int i;
+    glBegin(GL_QUAD_STRIP);
+    for (i = 0; i <= 6; i++) {
+        int m = i % 6;
+        glVertex3v16((v16)((HX[m] * AG_R[k]) >> 12), AG_Y[k], (v16)((HZ[m] * AG_R[k]) >> 12));
+        glVertex3v16((v16)((HX[m] * AG_R[k2]) >> 12), AG_Y[k2], (v16)((HZ[m] * AG_R[k2]) >> 12));
+    }
+    glEnd();
+}
+static void drawAguaBody(int phase)
+{
+    const int r = slimeCol[T_AGUA][0], g = slimeCol[T_AGUA][1], b = slimeCol[T_AGUA][2];
+    v16 rt = AG_R[SB_RINGS - 1], yt = AG_Y[SB_RINGS - 1];
+    int i, j, ripple = sinLerp(phase & 0x7FFF) >> 7;      /* la punta se mece como agua */
+    glPolyFmt(POLY_ALPHA(AGUA_ALPHA) | POLY_CULL_NONE | POLY_ID(8));
+    if (slimeLowDetail == LOD_TINY) {
+        setColor(SH(r, 80), SH(g, 80), SH(b, 80));
+        aguaBand(0, 2);
+        rt = AG_R[2];  yt = AG_Y[2];
+    } else if (slimeLowDetail) {                          /* lejos: un anillo menos */
+        setColor(SH(r, 78), SH(g, 78), SH(b, 78));
+        aguaBand(0, 2);
+        setColor(r, g, b);
+        aguaBand(2, 3);
+    } else {
+        setColor(SH(r, 70), SH(g, 70), SH(b, 70));       /* el charquito de abajo */
+        aguaBand(0, 1);
+        setColor(SH(r, 86), SH(g, 86), SH(b, 86));
+        aguaBand(1, 2);
+        setColor(r, g, b);
+        aguaBand(2, 3);
+    }
+    glBegin(GL_TRIANGLES);                               /* arriba, mas claro (brillo del agua) */
+    setColor(mini(31, r + 8), mini(31, g + 4), 31);
+    for (i = 0; i < 6; i++) {
+        j = (i + 1) % 6;
+        glVertex3v16((v16)((HX[i] * rt) >> 12), yt, (v16)((HZ[i] * rt) >> 12));
+        glVertex3v16((v16)((HX[j] * rt) >> 12), yt, (v16)((HZ[j] * rt) >> 12));
+        glVertex3v16((v16)ripple, AG_TOP, 0);
+    }
+    glEnd();
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+    glPushMatrix();                                      /* la cara, pegada al cuerpo (que es mas bajito) */
+    glTranslatef32(0, -floattof32(0.08), -floattof32(0.04));
+    drawFace();
+    glPopMatrix(1);
+}
+
 /* Alas de la Hada: dos triangulos por lado que aletean (se dibujan por los dos lados) */
 static void drawHadaWings(int flap)
 {
@@ -6827,6 +7235,44 @@ static void drawSlimeAccent(int type, int phase)
     }
 }
 
+/* v70: los tentaculos del amalgama: una cinta en cruz (se ve desde cualquier lado) y la punta */
+static int tongDrawn = 0;                   /* (pruebas) */
+static void drawTongues(void)
+{
+    int i;
+    tongDrawn = 0;
+    for (i = 0; i < MAX_SLIMES; i++) {
+        const Slime *s = &slimes[i], *o;
+        f32 dx, dz, d, ex, ez, ey, px, pz, y0;
+        int k;
+        if (tongT[i] <= 0 || !s->active || i == heldLargo) continue;
+        o = &slimes[(int)tongTo[i]];
+        if (!o->active || culled(s->x, s->z, 6)) continue;
+        dx = o->x - s->x;  dz = o->z - s->z;
+        d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+        if (d < floattof32(0.3)) continue;
+        k = tongT[i] < TONG_EXT ? tongT[i] * 4096 / TONG_EXT : 4096;   /* estirandose */
+        y0 = s->y + floattof32(0.45);
+        ex = mulf32(dx, k);  ez = mulf32(dz, k);  ey = mulf32(o->y + floattof32(0.3) - y0, k);
+        px = mulf32(divf32(-dz, d), floattof32(0.15));  pz = mulf32(divf32(dx, d), floattof32(0.15));
+        fogFor(s->x, s->z);
+        glPushMatrix();
+        glTranslatef32(s->x, terrainY(s->x, s->z) + y0, s->z);
+        glBegin(GL_QUADS);
+        setColor(26, 7, 18);                              /* acostada */
+        glVertex3v16((v16)px, 0, (v16)pz);  glVertex3v16((v16)-px, 0, (v16)-pz);
+        glVertex3v16((v16)(ex - px / 2), (v16)ey, (v16)(ez - pz / 2));  glVertex3v16((v16)(ex + px / 2), (v16)ey, (v16)(ez + pz / 2));
+        setColor(20, 5, 15);                              /* parada */
+        glVertex3v16(0, floattov16(0.15), 0);  glVertex3v16(0, -floattov16(0.15), 0);
+        glVertex3v16((v16)ex, (v16)(ey - floattof32(0.07)), (v16)ez);  glVertex3v16((v16)ex, (v16)(ey + floattof32(0.07)), (v16)ez);
+        glEnd();
+        glTranslatef32(ex, ey - floattof32(0.1), ez);   /* la punta: una bolita que se pega */
+        drawBox(floattov16(0.13), floattov16(0.2), floattov16(0.13), 28, 10, 22);
+        glPopMatrix(1);
+        tongDrawn++;
+    }
+}
+
 /* v57: Slime amalgama (diseno propio): cuerpo morado lodoso con la cupula verde enfermo,
  * tres ojos amarillos que brillan (desparejos) y una corona de puas chuecas que se mueven */
 #define AMAL_ACC_P  32
@@ -6875,6 +7321,7 @@ static void drawSlimeModel(int type, int phase)
 {
     int ta, tb;
     if (IS_AMAL(type)) { drawAmalModel(phase);  return; }   /* v57 */
+    if (type == T_AGUA) { drawAguaBody(phase);  return; }  /* v77: cuerpo liquido */
     ta = partA(type);  tb = partB(type);
     drawSlimeBody2(slimeCol[ta][0], slimeCol[ta][1], slimeCol[ta][2],
                    slimeCol[tb][0], slimeCol[tb][1], slimeCol[tb][2]);
@@ -6900,6 +7347,7 @@ static void drawSlimeModel(int type, int phase)
 /* v68: el animo de la cara. Afuera (los silvestres) siempre contentos aunque tengan hambre (Emi) */
 static int moodOf(const Slime *s, int idx)
 {
+    if (s->type == T_AGUA && !scaredT[idx] && s->digest == 0) return aguaWet(s) ? MOOD_HAPPY : MOOD_HUNGRY;   /* v76: seco esta triste */
     return scaredT[idx] ? MOOD_SCARED : (s->digest > 0) ? MOOD_EAT :
            (s->hunger >= HUNGER_EAT && inRanchM(s->x, s->z, 0)) ? MOOD_HUNGRY : MOOD_HAPPY;
 }
@@ -7001,6 +7449,7 @@ static void drawSlime(const Slime *s, int lod)
         return;
     }
 
+    if (s->type == T_AGUA && gy < WATER_Y - floattof32(0.3)) gy = WATER_Y - floattof32(0.3);   /* v76: flota en la poza */
     glPushMatrix();
     glTranslatef32(s->x + ox, gy + s->y + SHADOW_LIFT + oy, s->z + oz);    /* sobre la sombra: no la atraviesa */
     glRotateYi(yaw);
@@ -7226,7 +7675,7 @@ static void capsUpdate(f32 px, f32 pz)
         {
             static char msg[40];
             snprintf(msg, sizeof msg, "Capsula %d/%d: $%d+nota", capsCount(), NUM_CAPS, d->money);
-            pediaUnlock(33 + c, 0);                                 /* v65: la nota de Lupe va a la Slimepedia */
+            pediaUnlock(PE_NOTE0 + c, 0);                              /* v65: la nota de Lupe va a la Slimepedia */
             noteText = msg;  noteTimer = 240;  hudDirty = 1;
         }
         if (!sndPlayF(SN_VENDER2, 120, 64, 15000)) SFX_BUY();
@@ -7590,6 +8039,7 @@ static int padCellColor(int wx, int wz, int *r, int *g, int *b)
         else if (t == PLOT_GARDEN) { *r = 12; *g = 8;  *b = 5; }          /* v68: toda la parcela es tierra de cultivo */
         else if (t == PLOT_SILO)   { *r = ring ? 14 : 19; *g = ring ? 14 : 19; *b = ring ? 15 : 20; }
         else if (t == PLOT_COOP)   { *r = ring ? 18 : 27; *g = ring ? 13 : 22; *b = ring ? 6 : 9; }
+        else if (t == PLOT_POND)   { *r = ring ? 12 : 15; *g = ring ? 19 : 23; *b = ring ? 9 : 11; }   /* v76: pasto alrededor del agua */
         else                       { *r = ring ? 17 : 24; *g = ring ? 12 : 20; *b = ring ? 7 : 13; }
         return i;
     }
@@ -7760,12 +8210,14 @@ static void drawGrass(void)
             if (padCellColor(F2I(x) & ~3, F2I(z) & ~3, &k, &k, &k) >= 0) continue;   /* ni en parcelas */
             if (abs(x - HOUSE_X) < HOUSE_HX + I2F(1) && abs(z - HOUSE_Z) < HOUSE_HZ + I2F(1)) continue;   /* ni en la casa */
             if (abs(x - MKT_X) < I2F(4) && abs(z - MKT_Z) < I2F(4)) continue;                            /* ni en el mercado */
+            if (abs(x - WELL_X) < I2F(2) && abs(z - WELL_Z) < I2F(2)) continue;                          /* v73: ni en el pozo */
             if (abs(x - TALLER_X) < I2F(3) && abs(z - TALLER_Z) < I2F(2)) continue;                      /* v56: ni en el taller */
             gy = terrainY(x, z);
             sc = 4096 - clampi((d2 - (GRASS_R - 3) * (GRASS_R - 3)) * 4096 / (GRASS_R * GRASS_R - (GRASS_R - 3) * (GRASS_R - 3)), 0, 4096);
             if (sc < 400) continue;
             fogFor(x, z);
             flower = ((hv >> 30) == 0);                        /* 1 de cada 4 matas lleva flor */
+            if (z > I2F(83) && z < I2F(95) && x > -I2F(4) && x < I2F(32) && abs(x - I2F(PATH_X)) > I2F(3)) flower = ((hv >> 30) != 3);   /* v73: jardin junto al camino */
             glPushMatrix();
             glTranslatef32(x, gy, z);
             glRotateYi((hv >> 7) & 0x7FFF);
@@ -7964,9 +8416,34 @@ static void drawWater(void)
 
 /* Planta: arbusto con bayas, verdura o brote */
 static void drawGarden(const Plant *p);
+/* v75: las frutas en la copa del arbol (el arbol lo dibuja drawTree) */
+static void drawTreeFruit(const Plant *p)
+{
+    int zn = zoneAt(F2I(p->x), F2I(p->z)), sc = treeFruitScale(zn), k, n = mini(p->count, TREE_FRUITS);
+    f32 dx = p->x - gpx, dz = p->z - gpz;
+    if (n <= 0 || culled(p->x, p->z, 3)) return;
+    if (mulf32(dx, dx) + mulf32(dz, dz) > I2F(20 * 20)) return;       /* de lejos el arbol es mas simple: sin frutas */
+    fogFor(p->x, p->z);
+    glPushMatrix();
+    glTranslatef32(p->x, p->gy, p->z);
+    glScalef32(sc, sc, sc);
+    for (k = 0; k < n; k++) {
+        int ang = k * (32768 / TREE_FRUITS) + ((k & 1) ? 1500 : 0);
+        f32 rad = (zn == Z_BEACH) ? floattof32(0.32) : (k & 1) ? floattof32(0.95) : floattof32(1.34);   /* por fuera de la copa y colgando abajo */
+        f32 fy  = (zn == Z_BEACH) ? floattof32(2.15) - (k & 1) * floattof32(0.12) : (k & 1) ? floattof32(1.55) : floattof32(2.2);
+        glPushMatrix();
+        glTranslatef32(mulf32(sinLerp(ang), rad), fy, mulf32(cosLerp(ang), rad));
+        glScalef32(3300 * 4096 / sc, 3300 * 4096 / sc, 3300 * 4096 / sc);
+        drawBayaShape(p->food);
+        glPopMatrix(1);
+    }
+    glPopMatrix(1);
+}
+
 static void drawPlant(const Plant *p)
 {
     if (p->plot >= 0) { drawGarden(p);  return; }         /* v68: el huerto se dibuja aparte */
+    if (p->plot == PLANT_TREE) { if (p->stage == 2) drawTreeFruit(p);  return; }   /* v75 */
     if (culled(p->x, p->z, 1)) return;
     fogFor(p->x, p->z);
 
@@ -8095,6 +8572,151 @@ static void drawGarden(const Plant *p)
     }
 }
 
+/* v73: el pozo de la subida: aro de piedra, agua, dos postes, techito y una cubeta */
+static void drawWell(void)
+{
+    f32 y;
+    int k;
+    if (culled(WELL_X, WELL_Z, 3)) return;
+    fogFor(WELL_X, WELL_Z);
+    y = terrainY(WELL_X, WELL_Z);
+    glPushMatrix();
+    glTranslatef32(WELL_X, y, WELL_Z);
+    texBegin(GT_STONE, WELL_X, WELL_Z);
+    for (k = 0; k < 4; k++) {                                             /* el aro: 4 muros (bajan para no flotar en la subida) */
+        glPushMatrix();
+        glRotateYi(ANG(90) * k);
+        glTranslatef32(0, floattof32(0.1), floattof32(0.95));
+        drawBox(floattov16(1.2), floattov16(0.9), floattov16(0.25), 20, 20, 19);
+        glPopMatrix(1);
+    }
+    texEnd();
+    glPushMatrix();                                                       /* el agua */
+    glTranslatef32(0, floattof32(0.55), 0);
+    drawBox(floattov16(0.72), floattov16(0.02), floattov16(0.72), 6, 16, 26);
+    glPopMatrix(1);
+    texBegin(GT_WOOD, WELL_X, WELL_Z);
+    for (k = -1; k <= 1; k += 2) {                                        /* postes */
+        glPushMatrix();
+        glTranslatef32(k * floattof32(1.05), floattof32(1.0), 0);
+        drawBox(floattov16(0.1), floattov16(1.25), floattov16(0.1), 18, 12, 6);
+        glPopMatrix(1);
+    }
+    glPushMatrix();                                                       /* el palo de la cuerda */
+    glTranslatef32(0, floattof32(1.75), 0);
+    drawBox(floattov16(1.05), floattov16(0.06), floattov16(0.06), 16, 10, 5);
+    glPopMatrix(1);
+    boxTexSwap = 1;
+    for (k = -1; k <= 1; k += 2) {                                        /* techito de dos aguas */
+        glPushMatrix();
+        glTranslatef32(0, floattof32(2.35), k * floattof32(0.5));
+        glRotateXi(k * ANG(32));
+        drawBox(floattov16(1.35), floattov16(0.05), floattov16(0.65), 25, 9, 7);
+        glPopMatrix(1);
+    }
+    texEnd();
+    glPushMatrix();                                                       /* la cubeta en la orilla */
+    glTranslatef32(floattof32(0.55), floattof32(1.1), floattof32(0.6));
+    drawBox(floattov16(0.16), floattov16(0.16), floattov16(0.16), 14, 18, 22);
+    glPopMatrix(1);
+    glPopMatrix(1);
+}
+
+/* v74: una flor de dos rombos cruzados (como las del pasto) */
+static void decoFlower(f32 x, f32 y, f32 z, int c)
+{
+    static const unsigned char fc[4][3] = { { 31, 31, 28 }, { 31, 24, 6 }, { 29, 14, 22 }, { 22, 20, 31 } };
+    const unsigned char *f = fc[c & 3];
+    const v16 w = floattov16(0.13), cy = floattov16(0.42);
+    glPushMatrix();
+    glTranslatef32(x, y, z);
+    glBegin(GL_QUADS);
+    setColor(6, 18, 6);                                                   /* el tallo (una tira delgada) */
+    glVertex3v16(-floattov16(0.02), 0, 0); glVertex3v16(floattov16(0.02), 0, 0); glVertex3v16(floattov16(0.02), cy, 0); glVertex3v16(-floattov16(0.02), cy, 0);
+    setColor(f[0], f[1], f[2]);
+    glVertex3v16(-w, cy, 0); glVertex3v16(0, cy - w, 0); glVertex3v16(w, cy, 0); glVertex3v16(0, cy + w, 0);
+    setColor(f[0] - 3, f[1] - 3, f[2] - 3);
+    glVertex3v16(0, cy, -w); glVertex3v16(0, cy - w, 0); glVertex3v16(0, cy, w); glVertex3v16(0, cy + w, 0);
+    glEnd();
+    glPopMatrix(1);
+}
+/* v74: jardinera de madera con tierra y flores. along = 1: larga en x; 0: larga en z */
+static void drawPlanter(f32 px, f32 pz, int along, int seed)
+{
+    f32 y = terrainY(px, pz);
+    int k;
+    if (culled(px, pz, 3)) return;
+    fogFor(px, pz);
+    glPushMatrix();
+    glTranslatef32(px, y, pz);
+    texBegin(GT_WOOD, px, pz);  boxTexSwap = along;
+    drawBox(along ? floattov16(2.4) : floattov16(0.6), floattov16(0.45), along ? floattov16(0.6) : floattov16(2.4), 22, 14, 7);
+    texEnd();
+    drawBox(along ? floattov16(2.2) : floattov16(0.45), floattov16(0.5), along ? floattov16(0.45) : floattov16(2.2), 11, 7, 4);   /* tierra */
+    glPopMatrix(1);
+    if (abs(px - gpx) > I2F(24) || abs(pz - gpz) > I2F(24)) return;      /* las flores solo de cerca */
+    for (k = 0; k < 8; k++) {
+        f32 o = floattof32(-1.9) + k * floattof32(0.54), s = (k & 1) ? floattof32(0.15) : -floattof32(0.15);
+        decoFlower(px + (along ? o : s), y + floattof32(0.48), pz + (along ? s : o), seed + k * 3 + (k >> 1));
+    }
+}
+static void drawTerraceDeco(void)
+{
+    f32 y;
+    int k;
+    drawPlanter(I2F(41), floattof32(99.5), 1, 0);                        /* al frente, viendo a la subida */
+    drawPlanter(I2F(51), I2F(106), 0, 1);                                /* junto al muro del este */
+    if (!culled(BENCH_X, BENCH_Z, 2)) {                                   /* la banca */
+        y = terrainY(BENCH_X, BENCH_Z);
+        fogFor(BENCH_X, BENCH_Z);
+        glPushMatrix();
+        glTranslatef32(BENCH_X, y, BENCH_Z);
+        texBegin(GT_WOOD, BENCH_X, BENCH_Z);
+        for (k = -1; k <= 1; k += 2) {
+            glPushMatrix();
+            glTranslatef32(k * floattof32(1.05), 0, 0);
+            drawBox(floattov16(0.08), floattov16(0.42), floattov16(0.28), 14, 9, 4);
+            glPopMatrix(1);
+        }
+        boxTexSwap = 1;
+        glPushMatrix();
+        glTranslatef32(0, floattof32(0.42), 0);
+        drawBox(floattov16(1.25), floattov16(0.08), floattov16(0.32), 24, 16, 8);   /* asiento */
+        glTranslatef32(0, floattof32(0.1), floattof32(0.3));
+        drawBox(floattov16(1.25), floattov16(0.45), floattov16(0.05), 22, 14, 7);   /* respaldo (del lado del arbol) */
+        glPopMatrix(1);
+        texEnd();
+        glPopMatrix(1);
+    }
+    if (!culled(CRATE_X, CRATE_Z, 2)) {                                   /* cajas y barril del mercado */
+        y = terrainY(CRATE_X, CRATE_Z);
+        fogFor(CRATE_X, CRATE_Z);
+        glPushMatrix();
+        glTranslatef32(CRATE_X, y, CRATE_Z);
+        texBegin(GT_WOOD, CRATE_X, CRATE_Z);
+        drawBox(floattov16(0.5), floattov16(0.9), floattov16(0.5), 23, 16, 8);
+        glPushMatrix();
+        glTranslatef32(floattof32(0.1), floattof32(0.9), floattof32(0.05));
+        glRotateYi(ANG(18));
+        drawBox(floattov16(0.38), floattov16(0.7), floattov16(0.38), 25, 18, 9);
+        glPopMatrix(1);
+        glPushMatrix();
+        glTranslatef32(floattof32(0.3), 0, floattof32(1.25));
+        drawBox(floattov16(0.45), floattov16(0.6), floattov16(0.45), 21, 14, 7);
+        glPopMatrix(1);
+        texEnd();
+        if (abs(CRATE_X - gpx) < I2F(24) && abs(CRATE_Z - gpz) < I2F(24)) {   /* plorts de adorno en la caja de arriba */
+            glPushMatrix();
+            glTranslatef32(floattof32(0.1), floattof32(1.6), floattof32(0.05));
+            drawBox(floattov16(0.16), floattov16(0.26), floattov16(0.16), 30, 14, 20);
+            glTranslatef32(floattof32(0.22), 0, floattof32(0.12));
+            drawBox(floattov16(0.14), floattov16(0.22), floattov16(0.14), 12, 18, 31);
+            glPopMatrix(1);
+        }
+        glPopMatrix(1);
+    }
+}
+
 static void drawMarket(void)
 {
     static const u8 flash[3] = { 20, 31, 22 };           /* el anillo verde brilla al vender */
@@ -8102,6 +8724,7 @@ static void drawMarket(void)
     fogFor(MKT_X, MKT_Z);
     glPushMatrix();
     glTranslatef32(MKT_X, terrainY(MKT_X, MKT_Z), MKT_Z);
+    glRotateYi(MKT_ROT);
     DRAW_MESH(mercado, MERCADO, saleFlash > 0 ? flash : NULL);
     glPopMatrix(1);
 }
@@ -8146,18 +8769,19 @@ static void drawHouse(void)
 }
 
 /* Marco de salida al Llanuras Slime: dos postes y un travesano que cruzan todo el paso */
-/* v49: el paso a La Canada. Cerrado: porton de madera y letrero con el precio. Abierto: solo dos postes. */
-static void drawCanadaGate(void)
+/* v49: el paso a La Canada. Cerrado: porton de madera y letrero con el precio. Abierto: solo dos postes.
+ * v72: lo mismo sirve para los 4 portones (los dos de La Canada y los dos de El Mirador): todos cruzan un paso de 8 en x = gx. */
+static void drawExpGate(f32 gx, int gz0, int gz1, int open)
 {
-    f32 gx = I2F(RANCH_X1 + WALL_M), gz = I2F((CAN_GZ0 + CAN_GZ1) / 2);
-    int open = expOpen & EXP_CANADA, k;
+    f32 gz = I2F((gz0 + gz1) / 2);
+    int k;
     if (culled(gx, gz, 8)) return;
     fogFor(gx, gz);
     glPushMatrix();
     glTranslatef32(gx, terrainY(gx, gz), gz);
     for (k = -1; k <= 1; k += 2) {                                        /* postes a los lados */
         glPushMatrix();
-        glTranslatef32(0, 0, k * I2F((CAN_GZ1 - CAN_GZ0) / 2));
+        glTranslatef32(0, 0, k * I2F((gz1 - gz0) / 2));
         texBegin(GT_WOOD, gx, gz);
         drawBox(floattov16(0.3), floattov16(3.0), floattov16(0.3), 18, 12, 6);
         texEnd();
@@ -8185,20 +8809,80 @@ static void drawCanadaGate(void)
         texEnd();
     }
     glPopMatrix(1);
-
-    if (open) return;
-    fogFor(CAN_SIGN_X, CAN_SIGN_Z);                                       /* el letrero */
+}
+/* el letrero de "se vende" (side: de que lado se lee, -1 = desde el oeste, 1 = desde el este) */
+static void drawExpSign(f32 sx, f32 sz, int side)
+{
+    if (culled(sx, sz, 2)) return;
+    fogFor(sx, sz);
     glPushMatrix();
-    glTranslatef32(CAN_SIGN_X, terrainY(CAN_SIGN_X, CAN_SIGN_Z), CAN_SIGN_Z);
-    texBegin(GT_WOOD, CAN_SIGN_X, CAN_SIGN_Z);
+    glTranslatef32(sx, terrainY(sx, sz), sz);
+    texBegin(GT_WOOD, sx, sz);
     drawBox(floattov16(0.1), floattov16(1.3), floattov16(0.1), 16, 11, 6);
     glTranslatef32(0, floattof32(1.2), 0);
     boxTexSwap = 1;
     drawBox(floattov16(0.08), floattov16(0.7), floattov16(0.75), 28, 22, 13);
     texEnd();
-    glTranslatef32(-floattof32(0.1), floattof32(0.2), 0);
+    glTranslatef32(side * floattof32(0.1), floattof32(0.2), 0);
     drawBox(floattov16(0.02), floattov16(0.3), floattov16(0.5), 8, 26, 10); /* una franja verde: "se vende" */
     glPopMatrix(1);
+}
+/* v72: el mirador de madera en lo alto de la loma: piso, barandal, un catalejo y una bandera */
+static void drawLookout(void)
+{
+    f32 lx = I2F(MIR_LOOK_X), lz = I2F(MIR_LOOK_Z), ly;
+    int k;
+    if (culled(lx, lz, 6)) return;
+    ly = terrainY(lx, lz);
+    fogFor(lx, lz);
+    glPushMatrix();
+    glTranslatef32(lx, ly, lz);
+    texBegin(GT_WOOD, lx, lz);
+    glPushMatrix();                                                       /* el piso de tablas */
+    glTranslatef32(0, floattof32(0.1), 0);
+    boxTexSwap = 1;
+    drawBox(floattov16(2.4), floattov16(0.2), floattov16(2.4), 24, 17, 10);
+    glPopMatrix(1);
+    for (k = 0; k < 4; k++) {                                             /* postes de las esquinas */
+        glPushMatrix();
+        glTranslatef32((k & 1) ? floattof32(2.2) : -floattof32(2.2), 0, (k & 2) ? floattof32(2.2) : -floattof32(2.2));
+        drawBox(floattov16(0.15), floattov16(1.3), floattov16(0.15), 18, 12, 6);
+        glPopMatrix(1);
+    }
+    for (k = 0; k < 3; k++) {                                             /* barandal (el lado este queda abierto: por ahi se sube) */
+        glPushMatrix();
+        if (k == 0)      { glTranslatef32(-floattof32(2.2), floattof32(1.1), 0);  drawBox(floattov16(0.08), floattov16(0.12), floattov16(2.2), 26, 18, 9); }
+        else             { glTranslatef32(0, floattof32(1.1), (k == 1) ? -floattof32(2.2) : floattof32(2.2));  boxTexSwap = 1;
+                           drawBox(floattov16(2.2), floattov16(0.12), floattov16(0.08), 26, 18, 9); }
+        glPopMatrix(1);
+    }
+    texEnd();
+    glPushMatrix();                                                       /* el catalejo: tripie y tubo mirando al mar */
+    glTranslatef32(-floattof32(1.3), 0, 0);
+    drawBox(floattov16(0.07), floattov16(1.1), floattov16(0.07), 10, 8, 6);
+    glTranslatef32(0, floattof32(1.15), 0);
+    glRotateZi(ANG(12));
+    drawBox(floattov16(0.6), floattov16(0.13), floattov16(0.13), 24, 20, 6);
+    glTranslatef32(-floattof32(0.6), 0, 0);
+    drawBox(floattov16(0.05), floattov16(0.17), floattov16(0.17), 8, 18, 26);
+    glPopMatrix(1);
+    glPushMatrix();                                                       /* la bandera */
+    glTranslatef32(floattof32(2.2), 0, floattof32(2.2));
+    drawBox(floattov16(0.06), floattov16(3.4), floattov16(0.06), 26, 26, 24);
+    glTranslatef32(0, floattof32(3.0), floattof32(0.6));
+    drawBox(floattov16(0.03), floattov16(0.35), floattov16(0.6), 6, 24, 20);
+    glPopMatrix(1);
+    glPopMatrix(1);
+}
+static void drawCanadaGate(void)
+{
+    drawExpGate(I2F(RANCH_X1 + WALL_M), CAN_GZ0, CAN_GZ1, expOpen & EXP_CANADA);
+    drawExpGate(I2F(CAN_X1 + WALL_M), CEX_Z0, CEX_Z1, expOpen & EXP_CANADA);          /* v72: salida al Denso Verde */
+    drawExpGate(I2F(RANCH_X0 - WALL_M), MIR_GZ0, MIR_GZ1, expOpen & EXP_MIRADOR);     /* v72: El Mirador */
+    drawExpGate(I2F(MIR_X0 - WALL_M), MEX_Z0, MEX_Z1, expOpen & EXP_MIRADOR);         /* v72: salida a La Playa */
+    if (!(expOpen & EXP_CANADA))  drawExpSign(CAN_SIGN_X, CAN_SIGN_Z, -1);
+    if (!(expOpen & EXP_MIRADOR)) drawExpSign(MIR_SIGN_X, MIR_SIGN_Z, 1);
+    drawLookout();
 }
 
 /* v52: entrada del rancho mas vistosa: bases de piedra, postes de madera con remate,
@@ -8711,6 +9395,37 @@ static void drawCoop(int i)
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
 }
 
+/* v76: Estanque: aro de piedras, agua y dos hojas de lirio */
+static void drawPond(int i)
+{
+    f32 cx = I2F(plotCX[i]), cz = I2F(plotCZ[i]);
+    int k, w = sinLerp((tick * 160 + i * 3000) & 0x7FFF) >> 9;
+    glPushMatrix();
+    glTranslatef32(cx, 0, cz);
+    texBegin(GT_STONE, cx, cz);
+    for (k = 0; k < 4; k++) {
+        glPushMatrix();
+        glRotateYi(ANG(90) * k);
+        glTranslatef32(0, 0, I2F(POND_IN) + floattof32(0.3));
+        drawBox(floattov16(POND_IN + 0.6), floattov16(0.4), floattov16(0.3), (k & 1) ? 19 : 21, (k & 1) ? 19 : 21, (k & 1) ? 18 : 20);
+        glPopMatrix(1);
+    }
+    texEnd();
+    glPolyFmt(POLY_ALPHA(24) | POLY_CULL_NONE | POLY_ID(7));   /* el agua (un poco transparente) */
+    glPushMatrix();
+    glTranslatef32(0, floattof32(0.2) + w, 0);
+    drawBox(floattov16(POND_IN), floattov16(0.02), floattov16(POND_IN), 8, 20, 29);
+    glPopMatrix(1);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+    for (k = 0; k < 2; k++) {                            /* hojas de lirio que se mecen */
+        glPushMatrix();
+        glTranslatef32(k ? floattof32(2.3) : -floattof32(2.6), floattof32(0.24) + w, k ? -floattof32(2.2) : floattof32(1.9));
+        drawBox(floattov16(0.45), floattov16(0.03), floattov16(0.4), 6, 22, 7);
+        glPopMatrix(1);
+    }
+    glPopMatrix(1);
+}
+
 /* Silo: torre de seis lados con techo */
 static void drawSilo(int i)
 {
@@ -8753,6 +9468,7 @@ static void drawPlotStructure(int i)
     if (plotType[i] == PLOT_CORRAL)      drawCorral(i);
     else if (plotType[i] == PLOT_SILO)   drawSilo(i);
     else if (plotType[i] == PLOT_COOP)   drawCoop(i);
+    else if (plotType[i] == PLOT_POND)   drawPond(i);
     glPopMatrix(1);
 }
 
@@ -9659,8 +10375,8 @@ static void gpuCount(int *p, int *v)
 
 /* Costo de un slime segun su detalle (poligonos y vertices; medido, ver pruebas) */
 static const unsigned char bodyP[3] = { 32, 21, 14 }, bodyV[3] = { 92, 58, 40 };   /* v61: completo +5 cuadros de la cara */
-static const unsigned char accP[NUM_TYPES] = { 0, 5, 8, 12, 6, 19, 0 },
-                           accV[NUM_TYPES] = { 0, 15, 24, 36, 18, 72, 0 };
+static const unsigned char accP[NUM_TYPES] = { 0, 5, 8, 12, 6, 19, 0, 0 },
+                           accV[NUM_TYPES] = { 0, 15, 24, 36, 18, 72, 0, 0 };   /* v77: el Agua ya no lleva gota */
 static void slimeCost(int type, int lod, int *p, int *v)
 {
     int ta = partA(type), tb = partB(type);
@@ -9937,6 +10653,8 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawMarket();
     drawHouse();
     drawTaller();                                          /* v56 */
+    drawWell();                                            /* v73 */
+    drawTerraceDeco();                                     /* v74 */
     drawGate();
     drawCanadaGate();
     drawGordos();                                          /* v63: Gordos y teletransportadores */
@@ -9944,6 +10662,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 
     drawRemotePlayers();
 
+    drawTongues();                                         /* v70: (antes de repartir lo que sobra para los slimes) */
     planDetail(vac);                                       /* cuanto detalle cabe para slimes y objetos */
     for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i], itemLod[i]);
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i], slimeLod[i]);   /* el pegado va en la boquilla */
@@ -10052,7 +10771,7 @@ static void drawRemotePlayers(void)
 /* ------------------------------------------------------------------ */
 
 #define SAVE_MAGIC    0x53524453u           /* 'SRDS' */
-#define SAVE_VERSION  5                     /* v49: 11 parcelas + ampliaciones compradas (4 = con mapa, 3 = sin mapa, 2 = 24 slimes) */
+#define SAVE_VERSION  6                     /* v76: 8 tipos de slime (con el de Agua). 5 = v49-v75; v49: 11 parcelas + ampliaciones compradas (4 = con mapa, 3 = sin mapa, 2 = 24 slimes) */
 #define SAVE_PATH     "slimeranch.sav"
 #define SAVE_TMP      "slimeranch.tmp"
 
@@ -10069,45 +10788,60 @@ static int tester = 0;
 #define SAVE_TMPF()   (tester ? TESTER_TMP : SAVE_TMP)
 
 /* Todo lo que cambia en una partida. Tambien sirve como "foto" del mundo para el multijugador.
- * NP = cuantas parcelas (8 hasta v48, 11 desde v49). */
-#define SAVE_COMMON_N(NP)                   \
+ * NP = cuantas parcelas (8 hasta v48, 11 desde v49). NT = tipos de slime (7 hasta v75, 8 desde v76 con el de Agua). */
+#define OLD_TYPES     7                     /* v76: tipos de slime que habia antes del Slime de Agua */
+#define SAVE_COMMON_NT(NP, NT)              \
     int money, dayClock, energy;            \
-    int price[NUM_TYPES];                   \
+    int price[NT];                          \
     int plotType[NP];                       \
     int plotUp[NP];                         \
-    int siloAmt[NP][SILO_KINDS];            \
+    int siloAmt[NP][NUM_FOODS + (NT)];      \
     Plant gardens[(NP) * SPOTS_PER];        \
     Slot slots[NUM_SLOTS];
-typedef struct {
-    SAVE_COMMON_N(NUM_PLOTS)
-    Slime slimes[SAVE_SLIMES1];             /* v60: los primeros 60 (lo demas va en slimes2) */
-    Item items[MAX_ITEMS];
-    u8 mapSeen[OMAP_BYTES];                 /* v45: lo que ya exploraste (mapa viejo; desde v58 va en mapSeen2) */
-    int expOpen;                            /* v49: ampliaciones compradas */
-    int soldToday[NUM_TYPES];               /* v50: lo vendido hoy (al final: los de v49 no lo traen) */
-    int feedKind[NUM_PLOTS], feedAmt[NUM_PLOTS];          /* v53: alimentadores */
-    int colKind[NUM_PLOTS][2], colAmt[NUM_PLOTS][2];      /* v53: recolectores */
-    int resStore[NUM_RES];                                /* v56: deposito del taller */
-    int upLevel[4];                                       /* v56: mejoras del jugador (mochila, energia, botas, jetpack) */
-    int veinKey[VEIN_KEYS], veinTaken[VEIN_KEYS], veinKeys;   /* v56: vetas ya aspiradas hoy */
-    int upLevel2[2];                                      /* v57: vida y tanque de agua */
-    int hp;                                               /* v57 */
-    u8 mapSeen2[MAP_BYTES];                               /* v58: el mapa mas grande */
-    int coopStock[NUM_PLOTS];                             /* v60: nidos de los gallineros */
-    Slime slimes2[MAX_SLIMES - SAVE_SLIMES1];             /* v60: los slimes que no cabian antes */
-    int gordoFed[NUM_GORDOS], gordoDone;                  /* v63: Gordos */
-    int capsOpen;                                         /* v64: capsulas abiertas */
-    u32 pediaSeen[2], pediaRead[2];                       /* v65: Slimepedia (vista / leida) */
-} SaveBlob;
-#define V5I_SIZE  offsetof(SaveBlob, pediaSeen)   /* version 5 de v64 (sin Slimepedia) */
-#define V5H_SIZE  offsetof(SaveBlob, capsOpen)    /* version 5 de v63 (sin capsulas) */
-#define V5G_SIZE  offsetof(SaveBlob, gordoFed)    /* version 5 de v60-v62 (sin Gordos) */
-#define V5F_SIZE  offsetof(SaveBlob, coopStock)   /* version 5 de v58-v59 (dia de 10 min) */
-#define V5A_SIZE  offsetof(SaveBlob, soldToday)   /* version 5 de v49 */
-#define V5B_SIZE  offsetof(SaveBlob, feedKind)    /* version 5 de v50-v52 (sin maquinas) */
-#define V5C_SIZE  offsetof(SaveBlob, resStore)    /* version 5 de v53-v55 (sin taller) */
-#define V5D_SIZE  offsetof(SaveBlob, upLevel2)    /* version 5 de v56 (sin vida ni tanque) */
-#define V5E_SIZE  offsetof(SaveBlob, mapSeen2)    /* version 5 de v57 (mapa chico) */
+#define SAVE_COMMON_N(NP)  SAVE_COMMON_NT(NP, OLD_TYPES)   /* los guardados de antes */
+#define SAVE_PLOTS1  11                     /* v72: las parcelas de antes van donde siempre; las de El Mirador, al final (mir) */
+#define MIR_PLOTS    (NUM_PLOTS - SAVE_PLOTS1)
+#define SAVEBLOB_BODY(NT, NS)                                                                   \
+    SAVE_COMMON_NT(SAVE_PLOTS1, NT)                                                         \
+    Slime slimes[SAVE_SLIMES1];             /* v60: los primeros 60 (lo demas va en slimes2) */ \
+    Item items[MAX_ITEMS];                                                                  \
+    u8 mapSeen[OMAP_BYTES];                 /* v45: mapa viejo (desde v58 va en mapSeen2) */ \
+    int expOpen;                            /* v49: ampliaciones compradas */               \
+    int soldToday[NT];                      /* v50: lo vendido hoy */                       \
+    int feedKind[SAVE_PLOTS1], feedAmt[SAVE_PLOTS1];      /* v53: alimentadores */         \
+    int colKind[SAVE_PLOTS1][2], colAmt[SAVE_PLOTS1][2];  /* v53: recolectores */          \
+    int resStore[NUM_RES];                                /* v56: deposito del taller */   \
+    int upLevel[4];                                       /* v56: mejoras del jugador */   \
+    int veinKey[VEIN_KEYS], veinTaken[VEIN_KEYS], veinKeys;   /* v56: vetas */             \
+    int upLevel2[2];                                      /* v57: vida y tanque de agua */ \
+    int hp;                                               /* v57 */                        \
+    u8 mapSeen2[MAP_BYTES];                               /* v58: el mapa mas grande */    \
+    int coopStock[SAVE_PLOTS1];                           /* v60: nidos de los gallineros */ \
+    Slime slimes2[(NS) - SAVE_SLIMES1];                   /* v60: los slimes que no cabian antes */ \
+    int gordoFed[NUM_GORDOS], gordoDone;                  /* v63: Gordos */                \
+    int capsOpen;                                         /* v64: capsulas abiertas */     \
+    u32 pediaSeen[2], pediaRead[2];                       /* v65: Slimepedia */            \
+    struct {                                              /* v72: las 4 parcelas de El Mirador */ \
+        int plotType[MIR_PLOTS], plotUp[MIR_PLOTS], siloAmt[MIR_PLOTS][NUM_FOODS + (NT)]; \
+        Plant gardens[MIR_PLOTS * SPOTS_PER];                                               \
+        int feedKind[MIR_PLOTS], feedAmt[MIR_PLOTS], colKind[MIR_PLOTS][2], colAmt[MIR_PLOTS][2], coopStock[MIR_PLOTS]; \
+    } mir;                                                                                  \
+    int pediaVer;                           /* v72: 1 = ya trae El Mirador; v76: 2 = ya trae el Slime de Agua */
+typedef struct { SAVEBLOB_BODY(NUM_TYPES, MAX_SLIMES) } SaveBlob;     /* version 6 (v76) */
+typedef struct { SAVEBLOB_BODY(OLD_TYPES, OLD_MAX_SLIMES) } SaveBlobV5;   /* version 5 (v49-v75): 7 tipos de slime */
+/* una parcela del guardado: las primeras 11 en su lugar de siempre, las demas en mir */
+#define SB_PLOT(b, fld, i)  (*((i) < SAVE_PLOTS1 ? &(b)->fld[i] : &(b)->mir.fld[(i) - SAVE_PLOTS1]))
+#define V5K_SIZE  sizeof(SaveBlobV5)                /* version 5 de v72-v75 */
+#define V5J_SIZE  offsetof(SaveBlobV5, mir)         /* version 5 de v65-v71 (11 parcelas) */
+#define V5I_SIZE  offsetof(SaveBlobV5, pediaSeen)   /* version 5 de v64 (sin Slimepedia) */
+#define V5H_SIZE  offsetof(SaveBlobV5, capsOpen)    /* version 5 de v63 (sin capsulas) */
+#define V5G_SIZE  offsetof(SaveBlobV5, gordoFed)    /* version 5 de v60-v62 (sin Gordos) */
+#define V5F_SIZE  offsetof(SaveBlobV5, coopStock)   /* version 5 de v58-v59 (dia de 10 min) */
+#define V5A_SIZE  offsetof(SaveBlobV5, soldToday)   /* version 5 de v49 */
+#define V5B_SIZE  offsetof(SaveBlobV5, feedKind)    /* version 5 de v50-v52 (sin maquinas) */
+#define V5C_SIZE  offsetof(SaveBlobV5, resStore)    /* version 5 de v53-v55 (sin taller) */
+#define V5D_SIZE  offsetof(SaveBlobV5, upLevel2)    /* version 5 de v56 (sin vida ni tanque) */
+#define V5E_SIZE  offsetof(SaveBlobV5, mapSeen2)    /* version 5 de v57 (mapa chico) */
 
 /* Guardados viejos (8 parcelas). Se siguen pudiendo cargar. */
 typedef struct { SAVE_COMMON_N(BASE_PLOTS) } SaveCommon8;
@@ -10186,7 +10920,7 @@ static void findHome(void)
     if (chdir(argDir[0] ? argDir : orig) != 0) { if (chdir(orig) != 0) { } }   /* nada: partida nueva junto al .nds */
 }
 #else
-static void findHome(void) { }
+static void findHome(void) { (void)homeHas; }
 #endif
 static int fsTries = 0;                     /* (pruebas) cuantas veces se intento */
 static void initStorage(void)
@@ -10389,17 +11123,22 @@ static void buildSaveBlob(SaveBlob *b)
     b->dayClock = dayClock;
     b->energy = energy;
     memcpy(b->price, price, sizeof(price));
-    memcpy(b->plotType, plotType, sizeof(plotType));
-    memcpy(b->plotUp, plotUp, sizeof(plotUp));
-    memcpy(b->siloAmt, siloAmt, sizeof(siloAmt));
+    for (i = 0; i < NUM_PLOTS; i++) {                     /* v72: parcela por parcela (las de El Mirador van en mir) */
+        SB_PLOT(b, plotType, i) = plotType[i];  SB_PLOT(b, plotUp, i) = plotUp[i];
+        memcpy(SB_PLOT(b, siloAmt, i), siloAmt[i], sizeof(siloAmt[i]));
+        SB_PLOT(b, feedKind, i) = feedKind[i];  SB_PLOT(b, feedAmt, i) = feedAmt[i];
+        memcpy(SB_PLOT(b, colKind, i), colKind[i], sizeof(colKind[i]));
+        memcpy(SB_PLOT(b, colAmt, i), colAmt[i], sizeof(colAmt[i]));
+        SB_PLOT(b, coopStock, i) = coopStock[i];
+    }
     memcpy(b->gardens, plants, sizeof(b->gardens));
+    memcpy(b->mir.gardens, plants + SAVE_PLOTS1 * SPOTS_PER, sizeof(b->mir.gardens));
+    b->pediaVer = 2;
     memcpy(b->slots, slots, sizeof(slots));
     memcpy(b->mapSeen2, mapSeen, sizeof(mapSeen));
     mapToOld(b->mapSeen);                                 /* el de antes tambien, por si acaso */
     b->expOpen = expOpen;
     memcpy(b->soldToday, soldToday, sizeof(soldToday));
-    memcpy(b->feedKind, feedKind, sizeof(feedKind));  memcpy(b->feedAmt, feedAmt, sizeof(feedAmt));
-    memcpy(b->colKind, colKind, sizeof(colKind));     memcpy(b->colAmt, colAmt, sizeof(colAmt));
     memcpy(b->resStore, resStore, sizeof(resStore));  memcpy(b->upLevel, upLevel, sizeof(b->upLevel));
     b->upLevel2[0] = upLevel[PU_HEALTH];  b->upLevel2[1] = upLevel[PU_TANK];  b->hp = hp;
     memcpy(b->veinKey, veinKey, sizeof(veinKey));     memcpy(b->veinTaken, veinTaken, sizeof(veinTaken));
@@ -10417,7 +11156,6 @@ static void buildSaveBlob(SaveBlob *b)
         bs->thrown = bs->bumped = 0;
         bs->ignoreVac = 0;
     }
-    memcpy(b->coopStock, coopStock, sizeof(coopStock));   /* v60 */
     memcpy(b->gordoFed, gordoFed, sizeof(gordoFed));  b->gordoDone = gordoDone;   /* v63 */
     b->capsOpen = capsOpen;                                /* v64 */
     memcpy(b->pediaSeen, pediaSeen, sizeof(pediaSeen));  memcpy(b->pediaRead, pediaRead, sizeof(pediaRead));   /* v65 */
@@ -10448,20 +11186,22 @@ static void applySaveBlob(const SaveBlob *b)
     dayClock = clampi(b->dayClock, 0, DAY_FRAMES - 1);
     energy   = clampi(b->energy, 0, ENERGY_MAX);
     tired = 0;  energyCool = 0;  sprintNow = 0;
-    for (i = 0; i < NUM_TYPES; i++) price[i] = clampi(b->price[i], 1, 9999);
+    for (i = 0; i < NUM_TYPES; i++) price[i] = b->price[i] > 0 ? clampi(b->price[i], 1, 9999) : basePrice[i];   /* v76: el plort nuevo empieza en su precio base */
     for (i = 0; i < NUM_PLOTS; i++) {
-        plotType[i] = (b->plotType[i] >= 0 && b->plotType[i] <= NUM_BUILDS) ? b->plotType[i] : PLOT_EMPTY;
-        plotUp[i]   = b->plotUp[i] & (UP_IRRIG * 2 - 1);
-        for (j = 0; j < SILO_KINDS; j++) siloAmt[i][j] = clampi(b->siloAmt[i][j], 0, 9999);
+        int pt = SB_PLOT(b, plotType, i);
+        plotType[i] = (pt >= 0 && pt <= NUM_BUILDS) ? pt : PLOT_EMPTY;
+        plotUp[i]   = SB_PLOT(b, plotUp, i) & (UP_IRRIG * 2 - 1);
+        for (j = 0; j < SILO_KINDS; j++) siloAmt[i][j] = clampi(SB_PLOT(b, siloAmt, i)[j], 0, 9999);
     }
     for (i = 0; i < MAX_PLANTS; i++) plants[i].active = 0;
     memcpy(plants, b->gardens, sizeof(b->gardens));
+    memcpy(plants + SAVE_PLOTS1 * SPOTS_PER, b->mir.gardens, sizeof(b->mir.gardens));   /* v72 */
     for (i = 0; i < NUM_SPOTS; i++) {
         plants[i].stage = clampi(plants[i].stage, 0, 2);
         plants[i].count = clampi(plants[i].count, 0, 99);
         plants[i].food  = clampi(plants[i].food, 0, NUM_FOODS - 1);
         if (FOOD_IS_MEAT(plants[i].food)) plants[i].food = 0;
-        plants[i].plot  = (plants[i].plot >= 0 && plants[i].plot < NUM_PLOTS) ? plants[i].plot : i;
+        plants[i].plot  = i / SPOTS_PER;                 /* v72: cada huerto es de su parcela, siempre */
         if (plants[i].stage == 2) {                      /* v68: huertos de antes: las piezas que faltan, por bits */
             plants[i].count = mini(plants[i].count, GARDEN_SPOTS);
             plants[i].timer = 0xFFFF & ~((1 << plants[i].count) - 1);
@@ -10473,7 +11213,7 @@ static void applySaveBlob(const SaveBlob *b)
         slots[i].count = clampi(slots[i].count, 0, capOf(slots[i].item));
         if (slots[i].count == 0) slots[i].hsum = 0;
     }
-    for (i = 0; i < NUM_PLOTS; i++) coopStock[i] = clampi(b->coopStock[i], 0, COOP_STOCK);   /* v60 */
+    for (i = 0; i < NUM_PLOTS; i++) coopStock[i] = clampi(SB_PLOT(b, coopStock, i), 0, COOP_STOCK);   /* v60 */
     for (i = 0; i < NUM_GORDOS; i++) gordoFed[i] = clampi(b->gordoFed[i], 0, gordoDef[i].need);   /* v63 */
     gordoDone = b->gordoDone & ((1 << NUM_GORDOS) - 1);  gordoNear = -1;  tpNear = -1;
     capsOpen = b->capsOpen & ((1 << NUM_CAPS) - 1);       /* v64 */
@@ -10501,14 +11241,14 @@ static void applySaveBlob(const SaveBlob *b)
         else mapReset();                                  /* partida de antes del mapa: empieza con el rancho */
     }
     mapOpen = 0;  marketOpen = 0;  nearMarket = 0;
-    expOpen = b->expOpen & EXP_CANADA;  nearSign = 0;  signConfirm = 0;
+    expOpen = b->expOpen & EXP_ALL;  nearSign = 0;  signConfirm = 0;
     for (i = 0; i < NUM_TYPES; i++) soldToday[i] = clampi(b->soldToday[i], 0, 9999);
     for (i = 0; i < NUM_PLOTS; i++) {                     /* v53: lo que guardan las maquinas */
-        feedKind[i] = clampi(b->feedKind[i], 0, NUM_FOODS - 1);
-        feedAmt[i]  = clampi(b->feedAmt[i], 0, FEED_MAX);
+        feedKind[i] = clampi(SB_PLOT(b, feedKind, i), 0, NUM_FOODS - 1);
+        feedAmt[i]  = clampi(SB_PLOT(b, feedAmt, i), 0, FEED_MAX);
         for (j = 0; j < 2; j++) {
-            colKind[i][j] = clampi(b->colKind[i][j], 0, NUM_TYPES - 1);
-            colAmt[i][j]  = clampi(b->colAmt[i][j], 0, COL_MAX);
+            colKind[i][j] = clampi(SB_PLOT(b, colKind, i)[j], 0, NUM_TYPES - 1);
+            colAmt[i][j]  = clampi(SB_PLOT(b, colAmt, i)[j], 0, COL_MAX);
         }
     }
     memset(pullTo, 0, sizeof(pullTo));
@@ -10520,15 +11260,19 @@ static void applySaveBlob(const SaveBlob *b)
     lastClockTen = -1;  hudDirty = 1;
     {                                                     /* v65: Slimepedia (las partidas de antes se llenan con lo que tenias) */
         u32 hi = (PEDIA_N >= 64) ? 0xFFFFFFFFu : (PEDIA_N > 32 ? (1u << (PEDIA_N - 32)) - 1 : 0);
-        pediaSeen[0] = b->pediaSeen[0];  pediaSeen[1] = b->pediaSeen[1] & hi;
-        pediaRead[0] = b->pediaRead[0] & pediaSeen[0];  pediaRead[1] = b->pediaRead[1] & pediaSeen[1];
+        pediaSeen[0] = b->pediaSeen[0];  pediaSeen[1] = b->pediaSeen[1];
+        pediaRead[0] = b->pediaRead[0];  pediaRead[1] = b->pediaRead[1];
+        if (b->pediaVer < 1) { pediaShift(pediaSeen, PE_MIRADOR - 1);  pediaShift(pediaRead, PE_MIRADOR - 1); }   /* v72: El Mirador entro en medio (antes del Agua: 27) */
+        if (b->pediaVer < 2) { pediaShift(pediaSeen, PE_AGUA);  pediaShift(pediaRead, PE_AGUA); }                 /* v76: y el Slime de Agua (7) */
+        pediaSeen[1] &= hi;
+        pediaRead[0] &= pediaSeen[0];  pediaRead[1] &= pediaSeen[1];
         pediaOpen = 0;  pediaRd = -1;  pediaCat = 0;  memset(pediaSel, 0, sizeof(pediaSel));
         if (!pediaSeen[0] && !pediaSeen[1]) pediaFromState();
     }
 }
 
 /* Pasa un guardado de 8 parcelas al formato nuevo (las parcelas de las ampliaciones quedan vacias) */
-static void convertOld(SaveBlob *out, const SaveCommon8 *c, const Slime *sl, int ns, const Item *it, int ni, const u8 *map)
+static void convertOld(SaveBlobV5 *out, const SaveCommon8 *c, const Slime *sl, int ns, const Item *it, int ni, const u8 *map)
 {
     int i;
     memset(out, 0, sizeof(*out));
@@ -10538,7 +11282,7 @@ static void convertOld(SaveBlob *out, const SaveCommon8 *c, const Slime *sl, int
     memcpy(out->plotUp, c->plotUp, sizeof(c->plotUp));
     memcpy(out->siloAmt, c->siloAmt, sizeof(c->siloAmt));
     memcpy(out->gardens, c->gardens, sizeof(c->gardens));
-    for (i = BASE_PLOTS * SPOTS_PER; i < NUM_SPOTS; i++) out->gardens[i].plot = i / SPOTS_PER;
+    for (i = BASE_PLOTS * SPOTS_PER; i < SAVE_PLOTS1 * SPOTS_PER; i++) out->gardens[i].plot = i / SPOTS_PER;
     memcpy(out->slots, c->slots, sizeof(c->slots));
     memcpy(out->slimes, sl, ns * sizeof(Slime));
     memcpy(out->items, it, ni * sizeof(Item));
@@ -10546,83 +11290,107 @@ static void convertOld(SaveBlob *out, const SaveCommon8 *c, const Slime *sl, int
     out->expOpen = 0;
 }
 
+/* v76: de la version 5 (7 tipos) a la 6 (8 tipos, con el Slime de Agua). Cambian los numeros de los
+ * objetos (despues de los slimes entra uno: el Slime de Agua; despues de los plorts, su plort) y los de los largos. */
+static int remapKind5(int k)
+{
+    if (k < OLD_TYPES) return k;                                          /* slimes */
+    if (k < OLD_TYPES + NUM_FOODS + OLD_TYPES) return k + 1;               /* comidas y plorts */
+    return k + 2;                                                          /* recursos y agua */
+}
+static int remapType5(int t)
+{
+    int k = 0, a, b;
+    if (t >= 0 && t < OLD_TYPES) return t;
+    if (t == OLD_TYPES + OLD_TYPES * (OLD_TYPES - 1) / 2) return T_AMAL;   /* el amalgama de antes */
+    for (a = 0; a < OLD_TYPES; a++)
+        for (b = a + 1; b < OLD_TYPES; b++, k++)
+            if (t == OLD_TYPES + k) return largoType(a, b);
+    return -1;
+}
+static void remapSlime5(Slime *d, const Slime *o)
+{
+    *d = *o;
+    if (d->active) { d->type = remapType5(o->type);  if (d->type < 0) d->active = 0; }
+}
+static void convert56(SaveBlob *o, const SaveBlobV5 *v)
+{
+    int i, k;
+    memset(o, 0, sizeof(*o));
+    o->money = v->money;  o->dayClock = v->dayClock;  o->energy = v->energy;
+    for (i = 0; i < NUM_TYPES; i++) o->price[i] = (i < OLD_TYPES) ? v->price[i] : 0;   /* 0: se pone el precio base al cargar */
+    for (i = 0; i < NUM_TYPES; i++) o->soldToday[i] = (i < OLD_TYPES) ? v->soldToday[i] : 0;
+    memcpy(o->plotType, v->plotType, sizeof(v->plotType));  memcpy(o->plotUp, v->plotUp, sizeof(v->plotUp));
+    for (i = 0; i < SAVE_PLOTS1; i++) for (k = 0; k < NUM_FOODS + OLD_TYPES; k++) o->siloAmt[i][k] = v->siloAmt[i][k];
+    memcpy(o->gardens, v->gardens, sizeof(v->gardens));
+    for (i = 0; i < NUM_SLOTS; i++) { o->slots[i] = v->slots[i];  o->slots[i].item = remapKind5(v->slots[i].item); }
+    for (i = 0; i < SAVE_SLIMES1; i++) remapSlime5(&o->slimes[i], &v->slimes[i]);
+    for (i = 0; i < OLD_MAX_SLIMES - SAVE_SLIMES1; i++) remapSlime5(&o->slimes2[i], &v->slimes2[i]);
+    for (i = 0; i < MAX_ITEMS; i++) { o->items[i] = v->items[i];  if (o->items[i].active) o->items[i].kind = remapKind5(v->items[i].kind); }
+    memcpy(o->mapSeen, v->mapSeen, sizeof(v->mapSeen));  o->expOpen = v->expOpen;
+    memcpy(o->feedKind, v->feedKind, sizeof(v->feedKind));  memcpy(o->feedAmt, v->feedAmt, sizeof(v->feedAmt));
+    memcpy(o->colKind, v->colKind, sizeof(v->colKind));     memcpy(o->colAmt, v->colAmt, sizeof(v->colAmt));
+    memcpy(o->resStore, v->resStore, sizeof(v->resStore));  memcpy(o->upLevel, v->upLevel, sizeof(v->upLevel));
+    memcpy(o->veinKey, v->veinKey, sizeof(v->veinKey));     memcpy(o->veinTaken, v->veinTaken, sizeof(v->veinTaken));
+    o->veinKeys = v->veinKeys;  memcpy(o->upLevel2, v->upLevel2, sizeof(v->upLevel2));  o->hp = v->hp;
+    memcpy(o->mapSeen2, v->mapSeen2, sizeof(v->mapSeen2));  memcpy(o->coopStock, v->coopStock, sizeof(v->coopStock));
+    memcpy(o->gordoFed, v->gordoFed, sizeof(v->gordoFed));  o->gordoDone = v->gordoDone;  o->capsOpen = v->capsOpen;
+    memcpy(o->pediaSeen, v->pediaSeen, sizeof(v->pediaSeen));  memcpy(o->pediaRead, v->pediaRead, sizeof(v->pediaRead));
+    memcpy(o->mir.plotType, v->mir.plotType, sizeof(v->mir.plotType));  memcpy(o->mir.plotUp, v->mir.plotUp, sizeof(v->mir.plotUp));
+    for (i = 0; i < MIR_PLOTS; i++) for (k = 0; k < NUM_FOODS + OLD_TYPES; k++) o->mir.siloAmt[i][k] = v->mir.siloAmt[i][k];
+    memcpy(o->mir.gardens, v->mir.gardens, sizeof(v->mir.gardens));
+    memcpy(o->mir.feedKind, v->mir.feedKind, sizeof(v->mir.feedKind));  memcpy(o->mir.feedAmt, v->mir.feedAmt, sizeof(v->mir.feedAmt));
+    memcpy(o->mir.colKind, v->mir.colKind, sizeof(v->mir.colKind));     memcpy(o->mir.colAmt, v->mir.colAmt, sizeof(v->mir.colAmt));
+    memcpy(o->mir.coopStock, v->mir.coopStock, sizeof(v->mir.coopStock));
+    o->pediaVer = v->pediaVer ? 1 : 0;
+}
+
 /* Lee un archivo de guardado; 1 si es valido */
 static int readSaveFile(const char *path, SaveBlob *out)
 {
     static SaveBlobV4 v4;
     static SaveBlobV2 v2;
+    static SaveBlobV5 v5;
+    static const u32 v5Size[11] = { V5K_SIZE, V5J_SIZE, V5I_SIZE, V5H_SIZE, V5G_SIZE, V5F_SIZE, V5E_SIZE, V5D_SIZE, V5C_SIZE, V5B_SIZE, V5A_SIZE };
     SaveHeader h;
     FILE *f = fopen(path, "rb");
-    int ok = 0;
+    int ok = 0, old = 0, k;                               /* old: 1 = hay que pasarlo de la version 5 a la 6 */
+    int newClock = 0;                                     /* v60: ya trae el reloj del dia nuevo */
     if (!f) return 0;
     if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == SAVE_MAGIC) {
         if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
             fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
-            ok = 1;
-        else if (h.version == SAVE_VERSION && h.size == V5I_SIZE &&     /* v64: sin Slimepedia */
-                 fread(out, V5I_SIZE, 1, f) == 1 && blobSum(out, V5I_SIZE) == h.sum) {
-            memset((char *)out + V5I_SIZE, 0, sizeof(SaveBlob) - V5I_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5H_SIZE &&     /* v63: sin capsulas */
-                 fread(out, V5H_SIZE, 1, f) == 1 && blobSum(out, V5H_SIZE) == h.sum) {
-            memset((char *)out + V5H_SIZE, 0, sizeof(SaveBlob) - V5H_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5G_SIZE &&     /* v60-v62: sin Gordos */
-                 fread(out, V5G_SIZE, 1, f) == 1 && blobSum(out, V5G_SIZE) == h.sum) {
-            memset((char *)out + V5G_SIZE, 0, sizeof(SaveBlob) - V5G_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5F_SIZE &&     /* v58-v59: dia de 10 minutos */
-                 fread(out, V5F_SIZE, 1, f) == 1 && blobSum(out, V5F_SIZE) == h.sum) {
-            memset((char *)out + V5F_SIZE, 0, sizeof(SaveBlob) - V5F_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5E_SIZE &&     /* v57: mapa chico */
-                 fread(out, V5E_SIZE, 1, f) == 1 && blobSum(out, V5E_SIZE) == h.sum) {
-            memset((char *)out + V5E_SIZE, 0, sizeof(SaveBlob) - V5E_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5D_SIZE &&     /* v56: sin vida ni tanque */
-                 fread(out, V5D_SIZE, 1, f) == 1 && blobSum(out, V5D_SIZE) == h.sum) {
-            memset((char *)out + V5D_SIZE, 0, sizeof(SaveBlob) - V5D_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5C_SIZE &&     /* v53-v55: sin taller ni mejoras */
-                 fread(out, V5C_SIZE, 1, f) == 1 && blobSum(out, V5C_SIZE) == h.sum) {
-            memset((char *)out + V5C_SIZE, 0, sizeof(SaveBlob) - V5C_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5B_SIZE &&     /* v50-v52: sin maquinas */
-                 fread(out, V5B_SIZE, 1, f) == 1 && blobSum(out, V5B_SIZE) == h.sum) {
-            memset((char *)out + V5B_SIZE, 0, sizeof(SaveBlob) - V5B_SIZE);
-            ok = 1;
-        }
-        else if (h.version == SAVE_VERSION && h.size == V5A_SIZE &&
-                 fread(out, V5A_SIZE, 1, f) == 1 && blobSum(out, V5A_SIZE) == h.sum) {
-            memset((char *)out + V5A_SIZE, 0, sizeof(SaveBlob) - V5A_SIZE);
-            ok = 1;
+            ok = 1, newClock = 1;
+        else if (h.version == 5) {                        /* v49-v75: todas las medidas que hubo */
+            for (k = 0; k < 11 && !ok; k++) {
+                if (h.size != v5Size[k]) continue;
+                memset(&v5, 0, sizeof(v5));
+                if (fread(&v5, v5Size[k], 1, f) == 1 && blobSum(&v5, v5Size[k]) == h.sum) {
+                    ok = 1;  old = 1;
+                    newClock = (k <= 4);                  /* de v60 en adelante (K, J, I, H, G) */
+                }
+            }
         }
         else if (h.version == 4 && h.size == sizeof(SaveBlobV4) &&
                  fread(&v4, sizeof(SaveBlobV4), 1, f) == 1 && blobSum(&v4, sizeof(SaveBlobV4)) == h.sum) {
-            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, v4.mapSeen);
-            ok = 1;
+            convertOld(&v5, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, v4.mapSeen);
+            ok = 1;  old = 1;
         }
         else if (h.version == 3 && h.size == V3_SIZE &&       /* sin mapa: el mapa queda en 0 */
                  fread(&v4, V3_SIZE, 1, f) == 1 && blobSum(&v4, V3_SIZE) == h.sum) {
-            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, NULL);
-            ok = 1;
+            convertOld(&v5, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, NULL);
+            ok = 1;  old = 1;
         }
         else if (h.version == 2 && h.size == sizeof(SaveBlobV2) &&
                  fread(&v2, sizeof(SaveBlobV2), 1, f) == 1 && blobSum(&v2, sizeof(SaveBlobV2)) == h.sum) {
-            convertOld(out, (const SaveCommon8 *)&v2, v2.slimes, V2_SLIMES, v2.items, V2_ITEMS, NULL);
-            ok = 1;
+            convertOld(&v5, (const SaveCommon8 *)&v2, v2.slimes, V2_SLIMES, v2.items, V2_ITEMS, NULL);
+            ok = 1;  old = 1;
         }
     }
     fclose(f);
+    if (ok && old) convert56(out, &v5);
     /* v60: en los guardados de antes el dia duraba 36000 cuadros: la misma hora en el reloj nuevo */
-    if (ok && !(h.version == SAVE_VERSION && (h.size == sizeof(SaveBlob) || h.size == V5G_SIZE || h.size == V5H_SIZE || h.size == V5I_SIZE)))
+    if (ok && !newClock)
         out->dayClock = (int)((long long)clampi(out->dayClock, 0, 35999) * DAY_FRAMES / 36000);
     return ok;
 }
@@ -11020,15 +11788,16 @@ static void sleepThroughNight(void)
     for (k = 0; k < MAX_PLANTS; k++) {
         Plant *p = &plants[k];
         if (!p->active || (p->stage != 1 && !(p->plot < 0 && p->stage == 0))) {
-            if (p->active && p->plot < 0 && p->stage == 2 && FOOD_IS_FRUIT(p->food)) p->count = BERRY_MAX;
+            if (p->active && p->plot < 0 && p->stage == 2 && FOOD_IS_FRUIT(p->food)) p->count = FRUIT_MAX(p);
             continue;
         }
         p->stage = 2;
-        p->count = (p->plot >= 0) ? gardenCap(p->plot) : FOOD_IS_FRUIT(p->food) ? BERRY_MAX : 1;
+        p->count = (p->plot >= 0) ? gardenCap(p->plot) : FOOD_IS_FRUIT(p->food) ? FRUIT_MAX(p) : 1;
         p->timer = (p->plot >= 0) ? 0 : BERRY_REGROW;
     }
     for (k = 0; k < MAX_SLIMES; k++)
-        if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / HUNGER_TICK);
+        if (slimes[k].active && slimes[k].type == T_AGUA) { if (aguaWet(&slimes[k])) slimes[k].fade = AGUA_PLORT_T - 90; }   /* v76: amanece con su plort listo */
+        else if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / HUNGER_TICK);
     if (dayClock + d >= DAY_FRAMES) newMarketDay();            /* paso la medianoche durmiendo */
     ranchRefill(0);                                            /* v60: despiertas a las 6:00 con todo lleno */
 }
@@ -11260,6 +12029,70 @@ static void initEngine(void)
     refreshSaveInfo();
 }
 
+/* v69: "comprar" en el menu del taller y en el de una parcela (con el boton tactil o con A) */
+static void tallerPress(void)
+{
+    int res = pupBuy(pupOrder[tallerSel]);
+    static const char *const msg[4] = { "Mejora lista!", "No te alcanza el dinero", "Ya esta al maximo", "Te faltan recursos" };
+    noteText = msg[res];
+    noteTimer = res ? 120 : 180;
+    if (res == 0) SFX_BUY(); else SFX_ERROR();
+    hudDirty = 1;
+}
+static void plotMenuPress(void)
+{
+    int isUp = (plotType[menuPlot] != PLOT_EMPTY);
+    int act = isUp ? menuAct[menuSel] : 0;
+    int res;
+    if (isUp && act == ACT_DEMOLISH && !menuConfirm) {      /* demoler pide confirmar */
+        menuConfirm = 1;
+        noteText = plotType[menuPlot] == PLOT_SILO ? "Se pierde lo del silo. Otra vez" : "Otra vez para demoler";
+        noteTimer = 150;
+        hudDirty = 1;
+        res = -1;
+    } else {
+        res = isUp ? tryUpgrade(menuPlot, act) : tryBuy(menuPlot, menuSel);
+    }
+    if (res == 0) SFX_BUY();
+    else if (res > 0) SFX_ERROR();
+    if (res == 0) {
+        noteText = !isUp ? "Construccion lista!" : act == ACT_DEMOLISH ? "Parcela demolida" :
+                   act == ACT_DELCROP ? "Cultivo quitado" : "Mejora lista!";
+        noteTimer = 180;
+        if (!isUp || act == ACT_DEMOLISH) menuPlot = -1;
+        else if (act == ACT_DELCROP) menuConfirm = 0;
+    } else if (res == 1) {
+        noteText = "No te alcanza el dinero";
+        noteTimer = 120;
+    } else if (res == 2) {
+        noteText = (isUp && act == ACT_DELCROP) ? "No hay nada sembrado" : "No se puede";
+        noteTimer = 120;
+    }
+    hudDirty = 1;
+}
+/* v69: los menus de compra con botones, como la Slimepedia: Arriba/Abajo elige, A compra, B sale.
+ * Devuelve 1 si un menu de compra esta abierto (entonces los botones no mueven ni la camara ni al jugador). */
+static int buyMenuKeys(u32 down)
+{
+    ListMenu lm;
+    int n, *sel;
+    if (menuPlot < 0 && !tallerOpen) return 0;
+    if (tallerOpen) { tallerMenuDef(&lm);  sel = &tallerSel; } else { plotMenuDef(&lm);  sel = &menuSel; }
+    n = lm.count;
+    if (down & KEY_B) {
+        if (tallerOpen) tallerOpen = 0; else menuPlot = -1;
+        hudDirty = 1;  SFX_BLIP();
+        return 1;
+    }
+    if (n > 0 && (down & (KEY_DOWN | KEY_UP))) {
+        *sel = (*sel + ((down & KEY_DOWN) ? 1 : n - 1)) % n;
+        menuConfirm = 0;  hudDirty = 1;  SFX_BLIP();
+    } else if (down & KEY_A) {
+        if (tallerOpen) tallerPress(); else plotMenuPress();
+    }
+    return 1;
+}
+
 /* Una partida. Devuelve cuando pides "Volver al menu principal" en la casa. */
 static int runGame(f32 px, f32 pz, int yaw)
 {
@@ -11292,6 +12125,8 @@ static int runGame(f32 px, f32 pz, int yaw)
         tick++;
         if (pediaOpen) {                                         /* v65: leyendo la Slimepedia te quedas quieto */
             pediaKeys(down & ~KEY_SELECT);
+            held &= ~(KEY_Y | KEY_A | KEY_X | KEY_B | KEY_L | KEY_R | KEY_START | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+        } else if (buyMenuKeys(down)) {                          /* v69: menus de compra con botones (la camara se queda quieta) */
             held &= ~(KEY_Y | KEY_A | KEY_X | KEY_B | KEY_L | KEY_R | KEY_START | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
         }
 
@@ -11414,8 +12249,23 @@ static int runGame(f32 px, f32 pz, int yaw)
             }
             {
                 f32 sdx = px - CAN_SIGN_X, sdz = pz - CAN_SIGN_Z;
-                int ns = (menuPlot < 0 && !(expOpen & EXP_CANADA) && abs(sdx) < floattof32(3.5) && abs(sdz) < floattof32(3.5));
+                f32 mdx = px - MIR_SIGN_X, mdz = pz - MIR_SIGN_Z;
+                int ns = 0;
+                if (menuPlot < 0 && !(expOpen & EXP_CANADA) && abs(sdx) < floattof32(3.5) && abs(sdz) < floattof32(3.5)) ns = 1;
+                if (menuPlot < 0 && !(expOpen & EXP_MIRADOR) && abs(mdx) < floattof32(3.5) && abs(mdz) < floattof32(3.5)) ns = 2;   /* v72 */
                 if (ns != nearSign) { nearSign = ns; signConfirm = 0; hudDirty = 1; }
+            }
+            {                                                         /* v72: arriba de El Mirador se ve todo el mapa */
+                static int onLook = 0;
+                int ol = (expOpen & EXP_MIRADOR) && lookoutAt(px, pz);
+                if (ol && !onLook && mapRevealAll()) {
+                    int zz;
+                    pediaUnlock(PE_MIRADOR, 0);
+                    for (zz = 0; zz < NUM_ZONES; zz++) if ((mapZones >> zz) & 1) pediaUnlock(pediaZoneEntry[zz], 0);   /* sin avisar una por una */
+                    noteText = "Desde aqui ves todo el mapa!";  noteTimer = 300;  SFX_BUY();
+                    hudDirty = 1;
+                }
+                onLook = ol;
             }
             if ((down & KEY_SELECT) && pediaOpen) {                   /* v65: cerrar la Slimepedia */
                 pediaClose();
@@ -11448,20 +12298,22 @@ static int runGame(f32 px, f32 pz, int yaw)
                     if (plotType[nearPlot] != PLOT_EMPTY) buildMenu(nearPlot);
                     noteTimer = 0;
                     hudDirty = 1;
-                } else if (nearSign) {                            /* comprar La Canada (pide confirmar) */
+                } else if (nearSign) {                            /* comprar La Canada o El Mirador (pide confirmar) */
                     static char msg[32];
+                    int pr = expPrice[nearSign];
                     if (!signConfirm) {
                         signConfirm = 1;
-                        snprintf(msg, sizeof msg, "SELECT otra vez: pagar $%d", CAN_PRICE);
+                        snprintf(msg, sizeof msg, "SELECT otra vez: pagar $%d", pr);
                         noteText = msg;  noteTimer = 240;  SFX_BLIP();
-                    } else if (money >= CAN_PRICE) {
-                        money -= CAN_PRICE;
-                        expOpen |= EXP_CANADA;
+                    } else if (money >= pr) {
+                        money -= pr;
+                        expOpen |= expBit[nearSign];
+                        pediaUnlock(nearSign == 2 ? PE_MIRADOR : PE_CANADA, 1);
+                        noteText = expOpenMsg[nearSign];  noteTimer = 240;  SFX_BUY();
                         nearSign = 0;  signConfirm = 0;
-                        noteText = "La Ca\xA4" "ada esta abierta!";  noteTimer = 240;  SFX_BUY();
                     } else {
                         signConfirm = 0;
-                        snprintf(msg, sizeof msg, "Te faltan $%d", CAN_PRICE - money);
+                        snprintf(msg, sizeof msg, "Te faltan $%d", pr - money);
                         noteText = msg;  noteTimer = 180;  SFX_ERROR();
                     }
                     hudDirty = 1;
@@ -11505,51 +12357,15 @@ static int runGame(f32 px, f32 pz, int yaw)
                     idx = lmHit(&lm, touch.py);
                     if (idx >= 0) {
                         if (idx != tallerSel) { tallerSel = idx; hudDirty = 1; SFX_BLIP(); }
-                    } else if (idx == LM_BUTTON && touchFrames == 2) {
-                        int res = pupBuy(pupOrder[tallerSel]);
-                        static const char *const msg[4] = { "Mejora lista!", "No te alcanza el dinero", "Ya esta al maximo", "Te faltan recursos" };
-                        noteText = msg[res];
-                        noteTimer = res ? 120 : 180;
-                        if (res == 0) SFX_BUY(); else SFX_ERROR();
-                        hudDirty = 1;
-                    }
+                    } else if (idx == LM_BUTTON && touchFrames == 2) tallerPress();
                 } else if (menuPlot >= 0) {
-                    int isUp = (plotType[menuPlot] != PLOT_EMPTY);
                     ListMenu lm;
                     int idx;
                     plotMenuDef(&lm);
                     idx = lmHit(&lm, touch.py);                      /* la plantilla sabe donde esta cada cosa */
                     if (idx >= 0) {
                         if (idx != menuSel) { menuSel = idx; menuConfirm = 0; hudDirty = 1; SFX_BLIP(); }
-                    } else if (idx == LM_BUTTON && touchFrames == 2) {
-                        int act = isUp ? menuAct[menuSel] : 0;
-                        int res;
-                        if (isUp && act == ACT_DEMOLISH && !menuConfirm) {      /* demoler pide confirmar */
-                            menuConfirm = 1;
-                            noteText = plotType[menuPlot] == PLOT_SILO ? "Se pierde lo del silo. Toca otra vez" : "Toca otra vez para demoler";
-                            noteTimer = 150;
-                            hudDirty = 1;
-                            res = -1;
-                        } else {
-                            res = isUp ? tryUpgrade(menuPlot, act) : tryBuy(menuPlot, menuSel);
-                        }
-                        if (res == 0) SFX_BUY();
-                        else if (res > 0) SFX_ERROR();
-                        if (res == 0) {
-                            noteText = !isUp ? "Construccion lista!" : act == ACT_DEMOLISH ? "Parcela demolida" :
-                                       act == ACT_DELCROP ? "Cultivo quitado" : "Mejora lista!";
-                            noteTimer = 180;
-                            if (!isUp || act == ACT_DEMOLISH) menuPlot = -1;
-                            else if (act == ACT_DELCROP) menuConfirm = 0;
-                        } else if (res == 1) {
-                            noteText = "No te alcanza el dinero";
-                            noteTimer = 120;
-                        } else if (res == 2) {
-                            noteText = (isUp && act == ACT_DELCROP) ? "No hay nada sembrado" : "No se puede";
-                            noteTimer = 120;
-                        }
-                        hudDirty = 1;
-                    }
+                    } else if (idx == LM_BUTTON && touchFrames == 2) plotMenuPress();
                 } else if (mapOpen) {                                 /* con el mapa abierto solo sirve CERRAR */
                     if (touchFrames == 2 && touch.px >= MAPCLOSE_X0 && touch.px < MAPCLOSE_X1 &&
                         touch.py >= MAPCLOSE_Y0 && touch.py < MAPCLOSE_Y1) {
@@ -11615,6 +12431,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (--spawnTimer <= 0) {
             spawnTimer = 90;
             if (countAlive() < MAX_SLIMES) spawnWild();
+            if (countAlive() < MAX_SLIMES) spawnAgua();      /* v76 */
             spawnWildHen();
         }
 
