@@ -1,5 +1,12 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 67)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 68)
+ *
+ *  v68: HUERTOS en toda la parcela: las verduras son 16 matas en 4 surcos y las frutas un arbol
+ *  grande con 16 frutas en la copa (se cosecha la pieza de enfrente; con Tierra nutritiva cada una
+ *  da 2). El depositador ahora es una boquilla azul como las otras, con pantallita. Afuera, la
+ *  comida silvestre se cae sola (y un slime con hambre sacude el arbusto o escarba la verdura) y los
+ *  silvestres ponen cara feliz aunque tengan hambre. La SD se intenta 5 veces al arrancar y, si
+ *  la carpeta de trabajo no tiene lo del juego, se busca la carpeta del .nds.
  *
  *  v67: el boton de pausa va debajo del boton MAPA y el menu de pausa sale en la pantalla de ARRIBA
  *  (texto en el BG1 del motor principal, VRAM F, encima del 3D congelado y oscurecido).
@@ -98,6 +105,9 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <malloc.h>                    /* memalign */
+#include <sys/stat.h>                  /* v68: buscar la carpeta del juego */
+#include <dirent.h>
+#include <unistd.h>
 
 /* Las versiones nuevas de libnds ya no traen el tipo f32 (punto fijo 20.12) */
 #ifndef F32_DEFINIDO
@@ -260,7 +270,8 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define GARDEN_GROW   (2 * HOUR_FRAMES)     /* v60: recien sembrado tarda 2 horas del juego (con irrigador 1) en dar la primera cosecha */
 #define GARDEN_REGROW 1200                  /* (ya no se usa para rebrotar: v60 se llena completo cada manana) */
 #define GARDEN_CAP    10                    /* v60: cosecha de cada dia (con Tierra nutritiva: el doble). Antes 5 */
-#define GARDEN_START  2                     /* cuantas salen en la primera */
+#define GARDEN_SPOTS  16                    /* v68: el huerto ocupa toda la parcela: 16 matas (4 x 4) o 16 frutas en el arbol */
+#define GTREE_SC      floattof32(1.8)       /* v68: el arbol del huerto, tan grande como los de afuera */
 #define GROW_PLOT     1200                  /* cuadros que tarda en crecer una parcela */
 #define BERRY_MAX     3
 #define BERRY_REGROW  600
@@ -1451,6 +1462,9 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
     for (i = FIRST_WILD; i < MAX_PLANTS; i++)
         if (plants[i].active && FOOD_IS_FRUIT(plants[i].food))
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
+    for (i = 0; i < NUM_SPOTS; i++)                      /* v68: el tronco del arbol de un huerto */
+        if (plants[i].active && plants[i].stage > 0 && FOOD_IS_FRUIT(plants[i].food))
+            pushOutCircle(x, z, plants[i].x, plants[i].z, floattof32(0.5), radius);
 
     {                                                   /* v64: las capsulas */
         int c;
@@ -2222,7 +2236,9 @@ static void buildMenu(int plot)
 }
 
 /* Cuanta cosecha da un huerto y cuanto tarda en rebrotar cada una */
-static int gardenCap(int plot) { return (plotUp[plot] & UP_SOIL) ? GARDEN_CAP * 2 : GARDEN_CAP; }
+/* v68: siempre 16 piezas (matas o frutas); con Tierra nutritiva cada pieza da 2 */
+static int gardenCap(int plot) { (void)plot;  return GARDEN_SPOTS; }
+static int gardenYield(int plot) { return (plotUp[plot] & UP_SOIL) ? 2 : 1; }
 
 /* Hace una accion del menu (mejora, quitar cultivo o demoler). 0 = listo, 1 = falta dinero, 2 = no se puede */
 static int tryUpgrade(int plot, int act)
@@ -2288,7 +2304,7 @@ static void updatePlants(void)
                 if (p->timer <= 0) {                /* v60: la primera cosecha sale completa */
                     p->stage = 2;
                     p->count = gardenCap(p->plot);
-                    p->timer = GARDEN_REGROW;
+                    p->timer = 0;                   /* v68: en un huerto listo, timer = piezas ya cosechadas (bits) */
                 }
             }
             /* v60: ya no rebrota de a uno: se vuelve a llenar a las 6:00 (y a las 18:00 con irrigador), ver ranchRefill */
@@ -3547,7 +3563,7 @@ static const PediaEntry pediaDef[PEDIA_N] = {
     { 0, PI_GORDO, 2, "Gordos", "Gigantes en zonas lejanas",
       "Slimes GIGANTES que no se mueven de su lugar. Hay tres: el Ambar en el Denso Verde, el Lava en la Cantera A\xA4" "il y el Antiguo en Las Ruinas.\nDisp\xA0" "rales su comida (la favorita cuenta doble). Cuando se llenan... \xAD" "revientan! Sueltan un mont\xA2" "n de plorts y recursos.\nDonde estaban queda un teletransportador de ida y vuelta a tu rancho." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_BAYA, "Baya", "Arbustos de todas partes",
-      "La fruta m\xA0" "s com\xA3" "n. Crece en arbustos por todo el mapa. Ning\xA3" "n slime la tiene de favorita, pero todos los que comen fruta la aceptan con gusto.\nPuedes sembrarla en un huerto: disp\xA0" "rala sobre la tierra oscura." },
+      "La fruta m\xA0" "s com\xA3" "n. Crece en arbustos por todo el mapa. Ning\xA3" "n slime la tiene de favorita, pero todos los que comen fruta la aceptan con gusto.\nPuedes sembrarla en un huerto: disp\xA0" "rala al depositador y crecer\xA0" " un \xA0" "rbol grande cargado de bayas. A veces se caen solas del arbusto." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_RAIZ, "Ra\xA1" "z", "Casi en todas partes",
       "Una verdura morada y terrosa. Sale en casi todas las zonas.\nAl Ambar y al Lim\xA2" "n les sirve, aunque no es su favorita. Tambi\x82" "n se puede sembrar en un huerto." },
     { 1, PI_ITEM, ITEM_FOOD0 + F_GALLINA, "Gallina", "Corretea por la pradera",
@@ -3603,7 +3619,7 @@ static const PediaEntry pediaDef[PEDIA_N] = {
     { 4, PI_NOTE, 4, "Don Gordo", "C\xA0" "psula en el Denso Verde",
       "Hay un slime ENORME dormido en un claro del bosque. Le dije Don Gordo. Le avent\x82" " verduras toda una tarde y no pasaba nada... hasta que de pronto: \xAD" "PUM!\nLlovieron plorts. Y donde estaba qued\xA2" " una plataforma que me llevaba directo al rancho. Nunca entend\xA1" " c\xA2" "mo.\n- Lupe" },
     { 4, PI_NOTE, 5, "Huertos", "C\xA0" "psula en el Denso Verde",
-      "Los slimes comen mucho. MUCHO. Cuando me cans\x82" " de salir a juntar calabazas, empec\x82" " a sembrarlas en el rancho.\nDispara una fruta o verdura sobre la tierra oscura de un huerto y se planta sola. Con el irrigador cosechas dos veces al d\xA1" "a.\n- Lupe" },
+      "Los slimes comen mucho. MUCHO. Cuando me cans\x82" " de salir a juntar calabazas, empec\x82" " a sembrarlas en el rancho.\nDispara una fruta o verdura al depositador del huerto: las verduras llenan la tierra de matas y las frutas dan un \xA0" "rbol enorme. Con el irrigador cosechas dos veces al d\xA1" "a.\n- Lupe" },
     { 4, PI_NOTE, 6, "Ojo con el Lava", "C\xA0" "psula en la Cantera",
       "La primera vez que agarr\x82" " un Lava con la mano me quem\x82" " los dedos. Aprende de m\xA1" " y usa la aspiradora.\nA los Lava les encanta la carne, sobre todo el gallo. Un gallinero cerca de su corral te ahorra muchos viajes.\n- Lupe" },
     { 4, PI_NOTE, 7, "Carnada de moras", "C\xA0" "psula en la Cantera",
@@ -4905,6 +4921,7 @@ static void ranchRefill(int evening)
         if (!p->active || p->plot < 0 || plotType[p->plot] != PLOT_GARDEN || p->stage != 2) continue;
         if (evening && !(plotUp[p->plot] & UP_IRRIG)) continue;
         p->count = gardenCap(p->plot);
+        p->timer = 0;                                    /* v68: todas las piezas de vuelta */
     }
     if (!evening) coopMorning();
     hudDirty = 1;
@@ -5225,6 +5242,66 @@ static int slimeAsleep(const Slime *s)
     f32 fx, fz;
     if (!antiguoNap(s)) return 0;
     return !amalFlee(s, &fx, &fz) && !findFood(s, &fx, &fz);   /* el susto o la comida lo despiertan */
+}
+
+/* v68: la comida silvestre se cae o brota sola: la fruta cae del arbusto y la verdura sale de la tierra.
+ * Un slime silvestre con hambre junto a una planta de lo que come la sacude (o la escarba);
+ * y cada 12-22 s algo cae solo cerca de ti. Asi los slimes de afuera comen, sueltan plorts
+ * y, si otro se come ese plort, se forman largos solos. Sin pasarse: 6 comidas sueltas como mucho. */
+#define NAT_FOOD_MAX  6
+#define NAT_DROP_T    720
+static int natDropT = NAT_DROP_T, natDrops = 0;
+static int natDrop(Plant *p)
+{
+    f32 vx = ((rand() % 9) - 4) * floattof32(0.012), vz = ((rand() % 9) - 4) * floattof32(0.012);
+    if (!p->active || p->plot >= 0 || p->stage != 2) return 0;
+    if (FOOD_IS_FRUIT(p->food)) {
+        if (p->count <= 0) return 0;
+        if (!spawnItem(ITEM_FOOD0 + p->food, p->x + vx * 20, floattof32(0.8), p->z + vz * 20, vx, 0, vz)) return 0;
+        if (p->count == BERRY_MAX) p->timer = BERRY_REGROW;
+        p->count--;
+    } else {
+        if (!spawnItem(ITEM_FOOD0 + p->food, p->x, floattof32(0.3), p->z, vx, floattof32(0.12), vz)) return 0;
+        p->stage = 0;
+        p->timer = WILD_REGROW;
+    }
+    natDrops++;
+    return 1;
+}
+static void updateNatural(void)
+{
+    int i, j, loose = 0, used = 0, shake = (tick % 30) == 0, timed = (--natDropT <= 0);
+    if (!shake && !timed) return;
+    if (timed) natDropT = NAT_DROP_T + rand() % 600;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        const Item *it = &items[i];
+        if (!it->active) continue;
+        used++;
+        if (IS_FOOD(it->kind) && !ITEM_IS_MEAT(it->kind) && !inRanchM(it->x, it->z, 0)) loose++;
+    }
+    if (loose >= NAT_FOOD_MAX || used > MAX_ITEMS - 16) return;
+    if (shake) {
+        for (i = 0; i < MAX_SLIMES; i++) {
+            const Slime *s = &slimes[i];
+            f32 fx, fz;
+            if (!s->active || s->sucked || s->y > 0 || IS_AMAL(s->type) || s->hunger < HUNGER_EAT) continue;
+            if (inRanchM(s->x, s->z, 0) || isFrozen(s->x, s->z) || findFood(s, &fx, &fz)) continue;
+            for (j = FIRST_WILD; j < MAX_PLANTS; j++) {
+                Plant *p = &plants[j];
+                if (!p->active || p->stage != 2 || !dietAllows(s->type, p->food)) continue;
+                if (abs(p->x - s->x) > floattof32(3.5) || abs(p->z - s->z) > floattof32(3.5)) continue;
+                if (natDrop(p)) return;
+            }
+        }
+    }
+    if (timed) {
+        int n = MAX_PLANTS - FIRST_WILD, st = rand() % n;
+        for (i = 0; i < n; i++) {
+            Plant *p = &plants[FIRST_WILD + (st + i) % n];
+            if (!p->active || abs(p->x - gpx) > I2F(28) || abs(p->z - gpz) > I2F(28)) continue;
+            if (natDrop(p)) return;
+        }
+    }
 }
 
 /* Los slimes que se tocan se separan; si uno viene volando, empuja al otro */
@@ -5600,6 +5677,58 @@ static void updateEating(void)
 /* Aspiradora y disparo                                                */
 /* ------------------------------------------------------------------ */
 
+/* v68: donde esta cada pieza de un huerto (y = altura sobre el suelo).
+ * Verduras: 16 matas en 4 surcos por toda la parcela. Frutas: 16 frutas en la copa del arbol. */
+static const signed char gFruitPos[GARDEN_SPOTS][3] = {        /* en decimas, en el tamano del arbol (antes de GTREE_SC) */
+    {  13, 24,  6 }, {  13, 24, -6 }, { -13, 24,  6 }, { -13, 24, -6 },
+    {   6, 24, 13 }, {  -6, 24, 13 }, {   6, 24, -13 }, {  -6, 24, -13 },
+    {   7, 29,  0 }, {  -7, 29,  0 }, {   0, 29,  7 }, {   0, 29, -7 },
+    {   8, 19,  3 }, {  -8, 19, -3 }, {   3, 19, -8 }, {  -3, 19,  8 },
+};
+static void gardenPiece(const Plant *p, int k, f32 *x, f32 *y, f32 *z)
+{
+    if (FOOD_IS_FRUIT(p->food)) {
+        *x = p->x + mulf32(gFruitPos[k][0] * 410, GTREE_SC);
+        *y = mulf32(gFruitPos[k][1] * 410, GTREE_SC);
+        *z = p->z + mulf32(gFruitPos[k][2] * 410, GTREE_SC);
+    } else {
+        *x = p->x + I2F(-9 + 6 * (k & 3)) / 2 + ((k * 37) % 5 - 2) * floattof32(0.08);
+        *y = 0;
+        *z = p->z + I2F(-9 + 6 * (k >> 2)) / 2 + ((k * 53) % 5 - 2) * floattof32(0.08);
+    }
+}
+#define GARDEN_HAS(p, k)  (!(((p)->timer >> (k)) & 1))
+/* Cosecha la pieza mas cercana (al alcance y enfrente). 1 = salio algo */
+static int gardenHarvest(Plant *p, f32 px, f32 pz, f32 fx, f32 fz)
+{
+    int k, best = -1, n, y2 = gardenYield(p->plot), ok = 0;
+    f32 bd = mulf32(HARV_R, HARV_R), bx = 0, by = 0, bz = 0;
+    for (k = 0; k < GARDEN_SPOTS; k++) {
+        f32 x, y, z, dx, dz, d2, d;
+        if (!GARDEN_HAS(p, k)) continue;
+        gardenPiece(p, k, &x, &y, &z);
+        dx = x - px;  dz = z - pz;
+        d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 >= bd || d2 <= 0) continue;
+        d = sqrtf32(d2);
+        if (mulf32(dx, fx) + mulf32(dz, fz) <= mulf32(d, VAC_CONE)) continue;
+        bd = d2;  best = k;  bx = x;  by = y;  bz = z;
+    }
+    if (best < 0) return 0;
+    for (n = 0; n < y2; n++) {                            /* con Tierra nutritiva salen 2 */
+        f32 vx = ((rand() % 9) - 4) * floattof32(0.012), vz = ((rand() % 9) - 4) * floattof32(0.012);
+        if (FOOD_IS_FRUIT(p->food)) { if (spawnItem(ITEM_FOOD0 + p->food, bx, by, bz, vx / 2, 0, vz / 2)) ok = 1; }
+        else if (spawnItem(ITEM_FOOD0 + p->food, bx, floattof32(0.3), bz, vx, floattof32(0.12), vz)) ok = 1;   /* sale de la tierra */
+    }
+    if (ok) {
+        p->timer |= 1 << best;
+        p->count--;
+        harvestCd = HARVEST_CD;
+        hudDirty = 1;
+    }
+    return 1;
+}
+
 /* Cosecha: la succion arranca bayas de los arbustos y desentierra verduras */
 static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
 {
@@ -5630,6 +5759,10 @@ static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
 
         if (!p->active || p->stage != 2) continue;
         if ((FOOD_IS_FRUIT(p->food) || p->plot >= 0) && p->count <= 0) continue;
+        if (p->plot >= 0) {                                   /* v68: la pieza del huerto mas cercana que este enfrente */
+            if (gardenHarvest(p, px, pz, fx, fz)) return;
+            continue;
+        }
 
         dx = p->x - px;
         dz = p->z - pz;
@@ -5638,13 +5771,7 @@ static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
         d = sqrtf32(d2);
         if (mulf32(dx, fx) + mulf32(dz, fz) <= mulf32(d, VAC_CONE)) continue;
 
-        if (p->plot >= 0) {                                   /* huerto: da de a una y la planta se queda creciendo */
-            if (spawnItem(ITEM_FOOD0 + p->food, p->x, floattof32(1.1), p->z, 0, 0, 0)) {
-                if (p->count >= gardenCap(p->plot)) p->timer = GARDEN_REGROW;
-                p->count--;
-                harvestCd = HARVEST_CD;
-            }
-        } else if (FOOD_IS_FRUIT(p->food)) {
+        if (FOOD_IS_FRUIT(p->food)) {
             if (spawnItem(ITEM_FOOD0 + p->food, p->x, floattof32(1.1), p->z, 0, 0, 0)) {
                 if (p->count == BERRY_MAX) p->timer = BERRY_REGROW;
                 p->count--;
@@ -6770,6 +6897,12 @@ static void drawSlimeModel(int type, int phase)
     glPopMatrix(1);
 }
 
+/* v68: el animo de la cara. Afuera (los silvestres) siempre contentos aunque tengan hambre (Emi) */
+static int moodOf(const Slime *s, int idx)
+{
+    return scaredT[idx] ? MOOD_SCARED : (s->digest > 0) ? MOOD_EAT :
+           (s->hunger >= HUNGER_EAT && inRanchM(s->x, s->z, 0)) ? MOOD_HUNGRY : MOOD_HAPPY;
+}
 static void drawSlime(const Slime *s, int lod)
 {
     int largo = IS_LARGO(s->type) || IS_AMAL(s->type);
@@ -6784,7 +6917,7 @@ static void drawSlime(const Slime *s, int lod)
     slimeLowDetail = lod;
 
     /* v61: animo de la cara */
-    slimeMood = scaredT[idx] ? MOOD_SCARED : (s->digest > 0) ? MOOD_EAT : (s->hunger >= HUNGER_EAT) ? MOOD_HUNGRY : MOOD_HAPPY;
+    slimeMood = moodOf(s, idx);
     slimeBlink = ((tick + s->wob) % 211) < 6;
     if (slimeMood != MOOD_SCARED && slimeMood != MOOD_EAT && antiguoNap(s) && s->y == 0 && !s->sucked) slimeBlink = 1;   /* v64: dormido */
     if (scaredT[idx]) scaredT[idx]--;
@@ -7454,7 +7587,7 @@ static int padCellColor(int wx, int wz, int *r, int *g, int *b)
         if (wx < cx - PAD_HALF || wx + CELL > cx + PAD_HALF || wz < cz - PAD_HALF || wz + CELL > cz + PAD_HALF) continue;
         ring = (wx == cx - PAD_HALF || wx + CELL == cx + PAD_HALF || wz == cz - PAD_HALF || wz + CELL == cz + PAD_HALF);
         if (t == PLOT_CORRAL)      { *r = ring ? 9 : 14;  *g = ring ? 17 : 22; *b = ring ? 8 : 10; }
-        else if (t == PLOT_GARDEN) { *r = ring ? 17 : 12; *g = ring ? 12 : 8;  *b = ring ? 7 : 5; }
+        else if (t == PLOT_GARDEN) { *r = 12; *g = 8;  *b = 5; }          /* v68: toda la parcela es tierra de cultivo */
         else if (t == PLOT_SILO)   { *r = ring ? 14 : 19; *g = ring ? 14 : 19; *b = ring ? 15 : 20; }
         else if (t == PLOT_COOP)   { *r = ring ? 18 : 27; *g = ring ? 13 : 22; *b = ring ? 6 : 9; }
         else                       { *r = ring ? 17 : 24; *g = ring ? 12 : 20; *b = ring ? 7 : 13; }
@@ -7830,8 +7963,10 @@ static void drawWater(void)
 }
 
 /* Planta: arbusto con bayas, verdura o brote */
+static void drawGarden(const Plant *p);
 static void drawPlant(const Plant *p)
 {
+    if (p->plot >= 0) { drawGarden(p);  return; }         /* v68: el huerto se dibuja aparte */
     if (culled(p->x, p->z, 1)) return;
     fogFor(p->x, p->z);
 
@@ -7871,22 +8006,94 @@ static void drawPlant(const Plant *p)
     glPopMatrix(1);
 }
 
-/* Tierra oscura de un lugar de siembra */
+/* v68: el huerto en toda la parcela: un marco de tablas y 4 surcos de tierra (las verduras) */
+static int gardenLod(const Plant *p)
+{
+    f32 dx = p->x - gpx, dz = p->z - gpz, d2 = mulf32(dx, dx) + mulf32(dz, dz);
+    return d2 < I2F(16 * 16) ? 0 : d2 < I2F(30 * 30) ? 1 : 2;     /* 0 cerca, 1 medio, 2 lejos */
+}
 static void drawPlot(const Plant *p)
 {
-    const v16 s = (v16)SPOT_HALF;
-    const v16 e = (v16)(SPOT_HALF + floattof32(0.15));
-    if (culled(p->x, p->z, 2)) return;
+    const v16 e = (v16)(I2F(PAD_HALF) - floattof32(0.12)), t = floattov16(0.12), h = floattov16(0.2);
+    int k, lod;
+    if (culled(p->x, p->z, PAD_HALF + 1)) return;
+    lod = gardenLod(p);
+    if (lod == 2) return;                                 /* de lejos basta con el color de la tierra */
     fogFor(p->x, p->z);
-
     glPushMatrix();
     glTranslatef32(p->x, p->gy, p->z);
-    drawBox(e, floattov16(0.10), e, 17, 12, 7);                  /* marco de madera */
-    glTranslatef32(0, floattof32(0.10), 0);
-    drawBox(s, floattov16(0.06), s, 8, 5, 3);                    /* tierra, encima del marco */
+    texBeginAny(GT_BARK);                                 /* marco de tablas alrededor */
+    glPushMatrix(); glTranslatef32(0, 0, -e); drawBox(e, h, t, 17, 12, 7); glPopMatrix(1);
+    glPushMatrix(); glTranslatef32(0, 0,  e); drawBox(e, h, t, 17, 12, 7); glPopMatrix(1);
+    glPushMatrix(); glTranslatef32(-e, 0, 0); drawBox(t, h, e, 15, 10, 6); glPopMatrix(1);
+    glPushMatrix(); glTranslatef32( e, 0, 0); drawBox(t, h, e, 15, 10, 6); glPopMatrix(1);
+    texEnd();
+    if (!FOOD_IS_FRUIT(p->food) || p->stage == 0) {      /* surcos (en el de frutas solo mientras esta vacio) */
+        for (k = 0; k < 4; k++) {
+            glPushMatrix();
+            glTranslatef32(0, 0, I2F(-9 + 6 * k) / 2);
+            drawBox(floattov16(5.3), floattov16(0.09), floattov16(0.6), 8, 5, 3);
+            glPopMatrix(1);
+        }
+    }
     glPopMatrix(1);
 }
 
+/* El arbol del huerto (como los redondos de afuera) con sus frutas en la copa */
+static void drawGardenTree(const Plant *p, f32 sc, int nFruit, int lod)
+{
+    int k;
+    const unsigned char *c = foodCol[p->food];
+    glPushMatrix();
+    glTranslatef32(p->x, p->gy, p->z);
+    glScalef32(sc, sc, sc);
+    texBeginAny(GT_BARK);  drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);  texEnd();
+    texBeginAny(GT_LEAF);  drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10, 25, 5);  texEnd();
+    if (lod == 0) {                                       /* cerca: una copita arriba para que se vea frondoso */
+        texBeginAny(GT_LEAF);  drawBlob(floattov16(0.7), floattov16(2.9), floattov16(3.4), floattov16(3.9), 12, 26, 6);  texEnd();
+    }
+    for (k = 0; k < GARDEN_SPOTS && nFruit > 0; k++) {
+        if (!GARDEN_HAS(p, k)) continue;
+        glPushMatrix();
+        glTranslatef32(gFruitPos[k][0] * 410, gFruitPos[k][1] * 410 - floattof32(0.12), gFruitPos[k][2] * 410);
+        drawBox(floattov16(0.12), floattov16(0.24), floattov16(0.12), c[0], c[1], c[2]);
+        glPopMatrix(1);
+    }
+    glPopMatrix(1);
+}
+
+static void drawGarden(const Plant *p)
+{
+    int k, lod, pr;
+    if (p->stage == 0 || culled(p->x, p->z, PAD_HALF + 1)) return;
+    lod = gardenLod(p);
+    fogFor(p->x, p->z);
+    pr = 4096;
+    if (p->stage == 1) pr = clampi(((GARDEN_GROW - p->timer) * 4096) / GARDEN_GROW, 0, 4096);
+
+    if (FOOD_IS_FRUIT(p->food)) {                         /* frutas: un arbol que crece hasta ser grande */
+        if (p->stage == 1) drawGardenTree(p, mulf32(GTREE_SC, floattof32(0.25) + mulf32(pr, floattof32(0.75))), 0, lod);
+        else drawGardenTree(p, GTREE_SC, lod == 2 ? 0 : p->count, lod);
+        return;
+    }
+    /* verduras: 16 matas por toda la tierra */
+    if (lod == 2) return;
+    for (k = 0; k < GARDEN_SPOTS; k++) {
+        f32 x, y, z;
+        if (p->stage == 2 && !GARDEN_HAS(p, k)) continue;  /* ya cosechada */
+        gardenPiece(p, k, &x, &y, &z);
+        glPushMatrix();
+        glTranslatef32(x, p->gy + floattof32(0.08), z);
+        if (p->stage == 1) {
+            drawPyramid(floattov16(0.14), 0, (v16)(floattof32(0.1) + mulf32(pr, floattof32(0.4))), 8, 24, 8);
+        } else {
+            const unsigned char *c = foodCol[p->food];
+            if (lod == 0) drawBox(floattov16(0.14), floattov16(0.3), floattov16(0.14), c[0], c[1], c[2]);   /* la verdura asomando */
+            drawPyramid(floattov16(0.3), floattov16(lod == 0 ? 0.25 : 0.0), floattov16(0.8), 7, 23, 7);    /* sus hojas */
+        }
+        glPopMatrix(1);
+    }
+}
 
 static void drawMarket(void)
 {
@@ -8082,6 +8289,8 @@ static void drawGate(void)
     glPopMatrix(1);
 }
 
+static void drawPod(v16 x, int lod, int fl);
+static void drawMachWindow(v16 x, int kind, int amt, int max);
 /* Base cuadrada de una parcela + poste con boton verde (amarillo al activarlo) */
 static void drawPad(int i)
 {
@@ -8091,14 +8300,18 @@ static void drawPad(int i)
     glPushMatrix();
     glTranslatef32(cx, 0, cz);
     glTranslatef32(0, 0, -BTN_DZ);                       /* poste del boton */
-    if (plotType[i] == PLOT_GARDEN) {                    /* depositador: tubo con anillos verdes */
-        drawBox(floattov16(0.34), floattov16(1.3), floattov16(0.34), 11, 12, 14);
-        glTranslatef32(0, floattof32(0.7), 0);
-        drawBox(floattov16(0.4), floattov16(0.12), floattov16(0.4), 8, 29, 10);
-        glTranslatef32(0, floattof32(0.4), 0);
-        drawBox(floattov16(0.4), floattov16(0.12), floattov16(0.4), 8, 29, 10);
-        glTranslatef32(0, floattof32(0.6), 0);
-        drawBox(floattov16(0.2), floattov16(0.14), floattov16(0.2), lit ? 31 : 6, lit ? 29 : 27, lit ? 6 : 8);
+    if (plotType[i] == PLOT_GARDEN) {                    /* v68: depositador como las otras boquillas azules (version de pocos poligonos) */
+        const Plant *gp = &plants[i * SPOTS_PER];
+        f32 ddx = cx - gpx, ddz = cz - BTN_DZ - gpz;
+        int far_ = (mulf32(ddx, ddx) + mulf32(ddz, ddz)) > I2F(MACH_LOD * MACH_LOD), amt = 0;
+        drawPod(0, far_ ? 2 : 1, 0);
+        if (!far_) {
+            if (gp->stage == 2) amt = gp->count;            /* la barrita: lo que queda por cosechar */
+            else if (gp->stage == 1) amt = clampi(((GARDEN_GROW - gp->timer) * GARDEN_SPOTS) / GARDEN_GROW, 1, GARDEN_SPOTS);   /* o lo que lleva crecido */
+            drawMachWindow(0, ITEM_FOOD0 + gp->food, amt, GARDEN_SPOTS);
+        }
+        glTranslatef32(0, floattof32(1.4), 0);           /* el boton del menu arriba */
+        drawBox(floattov16(0.16), floattov16(0.1), floattov16(0.16), lit ? 31 : 6, lit ? 29 : 27, lit ? 6 : 8);
     } else {
         drawBox(floattov16(0.12), floattov16(0.8), floattov16(0.12), 12, 12, 14);
         glTranslatef32(0, floattof32(0.8), 0);
@@ -8235,7 +8448,6 @@ static void machPickFull(void)
     machFullOk = 0;
 }
 
-static void drawPod(v16 x, int lod, int fl);
 /* La maquina apartada, despues de los slimes */
 static void drawMachineFull(void)
 {
@@ -9925,11 +10137,69 @@ static int fsErr = 0;                       /* 1 = falta libfat, 2 = la SD no re
  * Antes se declaraba fatInitDefault como simbolo "debil": el enlazador no
  * lo sacaba de libfat y el juego siempre decia "Falta -lfat". Ahora se llama
  * normal; si faltara -lfat, la compilacion falla con un error claro. */
+/* v68: a veces la SD tarda en despertar: se intenta hasta 5 veces (1/3 s entre una y otra).
+ * Y si en la carpeta de trabajo no esta lo del juego (algunos menus no le dicen al juego de
+ * que carpeta lo abrieron y entonces busca en la raiz), se busca la carpeta del .nds. */
+static int homeHas(void)
+{
+    struct stat st;
+    return stat("slimeranch_audio", &st) == 0 || stat("slimeranch.sav", &st) == 0 ||
+           stat("slimeranch.cfg", &st) == 0 || stat("slimeranch_tester.sav", &st) == 0;
+}
+#ifdef ARGV_MAGIC
+static int homeTry(const char *dir) { return chdir(dir) == 0 && homeHas(); }
+static void findHome(void)
+{
+    static char orig[256], argDir[256], path[300];
+    DIR *d;
+    struct dirent *e;
+    int n = 0;
+    if (homeHas()) return;
+    if (!getcwd(orig, sizeof orig)) strcpy(orig, "/");
+    argDir[0] = 0;
+    if (__system_argv && __system_argv->argvMagic == ARGV_MAGIC && __system_argv->argc >= 1 && __system_argv->argv[0]) {
+        char *sl;
+        strncpy(argDir, __system_argv->argv[0], sizeof argDir - 1);  argDir[sizeof argDir - 1] = 0;
+        sl = strrchr(argDir, '/');
+        if (sl) { sl[1] = 0;  if (homeTry(argDir)) return; } else argDir[0] = 0;
+    }
+    if (homeTry("/")) return;
+    d = opendir("/");                                        /* las carpetas de la raiz y las de adentro (2 niveles) */
+    while (d && (e = readdir(d)) != NULL && n < 160) {
+        DIR *d2;
+        struct dirent *e2;
+        char top[300];
+        if (e->d_name[0] == '.') continue;
+        snprintf(top, sizeof top, "/%s", e->d_name);
+        n++;
+        if (homeTry(top)) { closedir(d);  return; }
+        d2 = opendir(top);
+        while (d2 && (e2 = readdir(d2)) != NULL && n < 160) {
+            if (e2->d_name[0] == '.') continue;
+            snprintf(path, sizeof path, "%s/%s", top, e2->d_name);
+            n++;
+            if (homeTry(path)) { closedir(d2);  closedir(d);  return; }
+        }
+        if (d2) closedir(d2);
+    }
+    if (d) closedir(d);
+    if (chdir(argDir[0] ? argDir : orig) != 0) { if (chdir(orig) != 0) { } }   /* nada: partida nueva junto al .nds */
+}
+#else
+static void findHome(void) { }
+#endif
+static int fsTries = 0;                     /* (pruebas) cuantas veces se intento */
 static void initStorage(void)
 {
-    fsErr = 0;
-    if (!fatInitDefault()) fsErr = 2;   /* la SD no responde (DLDI?) */
+    int k, w;
+    fsErr = 2;
+    for (fsTries = 1; fsTries <= 5; fsTries++) {
+        if (fatInitDefault()) { fsErr = 0;  break; }
+        for (w = 0; w < 20; w++) swiWaitForVBlank();
+    }
+    (void)k;
     fsReady = (fsErr == 0);
+    if (fsReady) findHome();
 }
 
 /* ------------------------------------------------------------------ */
@@ -10192,6 +10462,10 @@ static void applySaveBlob(const SaveBlob *b)
         plants[i].food  = clampi(plants[i].food, 0, NUM_FOODS - 1);
         if (FOOD_IS_MEAT(plants[i].food)) plants[i].food = 0;
         plants[i].plot  = (plants[i].plot >= 0 && plants[i].plot < NUM_PLOTS) ? plants[i].plot : i;
+        if (plants[i].stage == 2) {                      /* v68: huertos de antes: las piezas que faltan, por bits */
+            plants[i].count = mini(plants[i].count, GARDEN_SPOTS);
+            plants[i].timer = 0xFFFF & ~((1 << plants[i].count) - 1);
+        }
     }
     for (i = 0; i < NUM_SLOTS; i++) {
         slots[i] = b->slots[i];
@@ -10751,7 +11025,7 @@ static void sleepThroughNight(void)
         }
         p->stage = 2;
         p->count = (p->plot >= 0) ? gardenCap(p->plot) : FOOD_IS_FRUIT(p->food) ? BERRY_MAX : 1;
-        p->timer = (p->plot >= 0) ? GARDEN_REGROW : BERRY_REGROW;
+        p->timer = (p->plot >= 0) ? 0 : BERRY_REGROW;
     }
     for (k = 0; k < MAX_SLIMES; k++)
         if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / HUNGER_TICK);
@@ -11325,6 +11599,7 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (nozAbsorb == ABSORB_FRAMES && wasAbs != ABSORB_FRAMES) SFX_ABSORB();
         }
         updatePlants();
+        updateNatural();                                         /* v68 */
         updateMarket();
         tallerIntake();                                          /* v56 */
         if (saleFlash == 20) SFX_SELL();
