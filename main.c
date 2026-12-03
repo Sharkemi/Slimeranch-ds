@@ -109,7 +109,7 @@ typedef int f32;
 #define MAX_SLIMES    (RANCH_MAX + MAX_WILD + 4)   /* +4 de margen: los que sueltas fuera del rancho */
 #define MAX_ITEMS     64                    /* comida y plorts sueltos en el mundo */
 #define MAX_HENS      5                     /* gallinas silvestres a la vez */
-#define MAX_OBJS      200                   /* arboles y rocas cargados */
+#define MAX_OBJS      340                   /* arboles y rocas cargados */
 #define NUM_PLOTS     11                    /* parcelas del rancho: 8 de siempre + 3 de La Canada (v49) */
 #define BASE_PLOTS    8                     /* las que hay desde el principio */
 #define SPOTS_PER     1                     /* un huerto = una sola planta */
@@ -117,7 +117,7 @@ typedef int f32;
 #define FIRST_WILD    NUM_SPOTS             /* de aqui en adelante: plantas silvestres */
 #define MAX_PLANTS    (NUM_SPOTS + 20)
 #define NUM_SLOTS     4
-#define STACK_MAX     20
+#define STACK_MAX     (20 + upLevel[PU_PACK] * 10)     /* v56: la mochila crece con las mejoras */
 #define NUM_TYPES     7                     /* tipos de slime (y de plort) */
 #define T_HADA        6                     /* slime nocturno: se desvanece de dia */
 #define HADA_DAY_T    10                    /* skyT desde el que cuenta como de dia */
@@ -143,10 +143,25 @@ typedef int f32;
 #define ITEM_SLIME0   0                                 /* 0..2 slimes */
 #define ITEM_FOOD0    (ITEM_SLIME0 + NUM_TYPES)         /* 3..4 comidas */
 #define ITEM_PLORT0   (ITEM_FOOD0 + NUM_FOODS)          /* 5..7 plorts */
-#define NUM_ITEMS     (ITEM_PLORT0 + NUM_TYPES)
+/* v56: recursos. Se aspiran de las vetas de cada zona y se llevan al taller (mejoras del jugador) */
+#define NUM_RES       6
+#define R_PIEDRA      0                     /* Cantera Anil: piedras de colores */
+#define R_RESINA      1                     /* Denso Verde */
+#define R_CRISTAL     2                     /* la cueva (todavia no existe) */
+#define R_CONCHA      3                     /* La Playa */
+#define R_CORAL       4                     /* La Playa, junto al agua */
+#define R_PIEZA       5                     /* Las Ruinas: piezas antiguas */
+#define ITEM_RES0     (ITEM_PLORT0 + NUM_TYPES)
+#define ITEM_WATER    (ITEM_RES0 + NUM_RES)  /* v57: agua del tanque (se aspira de lagos y rios) */
+#define NUM_ITEMS     (ITEM_WATER + 1)
 #define IS_SLIME(k)   ((k) < ITEM_FOOD0)
 #define IS_FOOD(k)    ((k) >= ITEM_FOOD0 && (k) < ITEM_PLORT0)
-#define IS_PLORT(k)   ((k) >= ITEM_PLORT0)
+#define IS_PLORT(k)   ((k) >= ITEM_PLORT0 && (k) < ITEM_RES0)
+#define IS_RES(k)     ((k) >= ITEM_RES0 && (k) < ITEM_WATER)
+#define IS_WATER(k)   ((k) == ITEM_WATER)
+static const unsigned char resCol[NUM_RES][3] = {
+    { 22, 10, 30 }, { 31, 19,  3 }, { 12, 29, 31 }, { 31, 25, 21 }, { 31, 10,  9 }, { 27, 23,  8 }
+};
 static const unsigned char foodCat[NUM_FOODS] = { FC_FRUIT, FC_VEG, FC_MEAT, FC_FRUIT, FC_FRUIT, FC_FRUIT, FC_VEG, FC_VEG, FC_MEAT };
 #define FOOD_IS_FRUIT(f)  (foodCat[f] == FC_FRUIT)
 #define FOOD_IS_MEAT(f)   (foodCat[f] == FC_MEAT)
@@ -203,6 +218,14 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define HOUSE_R       floattof32(5.1)
 #define HOUSE_HX      floattof32(5.8)       /* v47: caja que cubre la cupula (para no poner pasto adentro) */
 #define HOUSE_HZ      floattof32(5.8)
+/* v56: el taller (mejoras del jugador). v57: a la derecha de la casa (del lado contrario al mercado),
+ * como una consola de alta tecnologia con los colores del mercado. Mira al sur (-z). */
+#define TALLER_X      I2F(2)
+#define TALLER_Z      I2F(106)
+#define TPOD_X        (TALLER_X + floattof32(1.55))    /* la boquilla del deposito de recursos */
+#define TPOD_Z        TALLER_Z
+#define RES_MAX       999
+#define TALLER_MID  (NUM_PLOTS * 2)                        /* su boquilla compite por el modelo completo como las maquinas */
 #define SELL_X        (MKT_X - floattof32(0.6))   /* anillo verde de venta, cara oeste: mira hacia la casa */
 #define SELL_R        floattof32(0.95)
 #define SELL_Y0       floattof32(0.35)
@@ -235,7 +258,8 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 
 #define PLAYER_SPEED  floattof32(0.12)
 #define SPRINT_SPEED  floattof32(0.20)       /* corriendo */
-#define ENERGY_MAX    900
+#define ENERGY_BASE   900
+#define ENERGY_MAX    (ENERGY_BASE + upLevel[PU_ENERGY] * 300)   /* v56: mejora de energia */
 #define ENERGY_COOL   40                    /* cuadros sin gastar antes de recuperar */
 #define ENERGY_TIRED  200                   /* agotado: no corre hasta recuperar esto */
 #define PLAYER_R      floattof32(0.35)
@@ -362,6 +386,9 @@ typedef struct {
 #define OBJ_TREE 0
 #define OBJ_ROCK 1
 #define OBJ_PILLAR 2                 /* columna de las ruinas */
+#define OBJ_VEIN 3                   /* v56: veta de recursos (var: bits 0..2 recurso, 8.. clave del trozo) */
+#define VEIN_RES(o)    ((o)->var & 7)
+#define VEIN_KEY(o)    ((o)->var >> 8)
 typedef struct {
     f32 x, z, gy, r;
     int kind;
@@ -397,7 +424,35 @@ static unsigned short latC[GRID_N * GRID_N];
 static f32   gpx = 0, gpz = 0;
 static f32   camFX = 0, camFZ = 0;
 static int   fogK = 0;
-static int   energy = ENERGY_MAX, energyCool = 0, tired = 0, sprintNow = 0;
+/* v56: mejoras del jugador (se compran en el taller con dinero y recursos) */
+#define NUM_PUP       6
+#define PU_PACK       0                     /* mochila: 20, 30, 40, 50 de cada cosa */
+#define PU_ENERGY     1                     /* energia: +300 por nivel */
+#define PU_BOOTS      2                     /* botas: +12% de velocidad por nivel */
+#define PU_JET        3                     /* jetpack: 1 = vuela, 2 = gasta menos */
+#define PU_HEALTH     4                     /* v57: vida: 100, 150, 200, 250 */
+#define PU_TANK       5                     /* v57: tanque de agua: 25 o 50 */
+#define HP_MAX        (100 + upLevel[PU_HEALTH] * 50)
+#define TANK_CAP      (upLevel[PU_TANK] >= 2 ? 50 : 25)
+static int   upLevel[NUM_PUP];
+static int   resStore[NUM_RES];             /* lo que hay en el deposito del taller */
+static int nearTaller = 0, tallerOpen = 0, tallerSel = 0, tallerFlash = 0;
+static const char *const pupName[NUM_PUP] = { "Mochila", "Energia", "Botas", "Jetpack", "Vida", "Tanque agua" };
+static const unsigned char pupMax[NUM_PUP] = { 3, 3, 2, 2, 3, 2 };
+static const unsigned char pupOrder[NUM_PUP] = { PU_PACK, PU_ENERGY, PU_HEALTH, PU_BOOTS, PU_JET, PU_TANK };   /* orden en el menu */
+typedef struct { int money; signed char r1, n1, r2, n2; } PupCost;
+static const PupCost pupCost[NUM_PUP][3] = {
+    { {  400, R_RESINA, 5, -1, 0 },      { 1200, R_RESINA, 8, R_CONCHA, 5 }, { 3000, R_PIEDRA, 10, R_PIEZA, 6 } },   /* mochila */
+    { {  300, R_PIEDRA, 5, -1, 0 },      { 1000, R_PIEDRA, 8, R_CORAL, 4 },  { 2500, R_PIEZA, 6, R_RESINA, 8 } },    /* energia */
+    { {  500, R_CONCHA, 5, -1, 0 },      { 1500, R_CORAL, 6, R_RESINA, 6 },  { 0, -1, 0, -1, 0 } },                  /* botas */
+    { { 2000, R_PIEDRA, 8, R_RESINA, 8 }, { 4000, R_CORAL, 8, R_PIEZA, 8 },  { 0, -1, 0, -1, 0 } },                 /* jetpack */
+    { {  600, R_RESINA, 6, R_PIEDRA, 4 }, { 1800, R_CRISTAL, 4, R_PIEZA, 6 }, { 4000, R_CRISTAL, 8, R_CORAL, 8 } }, /* vida */
+    { {  800, R_CORAL, 6, R_CONCHA, 6 },  { 2500, R_CRISTAL, 4, R_PIEDRA, 6 }, { 0, -1, 0, -1, 0 } }                 /* tanque */
+};
+
+static int   hp = 100, hurtFlash = 0, hurtCalm = 0;   /* v57: vida (los amalgama muerden) */
+static f32   knockX = 0, knockZ = 0;                    /* empujon de la mordida */
+static int   energy = ENERGY_BASE, energyCool = 0, tired = 0, sprintNow = 0;
 
 /* Dia y noche: 10 minutos reales = 24 horas del juego; empieza a las 9:00 */
 #define DAY_FRAMES    36000
@@ -444,14 +499,17 @@ static int   nozFire = 0;
 
 static const char *regionName[2] = { "Pradera", "Rancho" };
 /* v47: nombres de Emi. La \xA4 es la "n con tilde" en la letra de la DS */
-static const char *zoneName[5] = { "Llanuras Slime", "Rancho", "Denso Verde", "Cantera A\xA4il", "Las Ruinas" };
+static const char *zoneName[6] = { "Llanuras Slime", "Rancho", "Denso Verde", "Cantera A\xA4il", "Las Ruinas", "La Playa" };
 static int zone = 0;
 
 static const char *itemName[NUM_ITEMS] = {
     "Slime Fresa", "Slime Arandano", "Slime Ambar", "Slime Lava", "Slime Limon", "Slime Antiguo", "Slime Hada",
     "Baya", "Raiz", "Gallina", "Mora", "Naranja", "Luna", "Calabaza", "Pepino", "Gallo",
-    "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo", "Plort Hada"
+    "Plort Fresa", "Plort Arandano", "Plort Ambar", "Plort Lava", "Plort Limon", "Plort Antiguo", "Plort Hada",
+    "Piedra de color", "Resina", "Cristal", "Concha", "Coral", "Pieza antigua", "Agua"
 };
+static const unsigned char stoneCols[4][3] = { { 22, 10, 30 }, { 8, 26, 30 }, { 31, 26, 6 }, { 31, 9, 14 } };
+static const char *resShort[NUM_RES] = { "Piedra", "Resina", "Crist.", "Concha", "Coral", "Pieza" };
 static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig", "Hada" };
 static const char *foodShort[NUM_FOODS] = { "Baya", "Raiz", "Gall", "Mora", "Nara", "Luna", "Cala", "Pepi", "Gallo" };
 
@@ -478,7 +536,18 @@ static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 }; 
 #define NUM_PAIRS     (NUM_TYPES * (NUM_TYPES - 1) / 2)   /* 21 combinaciones */
 #define LARGO0        NUM_TYPES
 #define NUM_SKINDS    (NUM_TYPES + NUM_PAIRS)           /* tipos puros + largos */
-#define IS_LARGO(t)   ((t) >= LARGO0)
+#define IS_LARGO(t)   ((t) >= LARGO0 && (t) < NUM_SKINDS)
+/* v57: Slime amalgama: lo que sale si un largo se come un tercer plort. Come slimes, muerde,
+ * se disuelve en el agua. Diseno propio: morado lodoso y verde enfermo, varios ojos que brillan y puas. */
+#define T_AMAL        NUM_SKINDS
+#define NUM_STYPES    (NUM_SKINDS + 1)
+#define IS_AMAL(t)    ((t) == T_AMAL)
+#define AMAL_SCALE    floattof32(1.45)
+#define AMAL_MAX      6                     /* nunca hay mas que estos (al comer se pueden dividir) */
+#define AMAL_SEEK     I2F(10)               /* busca slimes hasta aqui */
+#define AMAL_HUNT     I2F(8)                /* y a ti hasta aqui */
+#define AMAL_BITE     15                    /* dano de una mordida */
+#define AMAL_HOLD     240                   /* 4 s pegado a la boquilla y empieza a morderte */
 #define LARGO_R       floattof32(0.80)      /* radio de choque: ocupa mas lugar */
 #define LARGO_H       floattof32(1.20)
 #define LARGO_JUMP    8192                  /* todos los largos saltan alto (x2): necesitan muros altos */
@@ -511,13 +580,14 @@ static int hasPart(int t, int p) { return partA(t) == p || partB(t) == p; }
 static int slimeJumpOf(int t)
 {
     int j;
+    if (IS_AMAL(t)) return 6963;
     if (!IS_LARGO(t)) return slimeJump[t];
     j = slimeJump[partA(t)];
     if (slimeJump[partB(t)] > j) j = slimeJump[partB(t)];
     return (j < LARGO_JUMP) ? LARGO_JUMP : j;
 }
-static f32 slimeRad(int t) { return IS_LARGO(t) ? LARGO_R : SLIME_R; }
-static f32 slimeHgt(int t) { return IS_LARGO(t) ? LARGO_H : SLIME_H; }
+static f32 slimeRad(int t) { return (IS_LARGO(t) || IS_AMAL(t)) ? LARGO_R : SLIME_R; }
+static f32 slimeHgt(int t) { return (IS_LARGO(t) || IS_AMAL(t)) ? LARGO_H : SLIME_H; }
 
 /* Nombre corto de un slime ("Fresa", "Arandano"...): itemName sin el "Slime " */
 static const char *typeShort(int t) { return itemName[ITEM_SLIME0 + t] + 6; }
@@ -560,12 +630,39 @@ static int siloTimer = 0;
 #define WALLS_H        floattof32(6.0)    /* v50: igual que el dibujo */
 #define COOP_FRAMES    1500               /* cada cuanto una pareja de gallinas cria */
 #define COOP_MAX       6
-#define COLLECT_FRAMES 90                 /* el recolector pasa cada 1.5 s */
-#define FEED_FRAMES    240                /* el alimentador suelta comida cada 4 s */
+#define FEED_FRAMES    240                /* el alimentador suelta comida cada 4 s (si hay hambre) */
 static int plotUp[NUM_PLOTS];
+
+/* v53: Alimentador y Recolector. Van por fuera del lado norte del corral (el del boton), pegados a los
+ * pilares de las esquinas (Emi): el alimentador junto al pilar oeste y el recolector junto al este. Miran hacia afuera.
+ * Se ven como el mercado (pieza azul abajo, crema arriba, boquilla verde) y tienen un boton arriba/al frente. */
+#define MACH_HZ      floattof32(0.54)                      /* medio fondo (el modelo de Emi) */
+#define FEED_HX      floattof32(0.58)                      /* medio ancho del alimentador: una boquilla */
+#define COL_HX       floattof32(1.16)                      /* medio ancho del recolector: dos boquillas juntas */
+#define NOZ_DX       floattof32(0.58)                      /* las boquillas del recolector, a cada lado */
+#define MACH_GAP     floattof32(0.3)                       /* espacio entre el pilar de la esquina y la maquina */
+#define MACH_FULL    5                                     /* la maquina mas cercana, a menos de esto, con el modelo completo */
+#define MACH_NEAR    floattof32(2.4)                       /* a esta distancia del frente la maquina te responde */
+#define MACH_LOD     11                                    /* de mas lejos se dibujan como dos cajas */
+#define FEED_MAX     50
+#define COL_MAX      50
+#define COL_EVERY    1200                                  /* el recolector pasa solo cada 20 s */
+#define PULL_SPEED   floattof32(0.12)                      /* que tan rapido viajan los plorts al recolector */
+static int feedKind[NUM_PLOTS], feedAmt[NUM_PLOTS];        /* alimentador: una sola comida (cuando hay) */
+static int colKind[NUM_PLOTS][2], colAmt[NUM_PLOTS][2];    /* recolector: un tipo de plort por boquilla */
+static int nearMach = -1, nearMachK = 0;                   /* parcela*2 + (0 alimentador, 1 recolector); boquilla a la que apuntas */
+static int machTimer = 0, machWarnCd = 0;
+static int machFlash[NUM_PLOTS][2];                        /* el boton brilla un rato al apretarlo */
+static signed char pullTo[MAX_ITEMS];                      /* plort que va jalando un recolector: su parcela + 1 */
+static f32 machX(int p, int m);
+static f32 machZ(int p);
+static int hasMach(int p, int m);
+static int machNear(f32 px, f32 pz);
+static void machButton(int nm);
+static void machExtract(int vac);
 static const char *upName[NUM_ACTS] = { "Recolector", "Alimentador", "Muros altos", "Techo", "Luz lunar", "Irrigador", "Tierra nutr.", "Quitar crop", "Demoler" };
 static const int   upCost[NUM_ACTS] = { 500, 250, 350, 425, 500, 500, 350, 10, 100 };   /* v50: muros 350, techo 425, luz lunar 500 (Emi) */
-static const char *upDesc[NUM_ACTS] = { "Plorts al silo mas cercano.", "Da comida del silo.", "Frena a los que saltan mucho.", "Frena a los que vuelan.", "Las Hadas no se van de dia.",
+static const char *upDesc[NUM_ACTS] = { "Junta los plorts del corral.", "Da de comer solo al corral.", "Frena a los que saltan mucho.", "Frena a los que vuelan.", "Las Hadas no se van de dia.",
     "El cultivo crece al doble.", "El doble de cosecha.", "Quita el cultivo para otro.", "Deja la parcela vacia." };
 static int menuAct[NUM_ACTS], menuCount = 0, menuConfirm = 0;
 static int menuPlot = -1, menuSel = 0, nearPlot = -1, nearHouse = 0;
@@ -653,24 +750,105 @@ static int rectD(int x, int z, int x0, int x1, int z0, int z1)
     return maxi(dx, dz);
 }
 
-/*
- * Cuanto "dentro de la montana" esta un punto (0 = terreno libre).
- * Zonas libres: Llanuras Slime (centro, la primera), el camino al rancho, el rancho, y por pasillos
- * Denso Verde (este), Cantera Anil (oeste) y Las Ruinas (norte). Todo lo demas es montana.
- */
+/* ------------------------------------------------------------------ */
+/* v54: MAPA NATURAL                                                   */
+/* Las zonas ya no son franjas: tienen bordes irregulares (puntos      */
+/* "semilla" por zona y un ruido que tuerce las fronteras). Al oeste,  */
+/* detras de un risco con un solo paso, esta La Playa y el mar slime.  */
+/* En las Llanuras hay un lago y le llega un rio (agua normal).        */
+/* Todo se calcula una vez por punto de la reja en initTerrain().      */
+/* ------------------------------------------------------------------ */
+#define Z_REEF    0                         /* Llanuras Slime */
+#define Z_RANCH   1
+#define Z_MOSS    2                         /* Denso Verde */
+#define Z_QUARRY  3                         /* Cantera Anil */
+#define Z_RUINS   4
+#define Z_BEACH   5                         /* v54: La Playa */
+#define NUM_ZONES 6
+#define W_NONE    0
+#define W_FRESH   1                         /* lago y rio: te puedes meter (vas mas lento) */
+#define W_SEA     2                         /* mar slime: no se nada */
+#define WATER_Y   (-floattof32(0.35))       /* altura del agua (lago, rio y mar) */
+#define GAP_Z0    (-30)                     /* el paso del risco: la entrada a La Playa */
+#define GAP_Z1    (-8)
+#define LAKE_X    (-36)
+#define LAKE_Z    (-37)
+#define LAKE_RX   22
+#define LAKE_RZ   15
+static u8 zoneG[GRID_N * GRID_N];           /* zona de cada punto de la reja */
+static u8 mountG[GRID_N * GRID_N];          /* que tan dentro de la montana (0 = libre) */
+static u8 waterG[GRID_N * GRID_N];          /* W_NONE, W_FRESH o W_SEA */
+
+/* Punto de la reja mas cercano a (x, z) en unidades */
+static int gridAt(int x, int z)
+{
+    int i = clampi((x + WORLD_HALF + CELL / 2) / CELL, 0, GRID_N - 1);
+    int j = clampi((z + WORLD_HALF + CELL / 2) / CELL, 0, GRID_N - 1);
+    return j * GRID_N + i;
+}
+/* el risco que separa la playa (x de la fila j) y la orilla del mar */
+static int ridgeX(int j) { return -92 + (vnoise(0, j, 2, 41) - 2048) * 10 / 4096; }
+static int coastX(int j) { return -128 + (vnoise(0, j, 2, 43) - 2048) * 24 / 4096; }
+/* cuanto mar hay en (x, z): > 0 dentro del mar (unidades desde la orilla) */
+static int seaDepth(int i, int j, int x, int z)
+{
+    int a = coastX(j) - x;
+    int b = (-232 + (vnoise(i, j, 2, 45) - 2048) * 30 / 4096 - (x + z)) * 10 / 14;   /* la esquina noroeste */
+    return maxi(a, b);
+}
+/* Distancia (unidades) de (x, z) al rio: baja de Las Ruinas, cruza el bosque y llega al lago */
+static const short riverP[8][2] = { {128,-118}, {110,-95}, {95,-80}, {70,-75}, {45,-62}, {20,-52}, {-5,-45}, {-25,-38} };
+static int riverDist(int x, int z)
+{
+    int k, best = 9999;
+    for (k = 0; k < 7; k++) {
+        int ax = riverP[k][0], az = riverP[k][1], bx = riverP[k + 1][0], bz = riverP[k + 1][1];
+        int vx = bx - ax, vz = bz - az, wx = x - ax, wz = z - az;
+        int L = vx * vx + vz * vz, t = clampi((wx * vx + wz * vz) * 256 / L, 0, 256);
+        int dx = wx - vx * t / 256, dz = wz - vz * t / 256, d = dx * dx + dz * dz;
+        if (d < best) best = d;
+    }
+    return sqrtf32(I2F(best)) >> 12;
+}
+/* Semillas de cada zona (la playa no: es todo lo que esta al oeste del risco) */
+static const short zoneSeed[14][3] = {
+    { Z_REEF, 0, -15 }, { Z_REEF, -35, 5 }, { Z_REEF, 35, 0 }, { Z_REEF, 0, -55 },
+    { Z_MOSS, 110, -30 }, { Z_MOSS, 115, 30 }, { Z_MOSS, 80, -60 }, { Z_MOSS, 125, 100 }, { Z_MOSS, 70, 20 },
+    { Z_QUARRY, -20, -110 }, { Z_QUARRY, 30, -115 }, { Z_QUARRY, -60, -95 },
+    { Z_RUINS, 112, -116 }, { Z_RUINS, 128, -132 }
+};
+static int zoneRaw(int i, int j, int x, int z)
+{
+    int k, best = Z_REEF, bd = 0x7FFFFFFF;
+    int wx = x + (vnoise(i, j, 3, 31) - 2048) * 50 / 4096;
+    int wz = z + (vnoise(i, j, 3, 32) - 2048) * 50 / 4096;
+    if (seaDepth(i, j, x, z) > 0 || x < ridgeX(j)) return Z_BEACH;
+    for (k = 0; k < 14; k++) {
+        int dx = wx - zoneSeed[k][1], dz = wz - zoneSeed[k][2], d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = zoneSeed[k][0]; }
+    }
+    return best;
+}
+/* Montana: bordes del mundo (este, norte y sur), el risco de la playa y el anillo del rancho */
+static int mountRaw(int i, int j, int x, int z)
+{
+    int edge, ridge = 0, ring = 0, dr, rr;
+    if (seaDepth(i, j, x, z) > -2) return 0;              /* en el mar y su orilla no hay montana */
+    edge = maxi(x - (146 + (vnoise(0, j, 2, 51) - 2048) * 8 / 4096),
+                maxi(z - (146 + (vnoise(i, 0, 2, 52) - 2048) * 6 / 4096), -(146 + (vnoise(i, 0, 2, 53) - 2048) * 8 / 4096) - z));
+    rr = abs(x - ridgeX(j));
+    if (rr < 8 && !(z >= GAP_Z0 && z <= GAP_Z1)) ridge = 10 - rr;
+    dr = mini(rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3),
+              mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3), rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1)));
+    if (rectD(x, z, -7, 7, 6, 36) == 0) dr = 0;          /* el camino al rancho */
+    if (dr > 0) ring = (dr <= 10) ? dr : maxi(0, 22 - dr);
+    return clampi(maxi(edge, maxi(ridge, ring)), 0, 40);
+}
+
+/* Cuanto "dentro de la montana" esta un punto (0 = terreno libre). v54: sale de la reja. */
 static int mountDist(int x, int z)
 {
-    int dPlay = maxi(abs(x) - PLAY_X, abs(z - PLAY_ZC) - PLAY_ZH);
-    int dReef = rectD(x, z, -50, 50, -50, 6);                /* Llanuras Slime, la primera zona */
-    int dPass = rectD(x, z, -7, 7, 6, 36);                   /* camino al rancho */
-    int dRanch = rectD(x, z, RANCH_X0 - 3, RANCH_X1 + 3, RANCH_Z0 - 3, RANCH_Z1 + 3);
-    int dE = mini(rectD(x, z, 50, 70, -34, -22), rectD(x, z, 70, 134, -70, -6));      /* Denso Verde */
-    int dW = mini(rectD(x, z, -70, -50, -34, -22), rectD(x, z, -134, -70, -70, -6));  /* Cantera Anil */
-    int dN = mini(rectD(x, z, -7, 7, -64, -50), rectD(x, z, -40, 40, -130, -64));     /* Las Ruinas */
-    int dCan = mini(rectD(x, z, CAN_X0 - 3, CAN_X1 + 3, CAN_Z0 - 3, CAN_Z1 + 3),   /* La Canada y su paso (v49) */
-                    rectD(x, z, RANCH_X1, CAN_X0, CAN_GZ0, CAN_GZ1));
-    int dOpen = mini(dCan, mini(dReef, mini(dPass, mini(dRanch, mini(dE, mini(dW, dN))))));
-    return maxi(dPlay, dOpen);
+    return mountG[gridAt(x, z)];
 }
 
 /* Altura del terreno en (x, z). Es la misma malla de triangulos que se dibuja. */
@@ -710,29 +888,31 @@ static int inRanchM(f32 x, f32 z, int m)
            z >= I2F(CAN_GZ0 - m) && z <= I2F(CAN_GZ1 + m);
 }
 
-/* Zonas del mapa */
-#define Z_REEF    0
-#define Z_RANCH   1
-#define Z_MOSS    2
-#define Z_QUARRY  3
-#define Z_RUINS   4
+/* Zona de un punto (v54: sale de la reja, con bordes irregulares) */
 static int zoneAt(int x, int z)
 {
     if (x >= RANCH_X0 - 2 && x <= RANCH_X1 + 2 && z >= RANCH_Z0 - 2 && z <= RANCH_Z1 + 2) return Z_RANCH;
     if (inRanchM(I2F(x), I2F(z), 2)) return Z_RANCH;                 /* La Canada y su paso */
-    if (x > 60)  return Z_MOSS;
-    if (x < -60) return Z_QUARRY;
-    if (z < -56) return Z_RUINS;
-    return Z_REEF;
+    return zoneG[gridAt(x, z)];
+}
+
+/* Que agua hay en (x, z): W_NONE si el suelo esta sobre el agua; si no, la de la celda */
+static int waterAt(f32 x, f32 z)
+{
+    int i, j, w;
+    if (terrainY(x, z) >= WATER_Y) return W_NONE;
+    if (x < -I2F(WORLD_HALF) || z < -I2F(WORLD_HALF) || x >= I2F(WORLD_HALF) || z >= I2F(WORLD_HALF)) return W_SEA;
+    i = (x >> 14) + GRID_OFF;  j = (z >> 14) + GRID_OFF;
+    if (i < 0 || j < 0 || i >= GRID_N - 1 || j >= GRID_N - 1) return W_SEA;
+    w = maxi(maxi(waterG[j * GRID_N + i], waterG[j * GRID_N + i + 1]), maxi(waterG[(j + 1) * GRID_N + i], waterG[(j + 1) * GRID_N + i + 1]));
+    return w;
 }
 
 /* Pasillos entre zonas: ahi no se ponen arboles ni rocas para no taparlos */
 static int inPassage(f32 x, f32 z)
 {
     return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
-           (x > I2F(46) && x < I2F(74) && z > I2F(-38) && z < I2F(-18)) ||
-           (x < I2F(-46) && x > I2F(-74) && z > I2F(-38) && z < I2F(-18)) ||
-           (x > I2F(-9) && x < I2F(9) && z > I2F(-68) && z < I2F(-46)) ||
+           (abs(F2I(x) + 92) < 14 && z > I2F(GAP_Z0 - 2) && z < I2F(GAP_Z1 + 2)) ||     /* v54: el paso a La Playa */
            (x > I2F(RANCH_X1) && x < I2F(CAN_X0) && z > I2F(CAN_GZ0 - 2) && z < I2F(CAN_GZ1 + 2));   /* paso a La Canada */
 }
 
@@ -745,11 +925,169 @@ static f32 ranchH(int x, int z)
     return TERRACE_H * fr / 32;
 }
 
-static void mapInit(void);
-static void mapRecount(void);
-static void initTerrain(void)
+/* ------------------------------------------------------------------ */
+/* v57: LA CUEVA de la Cantera Anil                                    */
+/* El suelo es una sola reja de alturas, asi que la cueva es un truco: */
+/* una montana nueva al norte de la cantera, y por dentro su piso es   */
+/* bajo (el de la cueva). Encima va un techo plano de roca. Desde      */
+/* afuera se dibuja la montana entera (con la boca abierta); al entrar */
+/* se dibuja el piso, el techo y se pone oscuro.                       */
+/* ------------------------------------------------------------------ */
+#define CB_I0      40                       /* caja de la reja con la cueva y su montana: i 40..56, j 0..13 */
+#define CB_J0      0
+#define CB_W       17
+#define CB_H       14
+#define CV_NONE    0
+#define CV_ROOM    1                        /* piso de la cueva (afuera se ve la montana encima) */
+#define CV_MOUTH   2                        /* la boca: siempre abierta */
+#define CV_ROCK    3                        /* la montana alrededor */
+#define CAVE_CEIL_H  floattof32(4.2)        /* altura del techo sobre el piso */
+#define CAVE_FACE_Z  (-120)                 /* donde empieza el techo (la cara de la boca) */
+#define CAVE_CX    34                       /* centro de la sala (para saber si esta cerca) */
+#define CAVE_CZ    (-140)
+#define CAVE_LIGHT 9                        /* luz adentro (de 32) */
+static const char *const caveMap[9] = {     /* filas j = 2..10, columnas i = 43..53 */
+    "...........",
+    "...#####...",
+    "..#######..",
+    "..########.",
+    "..########.",
+    "...######..",
+    "....##.....",
+    "....oo.....",
+    "....oo....."
+};
+static u8  caveM[CB_H][CB_W];               /* CV_... de cada punto de la caja */
+static u8  caveDo[CB_H][CB_W];              /* distancia (celdas) a lo abierto: la montana sube con ella */
+static f32 caveTopH[CB_H][CB_W];            /* la montana encima de la sala (lo que se ve desde afuera) */
+static unsigned short caveTopC[CB_H][CB_W];
+static f32 caveFloor = 0;                   /* altura del piso de la cueva */
+static int caveIn = 0, caveDark = 0;        /* estas adentro (se dibuja por dentro) y que tan oscuro (0..32) */
+static int caveCode(int i, int j)
+{
+    i -= CB_I0;  j -= CB_J0;
+    if (i < 0 || j < 0 || i >= CB_W || j >= CB_H) return CV_NONE;
+    return caveM[j][i];
+}
+/* CV_ROOM o CV_MOUTH si (x, z) esta en la cueva (0 si no) */
+static int caveAt(f32 x, f32 z)
+{
+    int g = gridAt(F2I(x), F2I(z)), c = caveCode(g % GRID_N, g / GRID_N);
+    return (c == CV_ROOM || c == CV_MOUTH) ? c : 0;
+}
+/* 1 si en (x, z) hay techo encima */
+static int caveRoof(f32 x, f32 z) { return caveAt(x, z) && z < I2F(CAVE_FACE_Z); }
+/* algo de la cueva o su montana en (x, z): ahi no se ponen arboles, rocas ni slimes */
+static int caveArea(f32 x, f32 z)
+{
+    int g = gridAt(F2I(x), F2I(z));
+    return caveCode(g % GRID_N, g / GRID_N) != CV_NONE;
+}
+/* paso 1 (despues de zona y montana): la forma de la cueva y su montana */
+static void caveInitMask(void)
+{
+    int i, j, a, b;
+    memset(caveM, 0, sizeof caveM);
+    for (j = 0; j < 9; j++)
+        for (i = 0; i < 11; i++) {
+            char ch = caveMap[j][i];
+            if (ch != '.') caveM[j + 2 - CB_J0][i + 43 - CB_I0] = (ch == '#') ? CV_ROOM : CV_MOUTH;
+        }
+    for (j = 0; j < CB_H; j++)                    /* montana: a 3 celdas o menos de la cueva (y no delante de la boca) */
+        for (i = 0; i < CB_W; i++) {
+            int near_ = 0;
+            if (caveM[j][i] || j + CB_J0 > 10) continue;
+            for (b = -3; b <= 3 && !near_; b++)
+                for (a = -3; a <= 3; a++) {
+                    int c = (i + a >= 0 && j + b >= 0 && i + a < CB_W && j + b < CB_H) ? caveM[j + b][i + a] : 0;
+                    if (c == CV_ROOM || c == CV_MOUTH) { near_ = 1;  break; }
+                }
+            if (near_) caveM[j][i] = CV_ROCK;
+        }
+    for (j = 0; j < CB_H; j++)                    /* distancia a lo abierto (fuera de la montana, o la boca) */
+        for (i = 0; i < CB_W; i++) {
+            int best = 9;
+            if (caveM[j][i] == CV_NONE || caveM[j][i] == CV_MOUTH) { caveDo[j][i] = 0;  continue; }
+            for (b = -8; b <= 8; b++)
+                for (a = -8; a <= 8; a++) {
+                    int ii = i + a, jj = j + b, c, d;
+                    if (ii < 0 || jj < 0 || ii >= CB_W || jj >= CB_H) continue;
+                    if (jj + CB_J0 < 1) continue;            /* el borde norte del mundo ya es montana */
+                    c = caveM[jj][ii];
+                    if (c != CV_NONE && c != CV_MOUTH) continue;
+                    d = maxi(abs(a), abs(b));
+                    if (d < best) best = d;
+                }
+            caveDo[j][i] = (u8)best;
+            {
+                int g = (j + CB_J0) * GRID_N + i + CB_I0;
+                if (caveM[j][i] != CV_MOUTH) mountG[g] = (u8)maxi(mountG[g], 3 + best);
+            }
+        }
+    for (j = 0; j < CB_H; j++)
+        for (i = 0; i < CB_W; i++)
+            if (caveM[j][i] == CV_MOUTH) mountG[(j + CB_J0) * GRID_N + i + CB_I0] = 0;
+}
+/* paso 2 (despues de las alturas): piso de la boca, paredes altas y la montana encima de la sala */
+static void caveInitHeights(void)
 {
     int i, j;
+    caveFloor = (latH[11 * GRID_N + 47] + latH[11 * GRID_N + 48]) / 2;
+    if (caveFloor < WATER_Y + floattof32(0.6)) caveFloor = WATER_Y + floattof32(0.6);
+    for (j = 11; j <= 12; j++)                     /* delante de la boca: parejo */
+        for (i = 46; i <= 49; i++) {
+            f32 *h = &latH[j * GRID_N + i];
+            *h = (j == 11) ? caveFloor : (*h + caveFloor) / 2;
+        }
+    for (j = 0; j < CB_H; j++)
+        for (i = 0; i < CB_W; i++) {
+            int c = caveM[j][i], g = (j + CB_J0) * GRID_N + i + CB_I0;
+            f32 hw = caveFloor + I2F(6) + (caveDo[j][i] - 1) * I2F(3);
+            if (hw > caveFloor + I2F(22)) hw = caveFloor + I2F(22);
+            if (c == CV_MOUTH) latH[g] = caveFloor;
+            else if (c == CV_ROOM) latH[g] = hw;                         /* por ahora la montana: asi sale su color */
+            else if (c == CV_ROCK && latH[g] < hw) latH[g] = hw;
+        }
+}
+/* paso 3 (despues de los colores): se guarda la montana de encima y se pone el piso oscuro de la cueva */
+static void caveInitFinish(void)
+{
+    int i, j;
+    for (j = 0; j < CB_H; j++)
+        for (i = 0; i < CB_W; i++) {
+            int c = caveM[j][i], g = (j + CB_J0) * GRID_N + i + CB_I0;
+            int hv = (int)(hash2(i, j, 57) & 0xFF);
+            if (c != CV_ROOM && c != CV_MOUTH) continue;
+            caveTopH[j][i] = latH[g];
+            caveTopC[j][i] = latC[g];
+            if (c == CV_ROOM) latH[g] = caveFloor - floattof32(0.15) + (hv & 31) * 12;   /* piso un poco disparejo */
+            latC[g] = (unsigned short)RGB15(8 + (hv & 3), 9 + ((hv >> 2) & 3), 13 + ((hv >> 4) & 3));
+            mountG[g] = 0;
+        }
+}
+/* altura de un punto de la reja como se DIBUJA: desde afuera, la sala lleva la montana encima */
+static f32 latHv(int i, int j)
+{
+    if (!caveIn && caveCode(i, j) == CV_ROOM) return caveTopH[j - CB_J0][i - CB_I0];
+    return latH[j * GRID_N + i];
+}
+
+static void mapInit(void);
+static void mapRecount(void);
+static short baseRGB[GRID_N * GRID_N][3];  /* v54: color de la zona en cada punto (antes de mezclar) */
+static void initTerrain(void)
+{
+    int i, j, k2;
+
+    /* v54: zona, montana y agua de cada punto (una sola vez) */
+    for (j = 0; j < GRID_N; j++)
+        for (i = 0; i < GRID_N; i++) {
+            int x = (i - GRID_OFF) * CELL, z = (j - GRID_OFF) * CELL;
+            zoneG[j * GRID_N + i]  = (u8)zoneRaw(i, j, x, z);
+            mountG[j * GRID_N + i] = (u8)mountRaw(i, j, x, z);
+            waterG[j * GRID_N + i] = W_NONE;
+        }
+    caveInitMask();                                       /* v57: la cueva y su montana */
 
     /* alturas */
     for (j = 0; j < GRID_N; j++) {
@@ -774,6 +1112,40 @@ static void initTerrain(void)
                 h = 0;
             else if (dr < 3)                                  /* la terraza se funde con la montana en el borde */
                 h += mulf32(ranchH(clampi(x, RANCH_X0 - 3, RANCH_X1 + 3), clampi(z, RANCH_Z0 - 3, RANCH_Z1 + 3)), 4096 - dr * 1366);
+            {                                                 /* v54: playa, mar, lago y rio */
+                int sd = seaDepth(i, j, x, z), zn0 = zoneG[j * GRID_N + i];
+                int le = ((x - LAKE_X) * (x - LAKE_X) * 4096) / (LAKE_RX * LAKE_RX) + ((z - LAKE_Z) * (z - LAKE_Z) * 4096) / (LAKE_RZ * LAKE_RZ);
+                int rd = riverDist(x, z);
+                if (sd > 0) {                                 /* el mar: cada vez mas hondo */
+                    h = -floattof32(0.8) - sd * floattof32(0.18);
+                    if (h < -I2F(4)) h = -I2F(4);
+                    waterG[j * GRID_N + i] = W_SEA;
+                    latH[j * GRID_N + i] = h;
+                    continue;
+                }
+                if (zn0 == Z_BEACH) {                         /* arena casi plana que baja al agua */
+                    f32 hb = mulf32(h, floattof32(0.25)) + floattof32(0.6);
+                    f32 hc = -floattof32(0.6) + (-sd) * floattof32(0.12);
+                    h = (hc < hb) ? hc : hb;
+                    if (h < WATER_Y) waterG[j * GRID_N + i] = W_SEA;
+                    {                                         /* pozas de agua normal en la arena */
+                        int p1 = ((x + 122) * (x + 122) + (z - 46) * (z - 46)), p2 = ((x + 119) * (x + 119) + (z + 67) * (z + 67));
+                        if (p1 < 49 || p2 < 49) { h = -floattof32(0.9);  waterG[j * GRID_N + i] = W_FRESH; }
+                    }
+                }
+                if (le < 4096 * 8 / 5) {                      /* orillas suaves cerca del lago */
+                    if (le < 4096) {
+                        h = -floattof32(1.5) + le * 19 / 10;
+                        if (h < WATER_Y) waterG[j * GRID_N + i] = W_FRESH;
+                    } else h = mulf32(h, (le - 4096) * 4096 / (4096 * 3 / 5));
+                }
+                if (rd < 12 && d == 0) {                      /* el cauce del rio */
+                    f32 hr = -floattof32(1.2) + rd * floattof32(0.25);
+                    if (rd > 5) h = mulf32(h, (rd - 5) * 4096 / 7);
+                    if (hr < h) h = hr;
+                    if (h < WATER_Y) waterG[j * GRID_N + i] = W_FRESH;
+                }
+            }
             if (d > 0) {                                      /* anillo de montanas */
                 /* parabola suave al pie y luego pendiente fija (maximo 5.6 de alto por celda) */
                 f32 m = (d <= 8) ? d * d * 328 : 8 * 8 * 328 + (d - 8) * 5734;
@@ -787,7 +1159,12 @@ static void initTerrain(void)
         }
     }
 
-    /* colores por vertice: pasto, tierra del rancho, roca y nieve */
+    caveInitHeights();                                    /* v57 */
+
+    /* colores por vertice: pasto, tierra del rancho, roca y nieve.
+     * v54: en dos pasadas. Primero el color de la zona; luego se mezcla con los vecinos
+     * (las fronteras entre zonas quedan suaves) y se pone roca, nieve, caminos y agua. */
+    for (k2 = 0; k2 < 2; k2++)
     for (j = 0; j < GRID_N; j++) {
         for (i = 0; i < GRID_N; i++) {
             int x = (i - GRID_OFF) * CELL;
@@ -807,6 +1184,8 @@ static void initTerrain(void)
                 int tf = clampi((int)((h * 32) / TERRACE_H), 0, 32);                       /* 0 pasto .. 32 terraza */
                 r = 6 + (hv & 3);   g = 20 + ((hv >> 2) & 3);  b = 6 + ((hv >> 5) & 3);   /* pasto del rancho */
                 r += ((19 + (hv & 1) - r) * tf) >> 5;  g += ((17 - g) * tf) >> 5;  b += ((12 - b) * tf) >> 5;   /* terraza de tierra */
+            } else if (zn == Z_BEACH) {                                                   /* v54: arena clara de playa */
+                r = 28 + (hv & 3);  g = 25 + ((hv >> 2) & 3);  b = 16 + ((hv >> 4) & 3);
             } else if (zn == Z_REEF) {
                 r = 25 + (hv & 3);  g = 19 + ((hv >> 2) & 3);  b = 9 + ((hv >> 4) & 1);   /* arena */
             } else if (zn == Z_QUARRY) {
@@ -829,6 +1208,27 @@ static void initTerrain(void)
                     if (zn == Z_RANCH) dry = dry * (32 - clampi((int)((h * 32) / TERRACE_H), 0, 32)) >> 5;
                     g += d;  r += d / 2 + dry;  b += d / 3 - dry / 2;
                 }
+            }
+
+            if (k2 == 0) {                                      /* primera pasada: solo se guarda */
+                baseRGB[j * GRID_N + i][0] = (short)r;  baseRGB[j * GRID_N + i][1] = (short)g;  baseRGB[j * GRID_N + i][2] = (short)b;
+                continue;
+            }
+            if (zn != Z_RANCH) {                                /* se mezcla con los vecinos que no son del rancho */
+                int a2, b2, n = 0, sr = 0, sg = 0, sb = 0;
+                for (b2 = -1; b2 <= 1; b2++)
+                    for (a2 = -1; a2 <= 1; a2++) {
+                        int ii = i + a2, jj = j + b2;
+                        if (ii < 0 || jj < 0 || ii >= GRID_N || jj >= GRID_N) continue;
+                        if (zoneAt((ii - GRID_OFF) * CELL, (jj - GRID_OFF) * CELL) == Z_RANCH) continue;
+                        sr += baseRGB[jj * GRID_N + ii][0];  sg += baseRGB[jj * GRID_N + ii][1];  sb += baseRGB[jj * GRID_N + ii][2];  n++;
+                    }
+                r = (sr + r) / (n + 1);  g = (sg + g) / (n + 1);  b = (sb + b) / (n + 1);
+            }
+            if (h < floattof32(0.15) && zn != Z_RANCH) {        /* v54: orillas y fondo del agua: arena mojada / lodo */
+                int wt = clampi((floattof32(0.15) - h) * 32 / floattof32(0.6), 0, 24);
+                int wr = (zn == Z_BEACH) ? 20 : 14, wg = (zn == Z_BEACH) ? 17 : 13, wb = (zn == Z_BEACH) ? 11 : 9;
+                r += ((wr - r) * wt) >> 5;  g += ((wg - g) * wt) >> 5;  b += ((wb - b) * wt) >> 5;
             }
 
             /* roca en lo empinado y en lo alto */
@@ -863,6 +1263,7 @@ static void initTerrain(void)
             latC[j * GRID_N + i] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(b, 0, 31));
         }
     }
+    caveInitFinish();                                     /* v57 */
     mapInit();                                            /* v45: el mapa sale del terreno */
     mapRecount();
 }
@@ -957,10 +1358,12 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
     pushOutRect(x, z, radius, MKT_X + floattof32(0.32), MKT_X + floattof32(0.68), MKT_Z - floattof32(1.66), MKT_Z + floattof32(1.66));   /* la pantalla de atras */
-    /* casa de cupula (v47/v48): cupula, anexo y entrada */
+    /* casa de cupula (v47/v48; v55 sin anexo, como la arreglo Emi): cupula y entrada */
     pushOutCircle(x, z, HOUSE_X, HOUSE_Z, floattof32(5.04), radius);                              /* la cupula (modelo x1.6) */
-    pushOutCircle(x, z, HOUSE_X - floattof32(4.08), HOUSE_Z + floattof32(2.96), floattof32(2.4), radius);    /* el anexo */
     pushOutRect(x, z, radius, HOUSE_X - floattof32(1.68), HOUSE_X + floattof32(1.68), HOUSE_Z - floattof32(6.0), HOUSE_Z - floattof32(3.2));   /* la entrada */
+    /* v56: el taller: mesa y tablero, la boquilla y los postes del techo */
+    pushOutRect(x, z, radius, TALLER_X - floattof32(1.9), TALLER_X + floattof32(0.5), TALLER_Z - floattof32(0.6), TALLER_Z + floattof32(0.75));
+    pushOutRect(x, z, radius, TPOD_X - floattof32(0.6), TPOD_X + floattof32(0.6), TPOD_Z - floattof32(0.55), TPOD_Z + floattof32(0.55));
 
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 cx, cz, h;
@@ -970,6 +1373,15 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
         if (*x < cx - I2F(PAD_HALF + 2) || *x > cx + I2F(PAD_HALF + 2) ||
             *z < cz - I2F(PAD_HALF + 2) || *z > cz + I2F(PAD_HALF + 2)) continue;
 
+        if (plotType[i] == PLOT_CORRAL) {                 /* v53: alimentador y recolector */
+            int m;
+            for (m = 0; m < 2; m++) {
+                f32 mx, mz, hx = m ? COL_HX : FEED_HX;
+                if (!hasMach(i, m)) continue;
+                mx = machX(i, m);  mz = machZ(i);
+                pushOutRect(x, z, radius, mx - hx, mx + hx, mz - MACH_HZ, mz + MACH_HZ);
+            }
+        }
         if (plotType[i] == PLOT_SILO) {
             pushOutCircle(x, z, cx, cz, floattof32(1.9), radius);
         } else if ((flags & OB_WALKER) && yrel < barrierTop(i)) {   /* corral: barrera en los 4 lados */
@@ -1314,6 +1726,11 @@ static int moveOffset(int u, int r)
  * Mueve al jugador sobre el terreno. py es la altura absoluta de los pies.
  * Las pendientes muy empinadas (montanas) no se pueden subir, ni saltando.
  */
+#define JET_START     floattof32(0.06)      /* el jetpack empuja cuando ya casi no subes por el salto */
+#define JET_ACC       floattof32(0.017)     /* un poco mas que la gravedad: subes despacio */
+#define JET_VMAX      floattof32(0.07)
+#define JET_CEIL      I2F(7)                /* hasta 7 unidades sobre el suelo */
+static int jetOn = 0;
 static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
                        int u, int r, int yaw, int jump)
 {
@@ -1322,8 +1739,11 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
     if (u || r) {
         int mang = (yaw + moveOffset(u, r)) & 0x7FFF;
         f32 spd = sprintNow ? SPRINT_SPEED : PLAYER_SPEED;
-        f32 dx = mulf32(-sinLerp(mang), spd);
-        f32 dz = mulf32(-cosLerp(mang), spd);
+        f32 dx, dz;
+        spd = spd * (100 + 12 * upLevel[PU_BOOTS]) / 100;       /* v56: botas */
+        if (waterAt(*px, *pz) == W_FRESH) spd = spd * 3 / 5;   /* v54: en el agua vas mas lento */
+        dx = mulf32(-sinLerp(mang), spd);
+        dz = mulf32(-cosLerp(mang), spd);
         f32 g0 = terrainY(*px, *pz);
 
         if (terrainY(*px + dx, *pz + dz) - g0 <= MAX_CLIMB)      { *px += dx; *pz += dz; }
@@ -1335,6 +1755,17 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
     gy = terrainY(*px, *pz);
 
     if (jump && *grounded) { *pvy = JUMP_VY; *grounded = 0; }
+    jetOn = 0;
+    if (jump && !*grounded && upLevel[PU_JET] > 0 && *pvy < JET_START && energy > 0 && !tired &&
+        *py - gy < JET_CEIL) {                            /* v56: jetpack: mantener L en el aire */
+        *pvy += JET_ACC;
+        if (*pvy > JET_VMAX) *pvy = JET_VMAX;
+        energy -= (upLevel[PU_JET] >= 2) ? 2 : 3;
+        energyCool = ENERGY_COOL;
+        if (energy <= 0) { energy = 0;  tired = 1; }
+        jetOn = 1;
+        if ((tick & 7) == 0) hudDirty = 1;
+    }
 
     if (*grounded) {
         if (gy < *py - STEP_DOWN) { *grounded = 0; *pvy = 0; }   /* se cae de un borde */
@@ -1345,6 +1776,10 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
         *py  += *pvy;
         if (*py < gy) *py = gy;
         if (*py <= gy && *pvy <= 0) { *py = gy; *pvy = 0; *grounded = 1; }
+    }
+    if (caveRoof(*px, *pz)) {                             /* v57: en la cueva hay techo */
+        f32 top = caveFloor + CAVE_CEIL_H - EYE_H - floattof32(0.45);
+        if (*py > top) { *py = top;  if (*pvy > 0) *pvy = 0; }
     }
 }
 
@@ -1398,11 +1833,65 @@ static int wildFood(int zn, int isBush, unsigned q)
         if (zn == Z_REEF)   return (r < 4) ? F_LUNA : F_BAYA;
         if (zn == Z_QUARRY) return (r < 4) ? F_MORA : F_BAYA;
         if (zn == Z_RUINS)  return (r < 4) ? F_NARANJA : F_BAYA;
+        if (zn == Z_BEACH)  return (r < 3) ? F_NARANJA : F_BAYA;
         return F_BAYA;
     }
     if (zn == Z_MOSS) return (r < 3) ? F_CALABAZA : (r < 6) ? F_PEPINO : F_RAIZ;
     return F_RAIZ;
 }
+
+/* v54: tamanos. Los arboles ya son mas altos que tu (Emi: "da atmosfera ver cosas mas grandes que tu"):
+ * en el Denso Verde 1.4 a 2.4 veces el tamano de antes, en lo demas 1.1 a 1.7. 1 de cada 4 rocas es un penasco. */
+static int treeScale(const Obj *o)
+{
+    int zn = zoneAt(F2I(o->x), F2I(o->z)), v = o->var & 0x3FF;
+    return (zn == Z_MOSS) ? 5734 + v * 4 : 4506 + v * 2 + v / 2;
+}
+static int rockBig(const Obj *o) { return ((o->var >> 8) & 3) == 0; }
+
+/* v56: vetas. Cada una da VEIN_CHARGES recursos al dia; las que ya aspiraste se anotan aqui
+ * (por la clave de su trozo) y se rellenan a medianoche. */
+#define VEIN_CHARGES  3
+#define VEIN_KEYS     48
+#define VEIN_FRAMES   45                    /* aspirando una veta: cada 0.75 s sale un recurso */
+#define VEIN_RANGE    I2F(4)
+static int veinKey[VEIN_KEYS], veinTaken[VEIN_KEYS], veinKeys = 0, veinNext = 0;
+static int veinPull = 0, veinPullObj = -1;
+static int veinFind(int key)
+{
+    int i;
+    for (i = 0; i < veinKeys; i++) if (veinKey[i] == key) return i;
+    return -1;
+}
+static int veinLeft(const Obj *o)
+{
+    int k = veinFind(VEIN_KEY(o));
+    return VEIN_CHARGES - (k >= 0 ? veinTaken[k] : 0);
+}
+static void veinTake(const Obj *o)
+{
+    int k = veinFind(VEIN_KEY(o));
+    if (k < 0) {
+        if (veinKeys < VEIN_KEYS) k = veinKeys++;
+        else { k = veinNext;  veinNext = (veinNext + 1) % VEIN_KEYS; }   /* lleno: se olvida la mas vieja */
+        veinKey[k] = VEIN_KEY(o);  veinTaken[k] = 0;
+    }
+    veinTaken[k]++;
+}
+static void veinsRefill(void) { veinKeys = 0;  veinNext = 0; }
+
+/* Que recurso hay en la zona (o -1). La playa: conchas, y coral cerca del agua */
+static int zoneRes(int zn, f32 x, f32 z, unsigned hv)
+{
+    if (zn == Z_QUARRY) return R_PIEDRA;
+    if (zn == Z_MOSS)   return R_RESINA;
+    if (zn == Z_RUINS)  return R_PIEZA;
+    if (zn == Z_BEACH)  return (terrainY(x, z) < floattof32(0.5) && (hv & 0x100)) ? R_CORAL : R_CONCHA;
+    return -1;
+}
+
+#define CAVE_VEINS 6
+static const short caveVein[CAVE_VEINS][2] = { { 22, -139 }, { 26, -143 }, { 30, -146 }, { 42, -144 }, { 44, -137 }, { 37, -134 } };
 
 /* Genera de nuevo lo que hay en los 5 x 5 trozos alrededor del trozo (cx, cz) */
 static void rebuildChunks(int cx, int cz)
@@ -1410,6 +1899,7 @@ static void rebuildChunks(int cx, int cz)
     int a, b, k, i;
 
     numObjs = 0;
+    veinPullObj = -1;  veinPull = 0;
     for (i = FIRST_WILD; i < MAX_PLANTS; i++) plants[i].active = 0;
 
     for (b = cz - CHUNK_R; b <= cz + CHUNK_R; b++) {
@@ -1435,8 +1925,14 @@ static void rebuildChunks(int cx, int cz)
             } else if (zn == Z_RUINS) {
                 nBush = ((h >> 6) % 4 != 3) ? 1 + (int)((h >> 13) & 1) : 0;   /* Naranjas */
                 nVeg  = ((h >> 9) % 12 == 0) ? 1 : 0;
+            } else if (zn == Z_BEACH) {                        /* v54: palmeras, rocas y algun arbusto */
+                nTree = 1 + (int)((h >> 14) & 1);
+                nRock = 1 + (int)((h >> 3) & 1);
+                nBush = ((h >> 6) % 3 == 0) ? 1 : 0;
             }
-            if (zn == Z_REEF || zn == Z_QUARRY) { nRock += nTree; nTree = 0; }   /* sin arboles: mas rocas */
+            if (zn == Z_REEF) { nRock += nTree; nTree = ((h >> 15) % 3 == 0) ? 1 : 0; }   /* llanuras: rocas y algun arbol grande suelto */
+            if (zn == Z_QUARRY) { nRock += nTree; nTree = 0; }
+            if (zn == Z_MOSS) nTree = 6 + (int)((h >> 16) % 3);    /* v54: el Denso Verde, denso de verdad */
 
             /* trozos que tocan las montanas: mas rocas y nada de arboles */
             if (mountDist(cx0 - 8, cz0 - 8) > 0 || mountDist(cx0 + 8, cz0 - 8) > 0 ||
@@ -1460,7 +1956,9 @@ static void rebuildChunks(int cx, int cz)
 
                 if (x > I2F(150) || x < -I2F(150) || z > I2F(150) || z < -I2F(150)) continue;
                 if (inRanchM(x, z, 3)) continue;
+                if (terrainY(x, z) < WATER_Y + floattof32(0.25)) continue;   /* v54: nada en el agua ni en su orilla */
                 if (inPassage(x, z)) continue;
+                if (caveArea(x, z)) continue;                    /* v57: la cueva y su montana van limpias */
                 if (mountDist(F2I(x), F2I(z)) > 0 && !isRock) continue;
 
                 gy = terrainY(x, z);
@@ -1479,12 +1977,50 @@ static void rebuildChunks(int cx, int cz)
                     if (isTree && zoneAt(F2I(x), F2I(z)) == Z_RUINS) o->kind = OBJ_PILLAR;   /* ruinas: columnas */
                     o->var = (int)((q >> 24) & 0xFF) | ((int)(q & 0x7F00));
                     o->r = isRock ? (floattof32(0.7) + (o->var & 7) * floattof32(0.06)) : TREE_R;
+                    if (isRock && rockBig(o)) o->r = mulf32(o->r, floattof32(1.8));   /* v54: peñascos */
+                    if (!isRock) o->r = mulf32(TREE_R, treeScale(o)) * 3 / 4;
                 } else {
                     addPlant(x, z, gy, wildFood(zoneAt(F2I(x), F2I(z)), isBush, q));
                 }
             }
+            /* v56: una veta de recursos en 2 de cada 3 trozos de las zonas que tienen */
+            {
+                unsigned hv = hash2(a, b, 29);
+                int t;
+                if (zn == Z_QUARRY || zn == Z_MOSS || zn == Z_RUINS || zn == Z_BEACH) {
+                    for (t = 0; t < 4 && (hv % 3) != 0; t++) {
+                        unsigned q = hash2(a * 7 + t, b * 5 + t, 31);
+                        f32 x = I2F(a * 16 + 2 + (int)(q % 12)) + (int)((q >> 4) & 0xFF) * 16;
+                        f32 z = I2F(b * 16 + 2 + (int)((q >> 12) % 12)) + (int)((q >> 16) & 0xFF) * 16;
+                        f32 gy;
+                        int res, zz = zoneAt(F2I(x), F2I(z));
+                        Obj *o;
+                        if (numObjs >= MAX_OBJS) break;
+                        if (zz != zn || inRanchM(x, z, 3) || inPassage(x, z) || mountDist(F2I(x), F2I(z)) > 0 || caveArea(x, z)) continue;
+                        gy = terrainY(x, z);
+                        if (gy < WATER_Y + floattof32(0.2) || abs(terrainY(x + I2F(1), z) - gy) > floattof32(0.6)) continue;
+                        if (tooClose(x, z, floattof32(2.4))) continue;
+                        res = zoneRes(zn, x, z, hv);
+                        o = &objs[numObjs++];
+                        o->x = x;  o->z = z;  o->gy = gy;
+                        o->kind = OBJ_VEIN;
+                        o->var = res | (int)((q >> 24) & 0xF8) | ((((a & 0xFF) << 8) | (b & 0xFF)) << 8);
+                        o->r = floattof32(0.6);
+                        break;
+                    }
+                }
+            }
         }
     }
+    /* v57: las vetas de cristal de la cueva (siempre en el mismo lugar; su clave no choca con la de un trozo) */
+    if (abs(cx * 16 + 8 - CAVE_CX) < 56 && abs(cz * 16 + 8 - CAVE_CZ) < 56)
+        for (k = 0; k < CAVE_VEINS && numObjs < MAX_OBJS; k++) {
+            Obj *o = &objs[numObjs++];
+            o->x = I2F(caveVein[k][0]);  o->z = I2F(caveVein[k][1]);  o->gy = terrainY(o->x, o->z);
+            o->kind = OBJ_VEIN;
+            o->var = R_CRISTAL | (k << 4) | ((((0xC0 + k) << 8) | 0xC0) << 8);
+            o->r = floattof32(0.6);
+        }
 }
 
 /* Parcelas del rancho: al empezar todas estan libres */
@@ -1495,6 +2031,9 @@ static void initPlots(void)
     for (i = 0; i < NUM_PLOTS; i++) plotType[i] = PLOT_EMPTY;
     memset(siloAmt, 0, sizeof(siloAmt));
     memset(plotUp, 0, sizeof(plotUp));
+    memset(feedAmt, 0, sizeof(feedAmt));  memset(feedKind, 0, sizeof(feedKind));
+    memset(colAmt, 0, sizeof(colAmt));    memset(colKind, 0, sizeof(colKind));
+    nearMach = -1;
     heldLargo = -1;
     siloSel = 0;
     nearSilo = -1;
@@ -1579,6 +2118,7 @@ static int tryUpgrade(int plot, int act)
     } else {                                              /* demoler */
         if (plotType[plot] == PLOT_GARDEN) plants[plot * SPOTS_PER].active = 0;
         memset(siloAmt[plot], 0, sizeof(siloAmt[plot]));
+        feedAmt[plot] = 0;  colAmt[plot][0] = colAmt[plot][1] = 0;
         plotType[plot] = PLOT_EMPTY;
         plotUp[plot] = 0;
     }
@@ -1648,11 +2188,13 @@ static void updatePlants(void)
 /* ------------------------------------------------------------------ */
 
 /* Slot donde cabe este objeto, o -1 si la mochila no tiene lugar */
+static int capOf(int kind) { return IS_WATER(kind) ? TANK_CAP : STACK_MAX; }   /* v57: el agua cabe segun el tanque */
 static int findSlot(int kind)
 {
     int i;
+    if (IS_WATER(kind) && upLevel[PU_TANK] == 0) return -1;   /* sin tanque no se puede cargar agua */
     for (i = 0; i < NUM_SLOTS; i++)
-        if (slots[i].count > 0 && slots[i].item == kind && slots[i].count < STACK_MAX)
+        if (slots[i].count > 0 && slots[i].item == kind && slots[i].count < capOf(kind))
             return i;
     for (i = 0; i < NUM_SLOTS; i++)
         if (slots[i].count == 0)
@@ -1688,7 +2230,7 @@ static int countHungry(void)
 {
     int i, n = 0;
     for (i = 0; i < MAX_SLIMES; i++)
-        if (slimes[i].active && slimes[i].hunger >= HUNGER_EAT) n++;
+        if (slimes[i].active && !IS_AMAL(slimes[i].type) && slimes[i].hunger >= HUNGER_EAT) n++;
     return n;
 }
 
@@ -1718,6 +2260,7 @@ static int clockMinutes(void)
 static void newMarketDay(void);
 
 /* Avanza el reloj y calcula la luz y el color del cielo */
+static int dayLightK = 32, daySkyR = 14, daySkyG = 24, daySkyB = 31;
 static void updateDayNight(void)
 {
     int h10, t, warm;       /* h10: hora * 10 */
@@ -1744,6 +2287,7 @@ static void updateDayNight(void)
     skyG = skyG * skyTintG / 31;
     skyB = skyB * skyTintB / 31;
     glClearColor(skyR, skyG, skyB, 31);
+    dayLightK = lightK;  daySkyR = skyR;  daySkyG = skyG;  daySkyB = skyB;   /* v57: la cueva oscurece a partir de esto */
 
     if (clockMinutes() / 10 != lastClockTen) {
         lastClockTen = clockMinutes() / 10;
@@ -1774,7 +2318,7 @@ static void updateSilos(void)
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
         int k;
-        if (!it->active || it->sucked || it->kind < ITEM_FOOD0) continue;
+        if (!it->active || it->sucked || it->kind < ITEM_FOOD0 || IS_RES(it->kind) || IS_WATER(it->kind)) continue;   /* v56: los recursos van al taller */
         if (it->y > SILO_TOP) continue;
         k = it->kind - ITEM_FOOD0;
         for (p = 0; p < NUM_PLOTS; p++) {
@@ -1840,7 +2384,7 @@ enum {
     UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
     UC_SLIME0 = 36, UC_SLIMED0 = 43, UC_FOOD0 = 50, UC_FOODD0 = 59,
     UC_MAP0 = 68,                             /* mapa (v45): 8 tipos de suelo x 2 tonos */
-    UC_FOG0 = 84, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_N
+    UC_FOG0 = 90, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_RES0, UC_RESD0 = UC_RES0 + NUM_RES, UC_N = UC_RESD0 + NUM_RES      /* v54: 11 tipos de suelo (68..89) */
 };
 #define TX_NORMAL  0                        /* colores del texto = paletas 0..7 de la consola */
 #define TX_ACCENT  1
@@ -1874,9 +2418,10 @@ static const UiTheme uiThemes[UI_THEMES] = {
 };
 
 /* colores del mapa: montana baja, montana alta, arena, pasto del rancho, terraza, musgo, cantera, ruinas (2 tonos) */
-static const u8 mapCol[16][3] = {
+static const u8 mapCol[22][3] = {
     {12, 10,  8}, {10,  8,  7},  {20, 19, 18}, {17, 16, 15},  {26, 20, 10}, {24, 18,  9},  { 8, 21,  7}, { 7, 19,  6},
-    {19, 17, 12}, {17, 15, 10},  { 4, 17,  9}, { 3, 15,  8},  {10, 14, 23}, { 9, 12, 20},  {13, 18, 14}, {11, 16, 12}
+    {19, 17, 12}, {17, 15, 10},  { 4, 17,  9}, { 3, 15,  8},  {10, 14, 23}, { 9, 12, 20},  {13, 18, 14}, {11, 16, 12},
+    {29, 26, 17}, {27, 24, 15},  { 9, 20, 28}, { 8, 18, 26},  { 4, 10, 21}, { 3,  9, 19}    /* v54: playa, agua, mar */
 };
 
 static void uiPal(int n, int r, int g, int b)
@@ -1917,10 +2462,14 @@ static void uiSetTheme(int t)
         uiPal(UC_FOOD0 + i, foodCol[i][0], foodCol[i][1], foodCol[i][2]);
         uiPal(UC_FOODD0 + i, foodCol[i][0] * 6 / 10, foodCol[i][1] * 6 / 10, foodCol[i][2] * 6 / 10);
     }
-    for (i = 0; i < 16; i++)                                  /* colores del mapa (no cambian con el estilo) */
+    for (i = 0; i < 22; i++)                                  /* colores del mapa (no cambian con el estilo) */
         uiPal(UC_MAP0 + i, mapCol[i][0], mapCol[i][1], mapCol[i][2]);
     uiPal(UC_FOG0, 3, 4, 6);       uiPal(UC_FOG1, 5, 6, 9);
     uiPal(UC_HOUSE, 28, 8, 6);     uiPal(UC_MKT, 10, 31, 14);      uiPal(UC_PLOT, 22, 18, 11);
+    for (i = 0; i < NUM_RES; i++) {                           /* v56: recursos */
+        uiPal(UC_RES0 + i, resCol[i][0], resCol[i][1], resCol[i][2]);
+        uiPal(UC_RESD0 + i, resCol[i][0] / 2, resCol[i][1] / 2, resCol[i][2] / 2);
+    }
     for (i = 0; i < 8; i++)                                   /* texto: paletas 0..7 de la consola */
         BG_PALETTE_SUB[i * 16 + 15] = RGB15(th->txt[i][0], th->txt[i][1], th->txt[i][2]);
     BG_PALETTE_SUB[15 * 16 + 15] = RGB15(th->txt[0][0], th->txt[0][1], th->txt[0][2]);   /* el color de siempre */
@@ -1999,6 +2548,17 @@ static const char *const IC_BOLT[8]  = { "....11..", "...11...", "..11....", ".1
 static const char *const IC_CLOCK[8] = { "..111...", ".1...1..", "1..2..1.", "1..22.1.", "1.....1.", ".1...1..", "..111...", "........" };
 static const char *const IC_HOUSE[8] = { "...1....", "..111...", ".11111..", "1111111.", ".12221..", ".12321..", ".12321..", "........" };
 
+/* v56: recursos ('1' borde oscuro, '2' color, '3' brillo) */
+static const char *const IC_RES[NUM_RES][8] = {
+    { "........", "...11...", "..1221..", ".122321.", ".122221.", "..1221..", "...11...", "........" },   /* piedra */
+    { "...1....", "..121...", "..121...", ".12221..", "1223221.", "1222221.", ".11111..", "........" },   /* resina */
+    { "....1...", "...121..", "...131..", "..1221..", "..1321..", ".12221..", ".11111..", "........" },   /* cristal */
+    { "........", "..1111..", ".123321.", "12323231", "12323231", ".122221.", "..1111..", "........" },   /* concha */
+    { ".2...2..", ".2.2.2..", "..222.2.", "...2.22.", "...222..", "...12...", "..1111..", "........" },   /* coral */
+    { "1111111.", "1222221.", "1233321.", "1232221.", "1233321.", "1222221.", "1111111.", "........" } }; /* pieza */
+static const char *const IC_WATER[8] = { "...1....", "..121...", ".12221..", "1222221.", "1223221.", ".12221..", "..111...", "........" };
+static const char *const IC_HEART[8] = { ".11.11..", "1221221.", "1222221.", "1222221.", ".12221..", "..121...", "...1....", "........" };
+static const char *const IC_AMAL[8]  = { "1.1.1.1.", ".111111.", "13411341", "11111111", "13411111", "11222211", ".111111.", "........" };
 static void uiSlimeIcon(int x, int y, int type)
 {
     int c[4];
@@ -2011,6 +2571,18 @@ static void uiItemIcon(int x, int y, int item)
 {
     int c[4];
     if (IS_SLIME(item)) { uiSlimeIcon(x, y, item - ITEM_SLIME0); return; }
+    if (IS_WATER(item)) {                                 /* v57 */
+        c[0] = UC_RESD0 + R_CRISTAL;  c[1] = UC_RES0 + R_CRISTAL;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
+        uiIcon(x, y, IC_WATER, c);
+        return;
+    }
+    if (IS_RES(item)) {                                   /* v56 */
+        int r = item - ITEM_RES0;
+        c[0] = UC_RESD0 + r;  c[1] = UC_RES0 + r;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
+        if (r == R_PIEZA) { c[0] = UC_OFF;  c[2] = UC_RESD0 + r; }
+        uiIcon(x, y, IC_RES[r], c);
+        return;
+    }
     if (IS_PLORT(item)) {
         c[0] = UC_SLIME0 + item - ITEM_PLORT0;  c[1] = UC_SLIMED0 + item - ITEM_PLORT0;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
         uiIcon(x, y, IC_PLORT, c);
@@ -2372,7 +2944,7 @@ static void lmDraw(const ListMenu *m)
     {
         int sr = TOUCH_Y0 / 8 + 1 + m->sel * 2;              /* fila de la opcion elegida */
         uiDyn(0, m->sel, CARD_Y0(sr), CARD_Y1(sr));
-        uiBegin(5, 100 + m->id, m->big, m->count, mask, (int)(m->icon[0] != NULL));
+        uiBegin(6, 100 + m->id, m->big, m->count, mask, (int)(m->icon[0] != NULL), m->desc2 != NULL);
     }
     uiBackground();
     hudTop();
@@ -2396,6 +2968,15 @@ static void lmDraw(const ListMenu *m)
         if (m->state[i] == LM_DONE)       uiText(24, row, sel ? TX_ONSEL : TX_GOOD, "listo");
         else if (m->state[i] == LM_EMPTY) uiText(23, row, sel ? TX_ONSEL : TX_DIM, "(vacio)");
         else if (m->state[i] == LM_PRICE) { uiCoin(192, row * 8); uiText(25, row, tc, "%d", m->price[i]); }
+    }
+    if (m->big && m->desc2) {                             /* v57: lista grande con 2 lineas abajo */
+        uiRRect(28, 145, 228, 164, UC_BTN, UC_BTNB, 6, 2, -1);
+        uiText((32 - (int)strlen(m->button)) / 2, br, TX_WHITE, "%s", m->button);
+        uiPanel(3, 166, 253, 191);
+        if (m->desc) uiText(2, 21, TX_NORMAL, "%.28s", m->desc);
+        if (m->note) uiText(2, 22, TX_WARN, "%.28s", m->note);
+        else if (m->desc2[0]) uiText(2, 22, TX_DIM, "%.28s", m->desc2);
+        return;
     }
     uiButton(br, 28, 228);
     uiText((32 - (int)strlen(m->button)) / 2, br, TX_WHITE, "%s", m->button);
@@ -2481,6 +3062,73 @@ static void plotMenuDef(ListMenu *m)
     else buildMenuDef(m);
 }
 
+/* ---- v56: menu del taller (mejoras del jugador) ---- */
+static const char *const pupIcon[NUM_PUP][8] = {
+    { "..222...", ".2...2..", "1111111.", "1133311.", "1131311.", "1111111.", "1111111.", "........" },   /* mochila */
+    { "....11..", "...11...", "..11....", ".11111..", "...11...", "..11....", ".11.....", "........" },   /* rayo */
+    { "..111...", "..111...", "..111...", "..1111..", "..11111.", "2222222.", "........", "........" },   /* bota */
+    { ".11.11..", ".11.11..", ".11.11..", ".11.11..", ".33.33..", "..3..3..", ".3....3.", "........" },   /* jetpack */
+    { ".11.11..", "11111111", "11111111", ".111111.", "..1111..", "...11...", "........", "........" },   /* corazon */
+    { "...1....", "..111...", ".11111..", "1111111.", "1113111.", ".11111..", "..111...", "........" } }; /* gota */
+static void resNeedText(char *out, int n, const PupCost *c)
+{
+    int len = 0;
+    out[0] = 0;
+    if (c->r1 >= 0) len = snprintf(out, n, "%s %d/%d", resShort[c->r1], resStore[c->r1], c->n1);
+    if (c->r2 >= 0 && len < n) snprintf(out + len, n - len, "  %s %d/%d", resShort[c->r2], resStore[c->r2], c->n2);
+}
+static void tallerMenuDef(ListMenu *m)
+{
+    static const char *const roman[4] = { "", "I", "II", "III" };
+    static char nm[NUM_PUP][16], d1[32], d2[40];
+    int i, k, lvl;
+    memset(m, 0, sizeof *m);
+    m->id = 6;
+    m->title = "TALLER";
+    m->hint = "SELECT: cerrar";
+    m->tab = "MEJORAS";
+    m->big = 1;                                           /* v57: 6 mejoras (con 2 lineas abajo) */
+    m->count = NUM_PUP;
+    m->sel = tallerSel;
+    for (i = 0; i < NUM_PUP; i++) {
+        k = pupOrder[i];  lvl = upLevel[k];
+        m->icon[i] = pupIcon[k];
+        if (lvl >= pupMax[k]) {
+            snprintf(nm[i], sizeof nm[i], "%s %s", pupName[k], roman[lvl]);
+            m->state[i] = LM_DONE;
+        } else {
+            snprintf(nm[i], sizeof nm[i], "%s %s", pupName[k], roman[lvl + 1]);
+            m->state[i] = LM_PRICE;
+            m->price[i] = pupCost[k][lvl].money;
+        }
+        m->name[i] = nm[i];
+    }
+    k = pupOrder[tallerSel];  lvl = upLevel[k];
+    switch (k) {
+    case PU_PACK:   if (lvl < pupMax[k]) snprintf(d1, sizeof d1, "Mochila de %d (hoy %d)", 30 + lvl * 10, STACK_MAX);
+                    else snprintf(d1, sizeof d1, "Mochila de %d: al maximo", STACK_MAX);
+                    break;
+    case PU_ENERGY: if (lvl < pupMax[k]) snprintf(d1, sizeof d1, "Energia +%d%% (hoy +%d%%)", (lvl + 1) * 33, lvl * 33);
+                    else snprintf(d1, sizeof d1, "Energia +100%%: al maximo");
+                    break;
+    case PU_HEALTH: if (lvl < pupMax[k]) snprintf(d1, sizeof d1, "Vida %d (hoy %d)", 150 + lvl * 50, HP_MAX);
+                    else snprintf(d1, sizeof d1, "Vida %d: al maximo", HP_MAX);
+                    break;
+    case PU_BOOTS:  if (lvl < pupMax[k]) snprintf(d1, sizeof d1, "Caminas y corres +%d%%", (lvl + 1) * 12);
+                    else snprintf(d1, sizeof d1, "Botas al maximo: +%d%%", lvl * 12);
+                    break;
+    case PU_JET:    snprintf(d1, sizeof d1, "%s", lvl == 0 ? "Manten L en el aire: vuelas" : lvl == 1 ? "El jetpack gasta menos" : "Jetpack al maximo");
+                    break;
+    default:        snprintf(d1, sizeof d1, "%s", lvl == 0 ? "Aspira agua de lagos: 25" : lvl == 1 ? "Tanque de 50 de agua" : "Tanque de 50: al maximo");
+                    break;
+    }
+    if (lvl < pupMax[k]) resNeedText(d2, sizeof d2, &pupCost[k][lvl]); else d2[0] = 0;
+    m->button = "TOCA PARA MEJORAR";
+    m->desc = d1;
+    m->desc2 = d2;
+    m->note = noteTimer > 0 ? noteText : NULL;
+}
+
 /* ------------------------------------------------------------------ */
 /* Mapa (v45): se va descubriendo conforme exploras                    */
 /* Cada celda del mapa es de 4 x 4 unidades (igual que el terreno) y   */
@@ -2507,7 +3155,9 @@ static int mapYaw = 0;                      /* hacia donde miras (para la flechi
 
 #define MAP_SEEN(i)  ((mapSeen[(i) >> 3] >> ((i) & 7)) & 1)
 
-/* De que es cada celda: 0 montana, 1 montana alta, 2 arena, 3 pasto, 4 terraza, 5 musgo, 6 cantera, 7 ruinas */
+/* De que es cada celda: 0 montana, 1 montana alta, 2 arena, 3 pasto, 4 terraza, 5 musgo, 6 cantera, 7 ruinas,
+ * v54: 8 playa, 9 agua normal (lago, rio, pozas), 10 mar. El % explorado no cuenta montana, rancho ni mar. */
+#define MAP_COUNTS(c)  ((c) >= 2 && (c) != 3 && (c) != 4 && (c) != 10)
 static void mapInit(void)
 {
     int i, j;
@@ -2517,12 +3167,15 @@ static void mapInit(void)
             int x = MAP_X0 + i * CELL + CELL / 2, z = MAP_Z0 + j * CELL + CELL / 2;
             f32 h = terrainY(I2F(x), I2F(z));
             int c;
-            if (mountDist(x, z) > 0) c = (h > I2F(13)) ? 1 : 0;
+            int w = waterAt(I2F(x), I2F(z));
+            if (w == W_SEA) c = 10;
+            else if (w == W_FRESH) c = 9;
+            else if (mountDist(x, z) > 0) c = (h > I2F(13)) ? 1 : 0;
             else {
                 int zn = zoneAt(x, z);
-                c = zn == Z_RANCH ? (h > TERRACE_H / 2 ? 4 : 3) : zn == Z_MOSS ? 5 : zn == Z_QUARRY ? 6 : zn == Z_RUINS ? 7 : 2;
-                if (zn != Z_RANCH) mapOpenTot++;          /* el % explorado no cuenta el rancho */
+                c = zn == Z_RANCH ? (h > TERRACE_H / 2 ? 4 : 3) : zn == Z_MOSS ? 5 : zn == Z_QUARRY ? 6 : zn == Z_RUINS ? 7 : zn == Z_BEACH ? 8 : 2;
             }
+            if (MAP_COUNTS(c)) mapOpenTot++;
             mapCls[j * MAP_W + i] = (u8)c;
         }
     mapReady = 1;
@@ -2536,7 +3189,7 @@ static void mapRecount(void)
     for (i = 0; i < MAP_W * MAP_H; i++)
         if (MAP_SEEN(i) && mapCls[i] >= 2) {
             int x = MAP_X0 + (i % MAP_W) * CELL + CELL / 2, z = MAP_Z0 + (i / MAP_W) * CELL + CELL / 2;
-            if (mapCls[i] != 3 && mapCls[i] != 4) mapOpenSeen++;
+            if (MAP_COUNTS(mapCls[i])) mapOpenSeen++;
             mapZones |= 1 << zoneAt(x, z);
         }
 }
@@ -2554,7 +3207,7 @@ static int mapRevealAt(int x, int z, int rad)
             if (MAP_SEEN(k)) continue;
             mapSeen[k >> 3] |= (u8)(1 << (k & 7));
             if (mapCls[k] >= 2) {
-                if (mapCls[k] != 3 && mapCls[k] != 4) mapOpenSeen++;
+                if (MAP_COUNTS(mapCls[k])) mapOpenSeen++;
                 mapZones |= 1 << zoneAt(MAP_X0 + i * CELL + CELL / 2, MAP_Z0 + j * CELL + CELL / 2);
             }
             nw = 1;
@@ -2610,8 +3263,8 @@ static int mapPercent(void) { return mapOpenTot ? mapOpenSeen * 100 / mapOpenTot
 static void drawMapScreen(f32 px, f32 pz, int yaw)
 {
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
-    static const u8 zoneCls[5] = { 2, 3, 5, 6, 7 };
-    static const u8 zoneOrd[5] = { Z_RANCH, Z_REEF, Z_MOSS, Z_QUARRY, Z_RUINS };
+    static const u8 zoneCls[NUM_ZONES] = { 2, 3, 5, 6, 7, 8 };
+    static const u8 zoneOrd[NUM_ZONES] = { Z_RANCH, Z_REEF, Z_MOSS, Z_QUARRY, Z_RUINS, Z_BEACH };
     int i, j, sx = MAP_SX(px), sy = MAP_SY(pz);
     int dir = ((yaw + 0x800) >> 12) & 7;                 /* 8 direcciones */
 
@@ -2659,8 +3312,8 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
     }
 
     /* a la derecha: zonas conocidas, simbolos y cuanto llevas */
-    for (i = 0; i < 5; i++) {
-        int z = zoneOrd[i], row = 6 + i * 2, known = (mapZones >> z) & 1;
+    for (i = 0; i < NUM_ZONES; i++) {
+        int z = zoneOrd[i], row = 5 + i * 2, known = (mapZones >> z) & 1;
         const char *nm = zoneName[z];
         int len = (int)strlen(nm);
         if (len > 12) { const char *sp = strchr(nm, ' ');  if (sp) len = (int)(sp - nm); }   /* nombre largo: la primera palabra */
@@ -2668,8 +3321,8 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
         if (known) uiText(20, row, TX_NORMAL, "%.*s", len > 12 ? 12 : len, nm);
         else uiText(20, row, TX_DIM, "???");
     }
-    uiFill(152, 16 * 8 + 1, 157, 16 * 8 + 6, UC_HOUSE);   uiText(20, 16, TX_DIM, "Casa");
-    uiFill(153, 17 * 8 + 1, 156, 17 * 8 + 7, UC_MKT);     uiText(20, 17, TX_DIM, "Mercado");
+    uiFill(152, 17 * 8 + 1, 157, 17 * 8 + 6, UC_HOUSE);   uiText(20, 17, TX_DIM, "Casa");
+    uiFill(153, 18 * 8 + 1, 156, 18 * 8 + 7, UC_MKT);     uiText(20, 18, TX_DIM, "Mercado");
     uiText(20, 19, TX_ACCENT, "%d%% visto", mapPercent());
     uiButton(21, MAPCLOSE_X0, MAPCLOSE_X1);
     uiText(22, 21, TX_WHITE, "CERRAR");
@@ -2683,13 +3336,20 @@ static int countRanch(void);
 static void drawHud(int region)
 {
     int i;
-    if (mapOpen && menuPlot < 0) { drawMapScreen(gpx, gpz, mapYaw); return; }
+    if (mapOpen && menuPlot < 0 && !tallerOpen) { drawMapScreen(gpx, gpz, mapYaw); return; }
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
 
     if (menuPlot >= 0) {
         ListMenu m;
         plotMenuDef(&m);
+        lmDraw(&m);
+        uiEnd();
+        return;
+    }
+    if (tallerOpen) {                                        /* v56: las mejoras del taller */
+        ListMenu m;
+        tallerMenuDef(&m);
         lmDraw(&m);
         uiEnd();
         return;
@@ -2704,9 +3364,17 @@ static void drawHud(int region)
             y0 = CARD_Y0(6 + selSlot * 2);  y1 = CARD_Y1(6 + selSlot * 2);
         }
         uiDyn(0, mode == 2 ? siloSel : selSlot, y0, y1);
-        uiDyn(1, energy * 76 / ENERGY_MAX + (tired << 8), 16, 24);           /* la barra de energia */
-        uiBegin(8, 1, mode == 2 ? selSlot : -1, SLOT_ICON(0), SLOT_ICON(1), SLOT_ICON(2), SLOT_ICON(3),
-                heldLargo >= 0, mode);
+        uiDyn(1, energy * 36 / ENERGY_MAX + (tired << 6) + (hp * 26 / HP_MAX << 7), 16, 24);   /* energia y vida (v57) */
+        int machSig = 0;                                     /* v53: los iconos del alimentador o recolector */
+        if (nearMach >= 0 && !marketOpen && nearSilo < 0) {
+            int p = nearMach >> 1;
+            machSig = (nearMach + 1) * 1000;
+            if (nearMach & 1) machSig += (colAmt[p][0] ? colKind[p][0] + 1 : 0) * 10 + (colAmt[p][1] ? colKind[p][1] + 1 : 0);
+            else machSig += feedAmt[p] ? feedKind[p] + 1 : 0;
+        }
+        if (nearTaller && !marketOpen && nearSilo < 0) machSig = 77777;   /* v56: iconos de los recursos */
+        uiBegin(9, 1, mode == 2 ? selSlot : -1, SLOT_ICON(0), SLOT_ICON(1), SLOT_ICON(2), SLOT_ICON(3),
+                heldLargo >= 0, mode, machSig);
 #undef SLOT_ICON
     }
     uiBackground();
@@ -2715,9 +3383,14 @@ static void drawHud(int region)
     hudTop();
     uiIcon(8, 8, IC_CLOCK, clockC);
     uiText(2, 1, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
-    uiText(9, 1, TX_ACCENT, "%s", zoneName[zone]);
+    uiText(9, 1, TX_ACCENT, "%s", caveIn ? "Cueva A\xA4il" : zoneName[zone]);   /* v57 */
     uiIcon(72, 16, IC_BOLT, boltC);
-    uiBar(82, 16, 162, 24, energy, ENERGY_MAX, tired ? UC_BTN : UC_BAR);
+    uiBar(82, 16, 120, 24, energy, ENERGY_MAX, tired ? UC_BTN : UC_BAR);
+    {                                                     /* v57: la vida */
+        static const int heartC[4] = { UC_HOUSE, UC_COINL, UC_HOUSE, UC_HOUSE };
+        uiIcon(124, 16, IC_HEART, heartC);
+        uiBar(134, 16, 162, 24, hp, HP_MAX, UC_HOUSE);
+    }
     {
         int hc = countHungry();
         uiSlimeIcon(168, 16, 0);
@@ -2728,7 +3401,8 @@ static void drawHud(int region)
     uiPanel(3, 37, 253, 110);
     if (heldLargo >= 0) {                                /* largo pegado: se suelta disparando */
         char nm[24];
-        snprintf(nm, sizeof nm, "BOQUILLA: %s+%s", typeShort(partA(slimes[heldLargo].type)), typeShort(partB(slimes[heldLargo].type)));
+        if (IS_AMAL(slimes[heldLargo].type)) snprintf(nm, sizeof nm, "BOQUILLA: AMALGAMA!");   /* v57 */
+        else snprintf(nm, sizeof nm, "BOQUILLA: %s+%s", typeShort(partA(slimes[heldLargo].type)), typeShort(partB(slimes[heldLargo].type)));
         uiTab(2, 4, (int)strlen(nm));
         uiText(2, 4, TX_ONTAB, "%s", nm);
     } else {
@@ -2743,7 +3417,7 @@ static void drawHud(int region)
         if (slots[i].count > 0) {
             uiItemIcon(32, row * 8, slots[i].item);
             uiText(5, row, tc, "%s", itemName[slots[i].item]);
-            uiText(24, row, tc, "%2d/%d", slots[i].count, STACK_MAX);
+            uiText(24, row, tc, "%2d/%d", slots[i].count, capOf(slots[i].item));
         } else
             uiText(5, row, sel ? TX_ONSEL : TX_DIM, "vacio");
     }
@@ -2781,12 +3455,50 @@ static void drawHud(int region)
             uiText(col + 1, row, price[i] < basePrice[i] ? TX_WARN : TX_NORMAL, "$%d", price[i]);
         }
     } else {
-        uiText(2, 18, TX_DIM, "D-pad mover  L saltar");
-        uiText(2, 19, TX_DIM, "Y/A girar  X/B mirar");
-        uiText(2, 20, TX_DIM, "R aspirar  START correr");
+        if (nearMach < 0 && !nearTaller) {
+            uiText(2, 18, TX_DIM, upLevel[PU_JET] ? "D-pad mover  L saltar/volar" : "D-pad mover  L saltar");
+            uiText(2, 19, TX_DIM, "Y/A girar  X/B mirar");
+            uiText(2, 20, TX_DIM, "R aspirar  START correr");
+        }
         uiButton(19, MAPBTN_X0 + 4, MAPBTN_X1);                  /* el boton del mapa */
         uiText(26, 19, TX_WHITE, "MAPA");
-        if (nearPlot >= 0) {
+        if (nearTaller) {                                        /* v56: lo que hay en el deposito del taller */
+            uiText(2, 18, TX_ACCENT, "TALLER");
+            uiText(9, 18, TX_DIM, "deposito");
+            for (i = 0; i < NUM_RES; i++) {
+                int col = 2 + i * 4;
+                uiItemIcon(col * 8, 19 * 8, ITEM_RES0 + i);
+                uiText(col + 1, 19, resStore[i] ? TX_NORMAL : TX_DIM, "%d", resStore[i]);
+            }
+            uiText(2, 20, TX_DIM, "Dispara recursos aqui");
+            uiText(2, 21, TX_ACCENT, "SELECT: mejoras");
+        } else if (nearMach >= 0) {                              /* v53: lo que guarda la maquina */
+            int p = nearMach >> 1, k;
+            if ((nearMach & 1) == 0) {
+                uiText(2, 18, TX_ACCENT, "ALIMENTADOR");
+                if (feedAmt[p] > 0) {
+                    uiItemIcon(16, 19 * 8, ITEM_FOOD0 + feedKind[p]);
+                    uiText(4, 19, TX_NORMAL, "%.8s %d/%d", itemName[ITEM_FOOD0 + feedKind[p]], feedAmt[p], FEED_MAX);
+                    uiText(2, 20, TX_DIM, "R: sacar");
+                } else {
+                    uiText(2, 19, TX_DIM, "Vacio:");
+                    uiText(2, 20, TX_DIM, "dispara comida");
+                }
+                uiText(2, 21, TX_ACCENT, "SELECT: soltar comida ya");
+            } else {
+                uiText(2, 18, TX_ACCENT, "RECOLECTOR");
+                uiText(13, 18, TX_DIM, "R: sacar");
+                for (k = 0; k < 2; k++) {
+                    int row = 19 + k, sel = (k == nearMachK);
+                    uiText(2, row, sel ? TX_ACCENT : TX_DIM, "%s", k ? "Der" : "Izq");
+                    if (colAmt[p][k] > 0) {
+                        uiItemIcon(48, row * 8, ITEM_PLORT0 + colKind[p][k]);
+                        uiText(7, row, sel ? TX_ACCENT : TX_NORMAL, "%-5.5s %2d/%d", plortShort[colKind[p][k]], colAmt[p][k], COL_MAX);
+                    } else uiText(7, row, TX_DIM, "vacia");
+                }
+                uiText(2, 21, TX_ACCENT, "SELECT: recoger ya");
+            }
+        } else if (nearPlot >= 0) {
             if (plotType[nearPlot] == PLOT_EMPTY) uiText(2, 21, TX_ACCENT, "SELECT: construir aqui");
             else uiText(2, 21, TX_ACCENT, "%s  SELECT: opciones", plotName[plotType[nearPlot]]);
         } else if (nearHouse)
@@ -2827,6 +3539,7 @@ static int spawnItemIdx(int kind, f32 x, f32 y, f32 z, f32 vx, f32 vy, f32 vz)
         it->heading = rand() & 0x7FFF;
         it->timer = 30 + rand() % 90;
         it->thrown = 0;
+        pullTo[i] = 0;
         return i;
     }
     return -1;
@@ -2968,22 +3681,6 @@ static void tryPlant(Item *it)
     }
 }
 
-/* Poste mas cercano de silo a un corral (o -1) */
-static int siloForCorral(int plot)
-{
-    int i, best = -1, bd = 0x7FFFFFFF;
-    for (i = 0; i < NUM_PLOTS; i++) {
-        int dx, dz, d;
-        if (plotType[i] != PLOT_SILO) continue;
-        dx = plotCX[i] - plotCX[plot];
-        dz = plotCZ[i] - plotCZ[plot];
-        d = dx * dx + dz * dz;
-        if (d < bd) { bd = d; best = i; }
-    }
-    return best;
-}
-
-/* Recolector: mete los plorts del corral al silo. Alimentador: saca comida del silo para los slimes con hambre. */
 /* Las Hadas solo viven de noche: a la luz del dia se desvanecen a los 30 s,
  * salvo dentro de un corral con la mejora Luz lunar. */
 static int hadaKept(const Slime *s)
@@ -2994,6 +3691,106 @@ static int hadaKept(const Slime *s)
         if (abs(s->x - I2F(plotCX[i])) < I2F(PAD_HALF) && abs(s->z - I2F(plotCZ[i])) < I2F(PAD_HALF)) return 1;
     }
     return 0;
+}
+
+static void initSlime(Slime *s, int type, f32 x, f32 z);
+/* v57: el jugador recibe dano (de (x, z): sale empujado) */
+static void playerHurt(int dmg, f32 x, f32 z, const char *msg)
+{
+    f32 dx = gpx - x, dz = gpz - z, d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+    hp -= dmg;
+    if (hp < 0) hp = 0;
+    hurtFlash = 16;  hurtCalm = 300;
+    if (d > floattof32(0.05)) { knockX = mulf32(divf32(dx, d), floattof32(0.22));  knockZ = mulf32(divf32(dz, d), floattof32(0.22)); }
+    noteText = msg;  noteTimer = 150;
+    sfxPlay(DutyCycle_50, 160, 70, 10, 110, 0, 64);
+    sfxPlay(SFX_NOISE, 3000, 600, 8, 90, 0, 64);
+    hudDirty = 1;
+}
+
+/* El amalgama se disuelve (agua) */
+static void amalDissolve(Slime *s)
+{
+    s->active = 0;
+    sfxAt(s->x, s->z, SFX_NOISE, 6000, 1500, 20, 100);   /* chhhh */
+    noteText = "El amalgama se disolvio!";  noteTimer = 150;
+    hudDirty = 1;
+}
+
+/* v57: lo que hace el amalgama cada cuadro (saltar hacia su presa va en updateSlimes) */
+static int amalBiteCd = 0, amalHeldT = 0;
+static void updateAmalgams(void)
+{
+    int i, j, nAmal = 0;
+    if (amalBiteCd > 0) amalBiteCd--;
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && IS_AMAL(slimes[i].type)) nAmal++;
+    /* pegado a la boquilla: al rato te muerde */
+    if (heldLargo >= 0 && slimes[heldLargo].active && IS_AMAL(slimes[heldLargo].type)) {
+        amalHeldT++;
+        if (amalHeldT >= AMAL_HOLD && (amalHeldT - AMAL_HOLD) % 90 == 0)
+            playerHurt(10, gpx, gpz, "Te muerde! Disparalo lejos!");
+        else if (amalHeldT == AMAL_HOLD - 90) { noteText = "El amalgama se retuerce...";  noteTimer = 90;  hudDirty = 1; }
+    } else amalHeldT = 0;
+    for (i = 0; i < MAX_SLIMES; i++) {
+        Slime *s = &slimes[i];
+        f32 dx, dz;
+        if (!s->active || !IS_AMAL(s->type) || s->sucked || i == heldLargo) continue;
+        if (isFrozen(s->x, s->z)) continue;
+        /* el agua lo disuelve (lago, rio, mar) */
+        if (s->y <= floattof32(0.05) && waterAt(s->x, s->z) != W_NONE) { amalDissolve(s);  continue; }
+        /* se come los slimes que toca */
+        for (j = 0; j < MAX_SLIMES; j++) {
+            Slime *o = &slimes[j];
+            f32 r;
+            if (j == i || !o->active || IS_AMAL(o->type) || o->sucked || j == heldLargo) continue;
+            dx = o->x - s->x;  dz = o->z - s->z;  r = LARGO_R + slimeRad(o->type);
+            if (abs(o->y - s->y) > LARGO_H || mulf32(dx, dx) + mulf32(dz, dz) > mulf32(r, r)) continue;
+            o->active = 0;
+            sfxAt(s->x, s->z, DutyCycle_50, 300, 80, 14, 110);     /* ñam oscuro */
+            if (++s->owed >= 2 && nAmal < AMAL_MAX) {               /* lleno: se divide en dos */
+                int k;
+                s->owed = 0;
+                for (k = 0; k < MAX_SLIMES; k++) if (!slimes[k].active) {
+                    initSlime(&slimes[k], T_AMAL, s->x + LARGO_R * 2, s->z);
+                    slimes[k].vy = floattof32(0.2);  slimes[k].vx = floattof32(0.06);  slimes[k].hunger = 0;
+                    nAmal++;
+                    break;
+                }
+            }
+            break;
+        }
+        /* te muerde si estas pegado */
+        dx = gpx - s->x;  dz = gpz - s->z;
+        if (amalBiteCd == 0 && mulf32(dx, dx) + mulf32(dz, dz) < mulf32(floattof32(1.35), floattof32(1.35))) {
+            playerHurt(AMAL_BITE, s->x, s->z, "Te mordio un amalgama!");
+            amalBiteCd = 70;
+        }
+    }
+}
+
+/* v57: el agua disparada: disuelve al amalgama que toca y se acaba al caer */
+static void updateWaterShots(void)
+{
+    int i, j;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        if (!it->active || !IS_WATER(it->kind) || it->sucked) continue;
+        for (j = 0; j < MAX_SLIMES; j++) {
+            Slime *s = &slimes[j];
+            f32 dx, dz, r = LARGO_R + floattof32(0.35);
+            if (!s->active || !IS_AMAL(s->type) || j == heldLargo) continue;
+            dx = it->x - s->x;  dz = it->z - s->z;
+            if (it->y > s->y + LARGO_H + floattof32(0.3) || it->y + floattof32(0.3) < s->y) continue;
+            if (mulf32(dx, dx) + mulf32(dz, dz) > mulf32(r, r)) continue;
+            amalDissolve(s);
+            it->active = 0;
+            break;
+        }
+        if (it->active && it->y <= 0) {                       /* toco el suelo: salpica y se acaba */
+            sfxAt(it->x, it->z, SFX_NOISE, 4000, 2000, 5, 50);
+            it->active = 0;
+        }
+    }
 }
 
 static void updateHadas(void)
@@ -3008,53 +3805,236 @@ static void updateHadas(void)
     }
 }
 
+/* ---- v53: Alimentador y Recolector ---- */
+static f32 machX(int p, int m)
+{
+    return m ? I2F(plotCX[p] + PAD_HALF) - MACH_GAP - COL_HX : I2F(plotCX[p] - PAD_HALF) + MACH_GAP + FEED_HX;
+}
+static f32 machZ(int p)        { return I2F(plotCZ[p] - PAD_HALF) - MACH_HZ - floattof32(0.1); }
+static int hasMach(int p, int m)
+{
+    return plotType[p] == PLOT_CORRAL && !PLOT_LOCKED(p) && (plotUp[p] & (m ? UP_COLLECTOR : UP_FEEDER));
+}
+/* x de la boquilla k del recolector (0 = la izquierda viendola de frente, 1 = la derecha) */
+static f32 nozX(int p, int k) { return machX(p, 1) + (k ? -NOZ_DX : NOZ_DX); }
+static int inCorral(int p, f32 x, f32 z)
+{
+    f32 h = I2F(PAD_HALF), cx = I2F(plotCX[p]), cz = I2F(plotCZ[p]);
+    return x >= cx - h && x <= cx + h && z >= cz - h && z <= cz + h;
+}
+/* En que boquilla cabe un plort de tipo t (o -1): primero la que ya tiene ese tipo, luego una vacia */
+static int colSlotFor(int p, int t)
+{
+    int k;
+    for (k = 0; k < 2; k++) if (colAmt[p][k] > 0 && colKind[p][k] == t) return colAmt[p][k] < COL_MAX ? k : -1;
+    for (k = 0; k < 2; k++) if (colAmt[p][k] == 0) return k;
+    return -1;
+}
+static void machWarn(const char *msg)
+{
+    if (machWarnCd > 0) return;
+    noteText = msg;  noteTimer = 150;  machWarnCd = 90;
+    SFX_ERROR();
+    hudDirty = 1;
+}
+/* El alimentador suelta una comida dentro del corral */
+static int feedDrop(int p)
+{
+    f32 z = I2F(plotCZ[p]) - I2F(PAD_HALF) + floattof32(0.9);
+    if (feedAmt[p] <= 0) return 0;
+    if (spawnItem(ITEM_FOOD0 + feedKind[p], machX(p, 0), floattof32(1.4), z,
+                  floattof32(0.01) * ((rand() % 5) - 2), floattof32(0.04), floattof32(0.06) + floattof32(0.01) * (rand() % 4)) < 0) return 0;
+    feedAmt[p]--;
+    hudDirty = 1;
+    return 1;
+}
+/* El recolector empieza a jalar todos los plorts del corral que le caben. Devuelve cuantos. */
+static int colSweep(int p)
+{
+    int i, n = 0;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        if (!it->active || it->sucked || !IS_PLORT(it->kind) || pullTo[i]) continue;
+        if (!inCorral(p, it->x, it->z)) continue;
+        if (colSlotFor(p, it->kind - ITEM_PLORT0) < 0) continue;
+        pullTo[i] = (signed char)(p + 1);
+        n++;
+    }
+    return n;
+}
+/* Lo que disparas a la boquilla de una maquina: si es lo que acepta se guarda, si no rebota */
+static void machIntake(Item *it)
+{
+    int p, m;
+    for (p = 0; p < NUM_PLOTS; p++) {
+        for (m = 0; m < 2; m++) {
+            f32 dx, dz, hx = m ? COL_HX : FEED_HX;
+            int ok = 0;
+            if (!hasMach(p, m)) continue;
+            dx = it->x - machX(p, m);
+            dz = it->z - (machZ(p) - MACH_HZ);
+            if (dx < -hx - floattof32(0.2) || dx > hx + floattof32(0.2) || dz < -floattof32(0.6) || dz > floattof32(0.3)) continue;
+            if (it->y < floattof32(0.3) || it->y > floattof32(2.0)) continue;
+            if (m == 0) {
+                int k = it->kind - ITEM_FOOD0;
+                if (!IS_FOOD(it->kind)) machWarn("El alimentador es para comida");
+                else if (feedAmt[p] > 0 && feedKind[p] != k) {
+                    static char msg[32];
+                    snprintf(msg, sizeof msg, "Este alimentador tiene %s", itemName[ITEM_FOOD0 + feedKind[p]]);
+                    machWarn(msg);
+                } else if (feedAmt[p] >= FEED_MAX) machWarn("El alimentador esta lleno");
+                else { feedKind[p] = k;  feedAmt[p]++;  ok = 1; }
+            } else {
+                int t = it->kind - ITEM_PLORT0, k = (it->x > machX(p, 1)) ? 0 : 1;
+                if (!IS_PLORT(it->kind)) machWarn("El recolector es para plorts");
+                else if (colAmt[p][k] > 0 && colKind[p][k] != t) machWarn("Esa boquilla tiene otro plort");
+                else if (colAmt[p][k] >= COL_MAX) machWarn("Esa boquilla esta llena");
+                else { colKind[p][k] = t;  colAmt[p][k]++;  ok = 1; }
+            }
+            if (ok) {
+                it->active = 0;
+                hudDirty = 1;
+            } else {                                         /* rebota hacia ti */
+                it->z = machZ(p) - MACH_HZ - floattof32(0.65);
+                it->vz = -floattof32(0.08);
+                it->vx = -(it->vx >> 1);
+                it->vy = floattof32(0.08);
+                it->thrown = 1;
+            }
+            return;
+        }
+    }
+}
+
 static void updateCorralUpgrades(void)
 {
     int p, i;
-    f32 h = I2F(PAD_HALF);
+    if (machWarnCd > 0) machWarnCd--;
     for (p = 0; p < NUM_PLOTS; p++) {
-        int silo;
-        f32 cx, cz;
-        if (plotType[p] != PLOT_CORRAL || plotUp[p] == 0) continue;
-        silo = siloForCorral(p);
-        if (silo < 0) continue;
-        cx = I2F(plotCX[p]);
-        cz = I2F(plotCZ[p]);
+        if (machFlash[p][0] > 0) machFlash[p][0]--;
+        if (machFlash[p][1] > 0) machFlash[p][1]--;
+        if (plotType[p] != PLOT_CORRAL || PLOT_LOCKED(p)) continue;
 
-        if ((plotUp[p] & UP_COLLECTOR) && (tick % COLLECT_FRAMES) == p) {
-            for (i = 0; i < MAX_ITEMS; i++) {
-                Item *it = &items[i];
-                int k;
-                if (!it->active || it->sucked || !IS_PLORT(it->kind)) continue;
-                if (it->x < cx - h || it->x > cx + h || it->z < cz - h || it->z > cz + h) continue;
-                k = it->kind - ITEM_FOOD0;
-                if (siloAmt[silo][k] >= SILO_MAX) continue;
-                siloAmt[silo][k]++;
-                it->active = 0;
-                hudDirty = 1;
-                break;                              /* uno por pasada */
-            }
-        }
-
-        if ((plotUp[p] & UP_FEEDER) && (tick % FEED_FRAMES) == p * 7) {
-            int hungry = 0, k, food = -1;
+        /* alimentador: suelta comida mientras haya slimes con hambre (sin llenar el corral de comida) */
+        if (hasMach(p, 0) && feedAmt[p] > 0 && (tick % FEED_FRAMES) == (p * 7) % FEED_FRAMES) {
+            int hungry = 0, food = 0;
             for (i = 0; i < MAX_SLIMES; i++) {
                 Slime *s = &slimes[i];
                 if (!s->active || s->sucked || s->hunger < HUNGER_EAT) continue;
-                if (s->x < cx - h || s->x > cx + h || s->z < cz - h || s->z > cz + h) continue;
-                hungry = 1;
-                break;
+                if (inCorral(p, s->x, s->z)) hungry++;
             }
-            if (!hungry) continue;
-            for (k = 0; k < NUM_FOODS; k++)
-                if (siloAmt[silo][k] > 0) { food = k; break; }
-            if (food < 0) continue;
-            if (spawnItem(ITEM_FOOD0 + food, cx, floattof32(3.0), cz, 0, 0, 0)) {
-                siloAmt[silo][food]--;
+            for (i = 0; i < MAX_ITEMS; i++)
+                if (items[i].active && !items[i].sucked && IS_FOOD(items[i].kind) && inCorral(p, items[i].x, items[i].z)) food++;
+            if (hungry > 0 && food < (hungry < 4 ? hungry : 4)) feedDrop(p);
+        }
+        /* recolector: cada 20 s jala todos los plorts del corral */
+        if (hasMach(p, 1) && (tick % COL_EVERY) == (p * 97) % COL_EVERY) colSweep(p);
+    }
+
+    /* los plorts que va jalando un recolector viajan flotando hasta el */
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        int p, k;
+        f32 tx, tz, dx, dz, d, st;
+        if (!pullTo[i]) continue;
+        p = pullTo[i] - 1;
+        if (!it->active || it->sucked || !hasMach(p, 1)) { pullTo[i] = 0; continue; }
+        tx = machX(p, 1);                                    /* hasta la maquina, por dentro del muro */
+        tz = I2F(plotCZ[p]) - I2F(PAD_HALF) + floattof32(0.8);
+        dx = tx - it->x;  dz = tz - it->z;
+        d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+        if (d < floattof32(0.5)) {
+            k = colSlotFor(p, it->kind - ITEM_PLORT0);
+            if (k >= 0) {
+                colKind[p][k] = it->kind - ITEM_PLORT0;
+                colAmt[p][k]++;
+                it->active = 0;
                 hudDirty = 1;
             }
+            pullTo[i] = 0;
+            continue;
         }
+        st = d < PULL_SPEED ? d : PULL_SPEED;
+        it->x += divf32(mulf32(dx, st), d);
+        it->z += divf32(mulf32(dz, st), d);
+        it->y = floattof32(0.35);
+        it->vx = it->vy = it->vz = 0;
+        it->ignoreVac = 4;
     }
+    /* lo que llega a la boquilla de una maquina */
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        if (!it->active || it->sucked || pullTo[i] || it->kind < ITEM_FOOD0) continue;
+        machIntake(it);
+    }
+}
+
+/* SELECT junto a una maquina: el alimentador suelta 3 comidas ya y el recolector pasa ya */
+static void machButton(int nm)
+{
+    int p = nm >> 1, m = nm & 1;
+    machFlash[p][m] = 30;
+    if (m == 0) {
+        int n = 0;
+        while (n < 3 && feedDrop(p)) n++;
+        if (n) { noteText = "El alimentador solto comida";  SFX_BLIP(); }
+        else   { noteText = "El alimentador esta vacio";  SFX_ERROR(); }
+    } else {
+        if (colSweep(p)) { noteText = "Recolectando plorts...";  SFX_BLIP(); }
+        else             { noteText = "No hay plorts que recoger";  SFX_ERROR(); }
+    }
+    noteTimer = 150;
+    hudDirty = 1;
+}
+
+/* Aspirar frente a una maquina saca lo que guarda (del recolector: la boquilla a la que apuntas) */
+static void machExtract(int vac)
+{
+    int p, m, k;
+    if (machTimer > 0) machTimer--;
+    if (!vac || nearMach < 0 || machTimer > 0) return;
+    p = nearMach >> 1;  m = nearMach & 1;
+    if (m == 0) {
+        if (feedAmt[p] <= 0 || !storeItem(ITEM_FOOD0 + feedKind[p])) return;
+        feedAmt[p]--;
+    } else {
+        k = nearMachK;
+        if (colAmt[p][k] <= 0) return;
+        if (!storeItem(ITEM_PLORT0 + colKind[p][k])) return;
+        colAmt[p][k]--;
+    }
+    machTimer = SILO_EJECT;
+    nozAbsorb = ABSORB_FRAMES;
+    hudDirty = 1;
+}
+
+/* Maquina cuyo frente tienes cerca (o -1). Tambien elige la boquilla a la que apuntas. */
+static int machNear(f32 px, f32 pz)
+{
+    int p, m, best = -1;
+    f32 bd = mulf32(MACH_NEAR, MACH_NEAR);
+    for (p = 0; p < NUM_PLOTS; p++)
+        for (m = 0; m < 2; m++) {
+            f32 dx, dz, d2, fz;
+            if (!hasMach(p, m)) continue;
+            fz = machZ(p) - MACH_HZ;
+            if (pz > fz) continue;                           /* solo desde el frente (fuera del corral) */
+            dx = px - machX(p, m);
+            if (dx > (m ? COL_HX : FEED_HX)) dx -= (m ? COL_HX : FEED_HX);
+            else if (dx < -(m ? COL_HX : FEED_HX)) dx += (m ? COL_HX : FEED_HX);
+            else dx = 0;
+            dz = pz - fz;
+            d2 = mulf32(dx, dx) + mulf32(dz, dz);
+            if (d2 < bd) { bd = d2; best = p * 2 + m; }
+        }
+    if (best >= 0 && (best & 1)) {
+        int p2 = best >> 1, k;
+        f32 ax = px + mulf32(camFX, floattof32(1.5)), b0, b1;
+        b0 = abs(ax - nozX(p2, 0));  b1 = abs(ax - nozX(p2, 1));
+        k = (b1 < b0) ? 1 : 0;
+        if (k != nearMachK) { nearMachK = k;  hudDirty = 1; }
+    }
+    return best;
 }
 
 /* Cuantas gallinas y gallos hay dentro de un gallinero */
@@ -3214,7 +4194,7 @@ static void spawnWildHen(void)
 
         if (x > I2F(140) || x < -I2F(140) || z > I2F(140) || z < -I2F(140)) continue;
         if (inRanchM(x, z, 10)) continue;
-        if (mountDist(F2I(x), F2I(z)) > 0) continue;
+        if (mountDist(F2I(x), F2I(z)) > 0 || caveArea(x, z)) continue;
         zn = zoneAt(F2I(x), F2I(z));
         if (zn != Z_QUARRY) continue;
         g = terrainY(x, z);
@@ -3263,7 +4243,7 @@ static int countWild(void)
 
 /* Un slime silvestre aparece lejos del jugador, fuera del rancho y en terreno suave */
 /* Que slimes viven en cada zona (0 Fresa todo, 1 Arandano fruta, 2 Ambar verdura, 3 Lava carne, 4 Limon verdura, 5 Antiguo fruta) */
-static const int zoneSlime[5][2] = { {0, 0}, {0, 0}, {2, 4}, {1, 3}, {5, 5} };   /* Reef: Fresa, Moss: Ambar+Limon, Quarry: Arandano+Lava, Ruinas: Antiguo */
+static const int zoneSlime[6][2] = { {0, 0}, {0, 0}, {2, 4}, {1, 3}, {5, 5}, {0, 1} };   /* v54: Playa: Fresa y Arandano (el de agua vendra despues) */   /* Reef: Fresa, Moss: Ambar+Limon, Quarry: Arandano+Lava, Ruinas: Antiguo */
 
 static void spawnWild(void)
 {
@@ -3283,10 +4263,11 @@ static void spawnWild(void)
 
             if (x > I2F(140) || x < -I2F(140) || z > I2F(140) || z < -I2F(140)) continue;
             if (inRanchM(x, z, 10)) continue;                /* ni dentro ni junto a los muros del rancho */
+            if (caveArea(x, z)) continue;                    /* v57: ni en la cueva */
             if (mountDist(F2I(x) - 2, F2I(z) - 2) > 0 || mountDist(F2I(x) + 2, F2I(z) + 2) > 0 ||
                 mountDist(F2I(x) - 2, F2I(z) + 2) > 0 || mountDist(F2I(x) + 2, F2I(z) - 2) > 0) continue;
             g = terrainY(x, z);
-            if (g > I2F(3)) continue;
+            if (g > I2F(3) || g < WATER_Y + floattof32(0.2)) continue;   /* v54: ni en el agua */
             if (abs(terrainY(x + I2F(2), z) - g) > floattof32(0.5)) continue;
             if (abs(terrainY(x, z + I2F(2)) - g) > floattof32(0.5)) continue;
 
@@ -3312,6 +4293,7 @@ static void despawnFar(void)
         if (!s->active || s->sucked || inRanchM(s->x, s->z, 0)) continue;
         dx = s->x - gpx;  dz = s->z - gpz;
         if (mulf32(dx, dx) + mulf32(dz, dz) > I2F(DESPAWN_R * DESPAWN_R)) s->active = 0;
+        else if (s->y <= 0 && waterAt(s->x, s->z) == W_SEA && terrainY(s->x, s->z) < WATER_Y - floattof32(0.5)) s->active = 0;   /* v54: se hundio en el mar */
     }
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
@@ -3319,6 +4301,7 @@ static void despawnFar(void)
         if (!it->active || it->sucked || inRanchM(it->x, it->z, 0)) continue;
         dx = it->x - gpx;  dz = it->z - gpz;
         if (mulf32(dx, dx) + mulf32(dz, dz) > I2F(DESPAWN_R * DESPAWN_R)) it->active = 0;
+        else if (it->y <= 0 && waterAt(it->x, it->z) == W_SEA && terrainY(it->x, it->z) < WATER_Y - floattof32(0.5)) it->active = 0;
     }
 }
 
@@ -3327,15 +4310,19 @@ static int dietAllowsPure(int t, int food)
     return slimeCat[t] < 0 || slimeCat[t] == foodCat[food];
 }
 
-/* Un slime PURO se come el plort de otro tipo (y se vuelve largo). Los largos no comen plorts. */
+/* Un slime PURO se come el plort de otro tipo (y se vuelve largo).
+ * v57: un largo se come un plort que no es de los suyos... y se vuelve Slime amalgama. */
 static int canEatPlort(int slimeType, int plortType)
 {
-    return !IS_LARGO(slimeType) && plortType != slimeType;
+    if (IS_AMAL(slimeType)) return 0;
+    if (IS_LARGO(slimeType)) return !hasPart(slimeType, plortType);
+    return plortType != slimeType;
 }
 
 /* Un largo come lo que come cualquiera de sus dos partes */
 static int dietAllows(int slimeType, int food)
 {
+    if (IS_AMAL(slimeType)) return 0;                    /* el amalgama solo come slimes */
     return dietAllowsPure(partA(slimeType), food) || dietAllowsPure(partB(slimeType), food);
 }
 
@@ -3444,6 +4431,24 @@ static int clampInCorral(int p, f32 *x, f32 *z, f32 r)
     return hit;
 }
 
+/* v57: a quien persigue un amalgama: el slime mas cercano (no amalgama), o tu si estas cerca */
+static int amalTarget(const Slime *s, f32 *dx, f32 *dz)
+{
+    int j, found = 0;
+    f32 best = mulf32(AMAL_SEEK, AMAL_SEEK), ex, ez, d2;
+    for (j = 0; j < MAX_SLIMES; j++) {
+        const Slime *o = &slimes[j];
+        if (!o->active || IS_AMAL(o->type) || o->sucked || j == heldLargo) continue;
+        ex = o->x - s->x;  ez = o->z - s->z;
+        d2 = mulf32(ex, ex) + mulf32(ez, ez);
+        if (d2 < best) { best = d2;  *dx = ex;  *dz = ez;  found = 1; }
+    }
+    ex = gpx - s->x;  ez = gpz - s->z;
+    d2 = mulf32(ex, ex) + mulf32(ez, ez);
+    if (d2 < mulf32(AMAL_HUNT, AMAL_HUNT) && (!found || d2 < best)) { *dx = ex;  *dz = ez;  found = 1; }
+    return found;
+}
+
 static void updateSlimes(void)
 {
     int i;
@@ -3497,6 +4502,7 @@ static void updateSlimes(void)
                     s->thrown = 0;
                     s->bumped = 0;
                     s->timer = (s->hunger >= HUNGER_AGIT) ? 12 + rand() % 45 : 40 + rand() % 120;   /* con mucha hambre se agitan */
+                    if (IS_AMAL(s->type)) s->timer = 18 + rand() % 30;              /* v57: el amalgama no descansa */
                     /* con comida cerca y hambre, salta pronto hacia ella */
                     if (s->digest == 0 && findFood(s, &fx, &fz)) s->timer = 14;
                 }
@@ -3506,7 +4512,7 @@ static void updateSlimes(void)
             if (--s->timer <= 0) {
                 f32 fx, fz, d;
                 f32 hs = (s->hunger >= HUNGER_AGIT) ? HOP_SPEED * 13 / 10 : HOP_SPEED;     /* y se mueve mas */
-                if (s->digest == 0 && findFood(s, &fx, &fz) &&
+                if (((IS_AMAL(s->type) && amalTarget(s, &fx, &fz)) || (s->digest == 0 && findFood(s, &fx, &fz))) &&
                     (d = sqrtf32(mulf32(fx, fx) + mulf32(fz, fz))) > 0) {
                     /* salta hacia la comida */
                     f32 nx = divf32(fx, d);
@@ -3583,7 +4589,7 @@ static void updateEating(void)
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
-        if (!s->active || s->sucked) continue;
+        if (!s->active || s->sucked || IS_AMAL(s->type)) continue;   /* v57: el amalgama va aparte */
         if (isFrozen(s->x, s->z)) continue;
 
         /* digiriendo: cuando termina, suelta un plort */
@@ -3646,7 +4652,16 @@ static void updateEating(void)
             s->hunger -= HUNGER_FOOD;
             if (s->hunger < 0) s->hunger = 0;
             s->digest = DIGEST_FRAMES;
-            if (food < 0) {
+            if (food < 0 && IS_LARGO(s->type)) {
+                /* v57: un largo con un tercer plort: se vuelve Slime amalgama */
+                s->type = T_AMAL;
+                s->owed = 0;  s->digest = 0;  s->fade = 0;  s->hunger = 0;
+                if (s->y == 0 && s->vy == 0) s->vy = floattof32(0.26);
+                noteText = "Un largo se volvio AMALGAMA!";
+                noteTimer = 240;
+                sfxAt(s->x, s->z, DutyCycle_50, 220, 90, 30, 110);             /* gruñido */
+                sfxPlay(SFX_NOISE, 1200, 300, 24, 80, 4, 64);
+            } else if (food < 0) {
                 /* se comio un plort: se transforma en largo; no suelta plorts por esto */
                 s->type = largoType(s->type, it->kind - ITEM_PLORT0);
                 s->owed = 0;
@@ -3743,6 +4758,61 @@ static int corralAt(f32 x, f32 z)
  * Al llegar a la boquilla se guarda en la mochila; si no cabe, rebota.
  * py = altura absoluta de tus pies. turn = cuanto giro la camara este cuadro.
  */
+/* v57: aspirar agua: apuntando hacia abajo a un lago o rio (agua normal; el mar slime es muy denso) */
+static int waterSuckT = 0, waterWarnCd = 0;
+static void waterSuck(f32 px, f32 py, f32 pz, f32 fx, f32 fz, int pitch)
+{
+    int k, hit = 0;
+    if (waterWarnCd > 0) waterWarnCd--;
+    if (pitch < ANG(8)) { waterSuckT = 0; return; }       /* hay que mirar hacia abajo */
+    for (k = 1; k <= 4 && !hit; k++) {
+        f32 d = I2F(k), x = px + mulf32(fx, d), z = pz + mulf32(fz, d);
+        f32 eyeY = py + EYE_H - mulf32(d, divf32(sinLerp(pitch), cosLerp(pitch)));   /* a que altura va la mirada ahi */
+        if (waterAt(x, z) == W_FRESH && eyeY < WATER_Y + I2F(1)) hit = 1;
+    }
+    if (!hit) { waterSuckT = 0; return; }
+    if (upLevel[PU_TANK] == 0) {
+        if (waterWarnCd == 0) { noteText = "Te falta el tanque de agua";  noteTimer = 120;  waterWarnCd = 200;  hudDirty = 1; }
+        return;
+    }
+    if (++waterSuckT < 6) return;
+    waterSuckT = 0;
+    if (storeItem(ITEM_WATER)) nozAbsorb = ABSORB_FRAMES;
+    else if (waterWarnCd == 0) { noteText = "El tanque esta lleno";  noteTimer = 90;  waterWarnCd = 200;  hudDirty = 1; }
+}
+
+/* v56: aspirar una veta: despues de VEIN_FRAMES sale un recurso volando hacia ti (y la aspiradora lo jala) */
+static void veinMine(f32 px, f32 pz, f32 fx, f32 fz)
+{
+    int i, best = -1;
+    f32 bd = mulf32(VEIN_RANGE, VEIN_RANGE);
+    for (i = 0; i < numObjs; i++) {
+        const Obj *o = &objs[i];
+        f32 dx, dz, d2, d;
+        if (o->kind != OBJ_VEIN || veinLeft(o) <= 0) continue;
+        dx = o->x - px;  dz = o->z - pz;
+        d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 >= bd || d2 <= 0) continue;
+        d = sqrtf32(d2);
+        if (mulf32(dx, fx) + mulf32(dz, fz) <= mulf32(d, VAC_CONE)) continue;
+        bd = d2;  best = i;
+    }
+    if (best != veinPullObj) { veinPullObj = best;  veinPull = 0; }
+    if (best < 0 || ++veinPull < VEIN_FRAMES) return;
+    veinPull = 0;
+    {
+        const Obj *o = &objs[best];
+        f32 dx = px - o->x, dz = pz - o->z, d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+        f32 ux = d > 0 ? divf32(dx, d) : 0, uz = d > 0 ? divf32(dz, d) : 0;
+        int idx = spawnItemIdx(ITEM_RES0 + VEIN_RES(o), o->x + mulf32(ux, floattof32(0.8)), floattof32(0.9),
+                               o->z + mulf32(uz, floattof32(0.8)), mulf32(ux, floattof32(0.05)), floattof32(0.1), mulf32(uz, floattof32(0.05)));
+        if (idx >= 0) {
+            veinTake(o);
+            sfxAt(o->x, o->z, DutyCycle_25, 600, 1400, 5, 60);   /* "pop" */
+        }
+    }
+}
+
 static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
 {
     int i;
@@ -3812,12 +4882,12 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
         s->sucked = 1;
 
         if (rem <= NOZ_CAPTURE) {
-            if (IS_LARGO(s->type) && heldLargo < 0) {
+            if ((IS_LARGO(s->type) || IS_AMAL(s->type)) && heldLargo < 0) {
                 heldLargo = i;                /* muy grande para la mochila: se queda pegado a la boquilla */
                 s->sucked = 1;
                 nozAbsorb = ABSORB_FRAMES;
                 hudDirty = 1;
-            } else if (!IS_LARGO(s->type) && storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
+            } else if (!IS_LARGO(s->type) && !IS_AMAL(s->type) && storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
                 s->active = 0;           /* cupo: se guarda en la mochila */
                 s->sucked = 0;
                 nozAbsorb = ABSORB_FRAMES;
@@ -3877,6 +4947,8 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
     }
 
     if (on) harvest(px, pz, fx, fz);
+    if (on) veinMine(px, pz, fx, fz); else veinPull = 0;  /* v56: las vetas */
+    if (on) waterSuck(px, py, pz, fx, fz, pitch);         /* v57: el agua */
 }
 
 /*
@@ -4049,12 +5121,68 @@ static void updateMarket(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* v56: Taller. Los recursos disparados a su boquilla se guardan; con  */
+/* ellos y dinero se compran las mejoras del jugador (SELECT enfrente) */
+/* ------------------------------------------------------------------ */
+static void tallerIntake(void)
+{
+    int i;
+    if (tallerFlash > 0) tallerFlash--;
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        f32 dx, dz;
+        if (!it->active || it->sucked) continue;
+        dx = it->x - TPOD_X;
+        dz = it->z - (TPOD_Z - MACH_HZ);
+        if (dx < -floattof32(0.8) || dx > floattof32(0.8) || dz < -floattof32(0.6) || dz > floattof32(0.3)) continue;
+        if (it->y < floattof32(0.3) || it->y > floattof32(2.0)) continue;
+        if (IS_RES(it->kind)) {
+            int r = it->kind - ITEM_RES0;
+            if (resStore[r] < RES_MAX) {
+                resStore[r]++;
+                it->active = 0;
+                tallerFlash = 12;
+                hudDirty = 1;
+                SFX_ABSORB();
+                continue;
+            }
+            machWarn("El deposito esta lleno");
+        } else machWarn("El taller guarda recursos");
+        it->z = TPOD_Z - MACH_HZ - floattof32(0.65);       /* rebota hacia ti */
+        it->vz = -floattof32(0.08);
+        it->vx = -(it->vx >> 1);
+        it->vy = floattof32(0.08);
+        it->thrown = 1;
+    }
+}
+
+/* Compra el siguiente nivel: 0 listo, 1 falta dinero, 2 ya esta al maximo, 3 faltan recursos */
+static int pupBuy(int k)
+{
+    int lvl = upLevel[k];
+    const PupCost *c;
+    if (lvl >= pupMax[k]) return 2;
+    c = &pupCost[k][lvl];
+    if (money < c->money) return 1;
+    if ((c->r1 >= 0 && resStore[c->r1] < c->n1) || (c->r2 >= 0 && resStore[c->r2] < c->n2)) return 3;
+    money -= c->money;
+    if (c->r1 >= 0) resStore[c->r1] -= c->n1;
+    if (c->r2 >= 0) resStore[c->r2] -= c->n2;
+    upLevel[k]++;
+    if (k == PU_ENERGY) { energy = ENERGY_MAX;  tired = 0; }
+    if (k == PU_HEALTH) hp = HP_MAX;
+    hudDirty = 1;
+    return 0;
+}
+
 /* Los precios se recuperan poco a poco */
 /* v50: el mercado cambia de un dia para otro. Lo que vendiste mucho hoy vale menos todo manana
  * (cada 5 plorts, un 10% menos; como mucho a la mitad). Lo que no vendiste se recupera un 20%. */
 static void newMarketDay(void)
 {
     int t;
+    veinsRefill();                                        /* v56: las vetas se rellenan cada dia */
     for (t = 0; t < NUM_TYPES; t++) {
         int step = basePrice[t] / 10;
         if (step < 1) step = 1;
@@ -4109,36 +5237,51 @@ static int culled(f32 x, f32 z, int margin)
     return 0;
 }
 
+#define GT_GRASS 0
+#define GT_DIRT  1
+#define GT_WOOD  2                          /* v52: madera (veta vertical, tablas) */
+#define GT_STONE 3                          /* v52: piedra (manchas y grietas) */
+#define GT_BARK  4                          /* v55: corteza (surcos verticales) */
+#define GT_LEAF  5                          /* v55: hojas (manchitas de hojas con luz y sombra) */
+#define GT_COUNT 6
+#define GT_OBJ_NEAR 22                      /* objetos con textura hasta esta distancia */
+/* v52: si boxTexOn, drawBox pone coordenadas de textura (32 pixeles por unidad).
+ * boxTexSwap = 1: la veta va a lo largo (para tablas acostadas). Ver texBegin/texEnd. */
+static int boxTexOn = 0, boxTexSwap = 0;
+#define TC(a, b)  do { if (boxTexOn) { if (boxTexSwap) glTexCoord2t16((t16)((b) >> 3), (t16)((a) >> 3)); \
+                                        else glTexCoord2t16((t16)((a) >> 3), (t16)((b) >> 3)); } } while (0)
 static void drawBox(v16 hx, v16 h, v16 hz, int r, int g, int b)
 {
     glBegin(GL_QUADS);
     setColor(r, g, b);                                    /* arriba */
-    glVertex3v16(-hx, h, -hz); glVertex3v16(hx, h, -hz);
-    glVertex3v16(hx, h, hz);   glVertex3v16(-hx, h, hz);
+    TC(-hx, -hz); glVertex3v16(-hx, h, -hz); TC(hx, -hz); glVertex3v16(hx, h, -hz);
+    TC(hx, hz);   glVertex3v16(hx, h, hz);   TC(-hx, hz); glVertex3v16(-hx, h, hz);
 
     setColor(SH(r, 85), SH(g, 85), SH(b, 85));            /* frente y atras */
-    glVertex3v16(-hx, 0, hz);  glVertex3v16(hx, 0, hz);
-    glVertex3v16(hx, h, hz);   glVertex3v16(-hx, h, hz);
-    glVertex3v16(-hx, 0, -hz); glVertex3v16(hx, 0, -hz);
-    glVertex3v16(hx, h, -hz);  glVertex3v16(-hx, h, -hz);
+    TC(-hx, 0); glVertex3v16(-hx, 0, hz);  TC(hx, 0); glVertex3v16(hx, 0, hz);
+    TC(hx, h);  glVertex3v16(hx, h, hz);   TC(-hx, h); glVertex3v16(-hx, h, hz);
+    TC(-hx, 0); glVertex3v16(-hx, 0, -hz); TC(hx, 0); glVertex3v16(hx, 0, -hz);
+    TC(hx, h);  glVertex3v16(hx, h, -hz);  TC(-hx, h); glVertex3v16(-hx, h, -hz);
 
     setColor(SH(r, 68), SH(g, 68), SH(b, 68));            /* lados */
-    glVertex3v16(hx, 0, -hz);  glVertex3v16(hx, 0, hz);
-    glVertex3v16(hx, h, hz);   glVertex3v16(hx, h, -hz);
-    glVertex3v16(-hx, 0, -hz); glVertex3v16(-hx, 0, hz);
-    glVertex3v16(-hx, h, hz);  glVertex3v16(-hx, h, -hz);
+    TC(-hz, 0); glVertex3v16(hx, 0, -hz);  TC(hz, 0); glVertex3v16(hx, 0, hz);
+    TC(hz, h);  glVertex3v16(hx, h, hz);   TC(-hz, h); glVertex3v16(hx, h, -hz);
+    TC(-hz, 0); glVertex3v16(-hx, 0, -hz); TC(hz, 0); glVertex3v16(-hx, 0, hz);
+    TC(hz, h);  glVertex3v16(-hx, h, hz);  TC(-hz, h); glVertex3v16(-hx, h, -hz);
     glEnd();
 }
+static void texBegin(int t, f32 x, f32 z);
+static void texEnd(void);
 
 static void drawPyramid(v16 hw, v16 y0, v16 y1, int r, int g, int b)
 {
     glBegin(GL_TRIANGLES);
-    setColor(r, g, b);
-    glVertex3v16(-hw, y0, hw);  glVertex3v16(hw, y0, hw);   glVertex3v16(0, y1, 0);
-    glVertex3v16(-hw, y0, -hw); glVertex3v16(hw, y0, -hw);  glVertex3v16(0, y1, 0);
+    setColor(r, g, b);                                    /* v55: TC por si lleva textura (hojas) */
+    TC(-hw, -y0); glVertex3v16(-hw, y0, hw);  TC(hw, -y0); glVertex3v16(hw, y0, hw);   TC(0, -y1); glVertex3v16(0, y1, 0);
+    TC(-hw, -y0); glVertex3v16(-hw, y0, -hw); TC(hw, -y0); glVertex3v16(hw, y0, -hw);  TC(0, -y1); glVertex3v16(0, y1, 0);
     setColor(SH(r, 75), SH(g, 75), SH(b, 75));
-    glVertex3v16(hw, y0, -hw);  glVertex3v16(hw, y0, hw);   glVertex3v16(0, y1, 0);
-    glVertex3v16(-hw, y0, -hw); glVertex3v16(-hw, y0, hw);  glVertex3v16(0, y1, 0);
+    TC(-hw, -y0); glVertex3v16(hw, y0, -hw);  TC(hw, -y0); glVertex3v16(hw, y0, hw);   TC(0, -y1); glVertex3v16(0, y1, 0);
+    TC(-hw, -y0); glVertex3v16(-hw, y0, -hw); TC(hw, -y0); glVertex3v16(-hw, y0, hw);  TC(0, -y1); glVertex3v16(0, y1, 0);
     glEnd();
 }
 
@@ -4150,30 +5293,47 @@ static void drawBlob(v16 hw, v16 y0, v16 ym, v16 y1, int r, int g, int b)
 }
 
 /* Cuatro tipos de arbol segun o->var: pino, pino alto, redondo y arbolito chaparro */
+static int treeScale(const Obj *o);
 static void drawTree(const Obj *o)
 {
     int type = (o->var >> 10) & 3;
-    int sc = 3500 + (o->var & 0x3FF) * 2;                 /* tamano 0.85 .. 1.35 */
+    int sc = treeScale(o);                                /* v54: mas grandes (ver treeScale) */
     int tint = (o->var >> 2) & 3;
+    f32 dx = o->x - gpx, dz = o->z - gpz;
+    int far_ = (mulf32(dx, dx) + mulf32(dz, dz)) > I2F(20 * 20);   /* v54: de lejos, mas simple */
+    int zn = zoneAt(F2I(o->x), F2I(o->z));
 
     glPushMatrix();
     glTranslatef32(o->x, o->gy, o->z);
     glRotateYi((o->var * 53) & 0x7FFF);
     glScalef32(sc, sc, sc);
+    if (zn == Z_BEACH) {                                  /* v54: palmera (tronco alto y copa plana) */
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.13), floattov16(2.6), floattov16(0.13), 20, 14, 7);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.3), floattov16(2.3), floattov16(2.65), floattov16(2.9), 8 + tint, 22, 6);  texEnd();
+        glPopMatrix(1);
+        return;
+    }
+    if (far_) {                                           /* de lejos: tronco y una copa */
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
+        if (type == 2 || type == 3) drawPyramid(floattov16(1.1), floattov16(0.9), floattov16(3.0), 10 + tint, 24, 6);
+        else drawPyramid(floattov16(0.95), floattov16(0.9), floattov16(type ? 4.2 : 3.1), 5, 19 + tint, 7);
+        glPopMatrix(1);
+        return;
+    }
     if (type == 0) {                                      /* pino de dos pisos */
-        drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);
-        drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20 + tint, 6);
-        drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24 + tint, 8);
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20 + tint, 6);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24 + tint, 8);  texEnd();
     } else if (type == 1) {                               /* pino alto y delgado */
-        drawBox(floattov16(0.16), floattov16(1.0), floattov16(0.16), 15, 9, 4);
-        drawPyramid(floattov16(0.7),  floattov16(0.8), floattov16(2.8), 4, 15 + tint, 8);
-        drawPyramid(floattov16(0.5),  floattov16(2.2), floattov16(4.4), 5, 18 + tint, 9);
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.16), floattov16(1.0), floattov16(0.16), 15, 9, 4);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.7),  floattov16(0.8), floattov16(2.8), 4, 15 + tint, 8);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.5),  floattov16(2.2), floattov16(4.4), 5, 18 + tint, 9);  texEnd();
     } else if (type == 2) {                               /* arbol redondo */
-        drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);
-        drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10 + tint, 25, 5);
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10 + tint, 25, 5);  texEnd();
     } else {                                              /* arbolito chaparro */
-        drawBox(floattov16(0.2), floattov16(0.8), floattov16(0.2), 19, 12, 5);
-        drawBlob(floattov16(1.1), floattov16(0.6), floattov16(1.3), floattov16(2.0), 14 + tint, 25, 6);
+        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.2), floattov16(0.8), floattov16(0.2), 19, 12, 5);  texEnd();
+        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.1), floattov16(0.6), floattov16(1.3), floattov16(2.0), 14 + tint, 25, 6);  texEnd();
     }
     glPopMatrix(1);
 }
@@ -4194,23 +5354,28 @@ static void drawPillar(const Obj *o)
     glPushMatrix();
     glTranslatef32(o->x, o->gy - floattof32(0.1), o->z);
     glRotateYi((o->var * 37) & 0x7FFF);
-    drawBox(floattov16(0.6), floattov16(0.35), floattov16(0.6), 13, 16, 14);
-    drawBox(floattov16(0.4), hgt, floattov16(0.4), 15, 19, 15);
+    texBegin(GT_STONE, o->x, o->z);
+    drawBox(floattov16(0.6), floattov16(0.35), floattov16(0.6), 15, 18, 16);
+    drawBox(floattov16(0.4), hgt, floattov16(0.4), 17, 21, 17);
     if (!broken) {
         glTranslatef32(0, hgt, 0);
-        drawBox(floattov16(0.55), floattov16(0.25), floattov16(0.55), 12, 15, 13);
+        drawBox(floattov16(0.55), floattov16(0.25), floattov16(0.55), 14, 17, 15);
     }
+    texEnd();
     glPopMatrix(1);
 }
 
+static int rockBig(const Obj *o);
 static void drawRock(const Obj *o)
 {
     int zn = zoneAt(F2I(o->x), F2I(o->z));
     rtR = (zn == Z_REEF) ? 9 : (zn == Z_QUARRY) ? -3 : (zn == Z_RUINS) ? 1 : 0;
     rtG = (zn == Z_REEF) ? 2 : (zn == Z_QUARRY) ? -1 : (zn == Z_RUINS) ? 2 : 0;
     rtB = (zn == Z_REEF) ? -5 : (zn == Z_QUARRY) ? 6 : (zn == Z_RUINS) ? 0 : 0;
+    if (zn == Z_BEACH) { rtR = 6;  rtG = 4;  rtB = 0; }     /* v54: rocas de playa, claras */
 
     int sc = 3300 + ((o->var >> 3) & 0x7FF);              /* tamano 0.8 .. 1.3 */
+    if (rockBig(o)) sc = sc * 9 / 5;                      /* v54: penascos */
     int gr = 12 + (o->var & 3);
     unsigned q = hash2(o->var, 5, 77);
     v16 bx[6], bz[6], sx[6], sz[6], sy[6];
@@ -4235,27 +5400,115 @@ static void drawRock(const Obj *o)
     glRotateYi((o->var * 37) & 0x7FFF);
     glScalef32(sc, mulf32(sc, yscale), sc);
 
+    texBegin(GT_STONE, o->x, o->z);                       /* v52: textura de piedra de cerca */
+#define RTC(x, y, z) TC((x) + (z), (y))
     glBegin(GL_QUADS);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
-        rockColor(gr - (i & 1) * 2, gr - (i & 1) * 2, gr + 1 - (i & 1) * 2);
-        glVertex3v16(bx[i], 0, bz[i]); glVertex3v16(bx[j], 0, bz[j]);
-        glVertex3v16(sx[j], sy[j], sz[j]); glVertex3v16(sx[i], sy[i], sz[i]);
+        rockColor(gr - (i & 1) * 2 + 2, gr - (i & 1) * 2 + 2, gr + 3 - (i & 1) * 2);
+        RTC(bx[i], 0, bz[i]); glVertex3v16(bx[i], 0, bz[i]); RTC(bx[j], 0, bz[j]); glVertex3v16(bx[j], 0, bz[j]);
+        RTC(sx[j], sy[j], sz[j]); glVertex3v16(sx[j], sy[j], sz[j]); RTC(sx[i], sy[i], sz[i]); glVertex3v16(sx[i], sy[i], sz[i]);
     }
     glEnd();
     glBegin(GL_TRIANGLES);
     for (i = 0; i < 6; i++) {
         j = (i + 1) % 6;
-        rockColor(gr + 3 + (i % 3), gr + 3 + (i % 3), gr + 4 + (i % 3));
-        glVertex3v16(sx[i], sy[i], sz[i]); glVertex3v16(sx[j], sy[j], sz[j]);
-        glVertex3v16(ax, ay, az);
+        rockColor(gr + 5 + (i % 3), gr + 5 + (i % 3), gr + 6 + (i % 3));
+        TC(sx[i], sz[i]); glVertex3v16(sx[i], sy[i], sz[i]); TC(sx[j], sz[j]); glVertex3v16(sx[j], sy[j], sz[j]);
+        TC(ax, az); glVertex3v16(ax, ay, az);
     }
     glEnd();
+#undef RTC
+    texEnd();
     glPopMatrix(1);
 }
 
 /* Sombra pegada al terreno: cada esquina toma la altura del suelo en su lugar */
 #define SHADOW_LIFT floattof32(0.14)
+static void drawResShape(int r, int var);
+/* v56: veta de recursos. Se ven tantos recursos como le quedan (de 3); vacia queda solo la base.
+ * Mientras la aspiras, tiembla. */
+static void drawVein(const Obj *o, int idx)
+{
+    int r = VEIN_RES(o), left = veinLeft(o), k;
+    f32 jx = 0, jz = 0;
+    f32 dx = o->x - gpx, dz = o->z - gpz;
+    int far_ = (mulf32(dx, dx) + mulf32(dz, dz)) > I2F(18 * 18);
+    static const short px3[3] = { 0, 1300, -1200 }, pz3[3] = { 0, -1000, 900 };
+    if (idx == veinPullObj && veinPull > 0) { jx = (sinLerp(tick * 4000) * veinPull) >> 13;  jz = (cosLerp(tick * 3100) * veinPull) >> 13; }
+    glPushMatrix();
+    glTranslatef32(o->x + (jx >> 4), o->gy - floattof32(0.05), o->z + (jz >> 4));
+    glRotateYi((o->var * 41) & 0x7FFF);
+    switch (r) {
+    case R_PIEDRA:                                        /* roca gris con piedras de colores clavadas */
+        texBegin(GT_STONE, o->x, o->z);
+        drawBox(floattov16(0.55), floattov16(0.45), floattov16(0.45), 15, 15, 17);
+        texEnd();
+        if (!far_) for (k = 0; k < left; k++) {
+            const unsigned char *c = stoneCols[(k + (o->var >> 3)) & 3];
+            glPushMatrix();
+            glTranslatef32(px3[k], floattof32(0.45), pz3[k]);
+            drawBlob(floattov16(0.16), 0, floattov16(0.14), floattov16(0.42), c[0], c[1], c[2]);
+            glPopMatrix(1);
+        }
+        break;
+    case R_RESINA:                                        /* tocon con gotas de resina */
+        texBegin(GT_BARK, o->x, o->z);
+        drawBox(floattov16(0.42), floattov16(0.75), floattov16(0.42), 17, 11, 5);
+        texEnd();
+        drawBox(floattov16(0.36), floattov16(0.77), floattov16(0.36), 24, 19, 10);   /* la cara cortada */
+        if (!far_) for (k = 0; k < left; k++) {
+            glPushMatrix();
+            glTranslatef32(k == 0 ? 0 : (k == 1 ? floattof32(0.44) : -floattof32(0.44)), k == 0 ? floattof32(0.77) : floattof32(0.3 + 0.15 * k), 0);
+            drawBlob(floattov16(0.13), 0, floattov16(0.08), floattov16(0.26), resCol[r][0], resCol[r][1], resCol[r][2]);
+            glPopMatrix(1);
+        }
+        break;
+    case R_CONCHA:                                        /* conchas (o coral) junto a una piedrita */
+    case R_CORAL:
+        drawBox(floattov16(0.4), floattov16(0.14), floattov16(0.3), 24, 22, 16);   /* piedrita de la playa (la base) */
+        for (k = 0; k < left; k++) {
+            glPushMatrix();
+            glTranslatef32(px3[k], 0, pz3[k]);
+            glRotateYi(k * ANG(110));
+            if (r == R_CORAL) glScalef32(floattof32(2.6), floattof32(2.6), floattof32(2.6));   /* el coral mas grande */
+            else glScalef32(I2F(2), I2F(2), I2F(2));
+            drawResShape(r, k);
+            glPopMatrix(1);
+        }
+        break;
+    case R_CRISTAL:                                       /* v57: roca oscura de la cueva con cristales que brillan */
+        texBegin(GT_STONE, o->x, o->z);
+        drawBox(floattov16(0.5), floattov16(0.35), floattov16(0.45), 9, 9, 13);
+        texEnd();
+        {
+            int savedLight = lightK;
+            lightK = 32;
+            for (k = 0; k < left; k++) {
+                glPushMatrix();
+                glTranslatef32(px3[k] / 2, floattof32(0.33), pz3[k] / 2);
+                glRotateZi(((k - 1) * 2400) & 0x7FFF);
+                drawBlob(floattov16(0.13), 0, floattov16(0.14), floattov16(0.6) - k * 400, resCol[r][0], resCol[r][1], resCol[r][2]);
+                glPopMatrix(1);
+            }
+            lightK = savedLight;
+        }
+        break;
+    default:                                              /* piedra rota de las ruinas con piezas incrustadas */
+        texBegin(GT_STONE, o->x, o->z);
+        drawBox(floattov16(0.6), floattov16(0.55), floattov16(0.4), 17, 19, 16);
+        texEnd();
+        if (!far_) for (k = 0; k < left; k++) {
+            glPushMatrix();
+            glTranslatef32(px3[k], floattof32(0.42), -floattof32(0.36));
+            drawBox(floattov16(0.12), floattov16(0.16), floattov16(0.06), resCol[r][0], resCol[r][1], resCol[r][2]);
+            glPopMatrix(1);
+        }
+        break;
+    }
+    glPopMatrix(1);
+}
+
 static void drawShadow(f32 x, f32 z, v16 s)
 {
     f32 gy = terrainY(x, z);
@@ -4447,10 +5700,55 @@ static void drawSlimeAccent(int type, int phase)
     }
 }
 
+/* v57: Slime amalgama (diseno propio): cuerpo morado lodoso con la cupula verde enfermo,
+ * tres ojos amarillos que brillan (desparejos) y una corona de puas chuecas que se mueven */
+#define AMAL_ACC_P  32
+static void drawAmalModel(int phase)
+{
+    int i, savedLight = lightK;
+    v16 open_ = (v16)((sinLerp((phase * 3) & 0x7FFF) + 4096) * 90 >> 12);   /* la boca se abre y se cierra un poco */
+    v16 mx = floattov16(0.48), mt = floattov16(0.60), mb = (v16)(floattov16(0.14) - open_);
+    v16 zt = floattov16(0.91), zb = floattov16(0.88);
+    drawSlimeBody2(9, 2, 13, 13, 4, 18);                  /* todo morado: abajo oscuro, arriba un poco mas claro */
+    if (slimeLowDetail == LOD_TINY) return;
+    lightK = 32;                                          /* la boca y los ojos brillan hasta de noche */
+    glBegin(GL_QUADS);
+    setColor(9, 0, 4);                                    /* la bocota: tapa los ojitos del cuerpo */
+    glVertex3v16(-mx, mb, zb);  glVertex3v16(mx, mb, zb);  glVertex3v16(mx, mt, zt);  glVertex3v16(-mx, mt, zt);
+    setColor(31, 28, 6);                                  /* ojos enojados (chuecos hacia el centro) */
+    glVertex3v16(-floattov16(0.40), floattov16(0.76), floattov16(0.80));  glVertex3v16(-floattov16(0.12), floattov16(0.68), floattov16(0.82));
+    glVertex3v16(-floattov16(0.12), floattov16(0.76), floattov16(0.81));  glVertex3v16(-floattov16(0.40), floattov16(0.86), floattov16(0.79));
+    glVertex3v16(floattov16(0.12), floattov16(0.68), floattov16(0.82));   glVertex3v16(floattov16(0.40), floattov16(0.76), floattov16(0.80));
+    glVertex3v16(floattov16(0.40), floattov16(0.86), floattov16(0.79));   glVertex3v16(floattov16(0.12), floattov16(0.76), floattov16(0.81));
+    glEnd();
+    lightK = savedLight;
+    glBegin(GL_TRIANGLES);                                /* dientes: 5 arriba, 4 abajo */
+    setColor(29, 27, 22);
+    for (i = 0; i < 5; i++) {
+        v16 x0 = (v16)(-mx + i * (2 * mx) / 5), x1 = (v16)(x0 + (2 * mx) / 5), xc = (v16)((x0 + x1) / 2);
+        glVertex3v16(x0, mt, zt + 40);  glVertex3v16(x1, mt, zt + 40);  glVertex3v16(xc, (v16)(mt - floattov16(0.17)), zt + 20);
+    }
+    for (i = 0; i < 4; i++) {
+        v16 x0 = (v16)(-mx + floattov16(0.06) + i * (2 * mx - floattov16(0.12)) / 4), x1 = (v16)(x0 + (2 * mx - floattov16(0.12)) / 4), xc = (v16)((x0 + x1) / 2);
+        glVertex3v16(x0, mb, zb + 40);  glVertex3v16(x1, mb, zb + 40);  glVertex3v16(xc, (v16)(mb + floattov16(0.14)), zb + 30);
+    }
+    glEnd();
+    for (i = 0; i < 5; i++) {                             /* puas chuecas */
+        int a = i * 6554 + 1200, w = sinLerp((phase * 2 + i * 9000) & 0x7FFF) >> 8;
+        glPushMatrix();
+        glTranslatef32(mulf32(sinLerp(a), floattof32(0.45)), floattof32(0.75), mulf32(cosLerp(a), floattof32(0.45)));
+        glRotateZi((i * 2300 - 4600 + w * 8) & 0x7FFF);
+        drawPyramid(floattov16(0.12), 0, floattov16(0.42) + (v16)(i & 1 ? 700 : 0), 6, 1, 9);
+        glPopMatrix(1);
+    }
+}
+
 /* Cuerpo y rasgos de un slime (puro o largo), en el espacio del cuerpo. Las alas de la Hada van aparte. */
 static void drawSlimeModel(int type, int phase)
 {
-    int ta = partA(type), tb = partB(type);
+    int ta, tb;
+    if (IS_AMAL(type)) { drawAmalModel(phase);  return; }   /* v57 */
+    ta = partA(type);  tb = partB(type);
     drawSlimeBody2(slimeCol[ta][0], slimeCol[ta][1], slimeCol[ta][2],
                    slimeCol[tb][0], slimeCol[tb][1], slimeCol[tb][2]);
     if (slimeLowDetail == LOD_TINY) return;              /* minimo: sin rasgos */
@@ -4474,8 +5772,8 @@ static void drawSlimeModel(int type, int phase)
 
 static void drawSlime(const Slime *s, int lod)
 {
-    int largo = IS_LARGO(s->type);
-    f32 base = largo ? LARGO_SCALE : floattof32(0.75);
+    int largo = IS_LARGO(s->type) || IS_AMAL(s->type);
+    f32 base = IS_AMAL(s->type) ? AMAL_SCALE : largo ? LARGO_SCALE : floattof32(0.75);
     f32 sx, sy, gy, ox, oy, oz;
     v16 sh;
     f32 shr;
@@ -4623,20 +5921,25 @@ static const u8 gallo_Q[40][4] = {{3,2,1,0},{0,7,4,3},{7,6,5,4},{0,1,9,8},{1,2,1
 static const u8 gallo_QC[40][3] = {{4,5,6},{4,5,6},{4,5,6},{9,5,3},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{2,3,4},{9,5,3},{11,6,3},{13,7,4},{3,4,6},{3,4,6},{3,3,5},{2,3,4},{9,5,3},{9,5,3},{6,7,9},{4,5,6},{6,7,9},{4,5,6},{15,4,4},{15,4,4},{18,4,5},{19,5,5},{15,4,4},{15,4,4},{15,4,4},{19,19,19},{19,19,19},{2,3,4},{19,19,19},{19,19,19},{2,3,4},{18,11,6},{18,11,6},{18,11,6},{18,11,6}};
 static const u8 gallo_T[22][3] = {{16,17,24},{17,18,24},{18,19,24},{19,20,24},{20,21,24},{21,22,24},{22,23,24},{23,16,24},{28,27,29},{26,25,30},{43,44,48},{45,46,47},{54,53,57},{55,54,57},{56,55,57},{53,56,57},{68,69,70},{81,82,83},{84,85,88},{85,86,88},{86,87,88},{87,84,88}};
 static const u8 gallo_TC[22][3] = {{13,7,4},{3,4,6},{3,4,6},{3,4,6},{3,4,6},{3,4,5},{3,3,5},{12,7,4},{3,3,5},{4,5,6},{16,4,4},{15,4,4},{15,4,4},{15,4,4},{20,5,5},{21,5,6},{19,19,19},{19,19,19},{18,11,6},{20,13,7},{24,15,8},{18,11,6}};
-/* v47: casa de cupula (modelos/casa/casa_cupula_build.py, colores del mercado). Ventanas = material resaltado */
-/* casa: 114 cuadros + 64 triangulos, 234 vertices (hecho con obj2ds_mundo.py) */
-#define CASA_NV 234
-#define CASA_NQ 114
-#define CASA_NT 64
-#define CASA_POLYS 178
-#define CASA_VERTS 648
-#define CASA_QHI 113
-#define CASA_THI 34
-static const v16 casa_V[234][3] = {{0,0,-21299},{9241,0,-19190},{16653,0,-13280},{20765,0,-4740},{20765,0,4740},{16653,0,13280},{9241,0,19190},{0,0,21299},{-9241,0,19190},{-16653,0,13280},{-20765,0,4740},{-20765,0,-4740},{-16653,0,-13280},{-9241,0,-19190},{0,1966,-21299},{9241,1966,-19190},{16653,1966,-13280},{20765,1966,-4740},{20765,1966,4740},{16653,1966,13280},{9241,1966,19190},{0,1966,21299},{-9241,1966,19190},{-16653,1966,13280},{-20765,1966,4740},{-20765,1966,-4740},{-16653,1966,-13280},{-9241,1966,-19190},{4593,1966,-19168},{12871,1966,-15371},{18600,1966,-8531},{20644,1966,0},{18600,1966,8531},{12871,1966,15371},{4593,1966,19168},{-4593,1966,19168},{-12871,1966,15371},{-18600,1966,8531},{-20644,1966,0},{-18600,1966,-8531},{-12871,1966,-15371},{-4593,1966,-19168},{4196,9963,-17511},{11758,9963,-14042},{16992,9963,-7793},{18859,9963,0},{16992,9963,7793},{11758,9963,14042},{4196,9963,17511},{-4196,9963,17511},{-11758,9963,14042},{-16992,9963,7793},{-18859,9963,0},{-16992,9963,-7793},{-11758,9963,-14042},{-4196,9963,-17511},{3937,12092,-16430},{11033,12092,-13176},{15943,12092,-7312},{17695,12092,0},{15943,12092,7312},{11033,12092,13176},{3937,12092,16430},{-3937,12092,16430},{-11033,12092,13176},{-15943,12092,7312},{-17695,12092,0},{-15943,12092,-7312},{-11033,12092,-13176},{-3937,12092,-16430},{2434,18639,-10157},{6821,18639,-8145},{9856,18639,-4521},{10939,18639,0},{9856,18639,4521},{6821,18639,8145},{2434,18639,10157},{-2434,18639,10157},{-6821,18639,8145},{-9856,18639,4521},{-10939,18639,0},{-9856,18639,-4521},{-6821,18639,-8145},{-2434,18639,-10157},{955,21197,-3985},{2676,21197,-3196},{3867,21197,-1773},{4292,21197,0},{3867,21197,1773},{2676,21197,3196},{955,21197,3985},{-955,21197,3985},{-2676,21197,3196},{-3867,21197,1773},{-4292,21197,0},{-3867,21197,-1773},{-2676,21197,-3196},{-955,21197,-3985},{0,21627,0},{-15151,10487,-11910},{-16013,11880,-9858},{-17485,11880,-7090},{-18704,10487,-5227},{-18956,8518,-5362},{-18094,7126,-7414},{-16623,7126,-10182},{-15404,8518,-12044},{18704,10487,-5227},{17485,11880,-7090},{16013,11880,-9858},{15151,10487,-11910},{15404,8518,-12044},{16623,7126,-10182},{18094,7126,-7414},{18956,8518,-5362},{12254,10487,14631},{13524,11880,12803},{15539,11880,10401},{17119,10487,8833},{17338,8518,9017},{16068,7126,10845},{14053,7126,13247},{12473,8518,14815},{-17119,10487,8833},{-15539,11880,10401},{-13524,11880,12803},{-12254,10487,14631},{-12473,8518,14815},{-14053,7126,13247},{-16068,7126,10845},{-17338,8518,9017},{-6881,1966,-24576},{-6881,1966,-15401},{-6881,12124,-24576},{-6881,12124,-15401},{6881,1966,-24576},{6881,1966,-15401},{6881,12124,-24576},{6881,12124,-15401},{-6881,12124,-24576},{-6881,12124,-15401},{-5959,15392,-24576},{-5959,15392,-15401},{-3441,17786,-24576},{-3441,17786,-15401},{0,18661,-24576},{0,18661,-15401},{3441,17786,-24576},{3441,17786,-15401},{5959,15392,-24576},{5959,15392,-15401},{6881,12124,-24576},{6881,12124,-15401},{-6881,1966,-24576},{6881,1966,-24576},{6881,12124,-24576},{-6881,12124,-24576},{0,12124,-24576},{-3604,1966,-24773},{3604,1966,-24773},{3604,10486,-24773},{-3604,10486,-24773},{0,10486,-24773},{2549,12780,-24773},{0,13730,-24773},{-2549,12780,-24773},{-3604,10486,-24773},{-1114,8192,-24904},{1114,8192,-24904},{1114,10158,-24904},{-1114,10158,-24904},{-7864,0,-28180},{-7864,0,-24576},{-7864,1966,-28180},{-7864,1966,-24576},{7864,0,-28180},{7864,0,-24576},{7864,1966,-28180},{7864,1966,-24576},{-16712,0,1966},{-10741,0,3906},{-7051,0,8985},{-7051,0,15263},{-10741,0,20342},{-16712,0,22282},{-22683,0,20342},{-26372,0,15263},{-26372,0,8985},{-22683,0,3906},{-16712,7518,3803},{-11821,7518,5392},{-8798,7518,9553},{-8798,7518,14696},{-11821,7518,18856},{-16712,7518,20445},{-21603,7518,18856},{-24625,7518,14696},{-24625,7518,9553},{-21603,7518,5392},{-16712,12317,8650},{-14670,12317,9313},{-13407,12317,11051},{-13407,12317,13198},{-14670,12317,14935},{-16712,12317,15598},{-18754,12317,14935},{-20016,12317,13198},{-20016,12317,11051},{-18754,12317,9313},{-16712,13107,12124},{-27043,7103,13630},{-26619,8345,14796},{-26018,8345,16446},{-25594,7103,17612},{-25594,5348,17612},{-26018,4106,16446},{-26619,4106,14796},{-27043,5348,13630},{8520,14418,6554},{8520,14418,10486},{8520,23593,6554},{8520,23593,10486},{12452,14418,6554},{12452,14418,10486},{12452,23593,6554},{12452,23593,10486},{7864,23593,5898},{7864,23593,11141},{7864,24904,5898},{7864,24904,11141},{13107,23593,5898},{13107,23593,11141},{13107,24904,5898},{13107,24904,11141}};
-static const u8 casa_Q[114][4] = {{14,15,1,0},{15,16,2,1},{16,17,3,2},{17,18,4,3},{18,19,5,4},{19,20,6,5},{20,21,7,6},{21,22,8,7},{22,23,9,8},{23,24,10,9},{24,25,11,10},{25,26,12,11},{26,27,13,12},{27,14,0,13},{42,43,29,28},{43,44,30,29},{44,45,31,30},{45,46,32,31},{46,47,33,32},{47,48,34,33},{48,49,35,34},{49,50,36,35},{50,51,37,36},{51,52,38,37},{52,53,39,38},{53,54,40,39},{54,55,41,40},{55,42,28,41},{56,57,43,42},{57,58,44,43},{58,59,45,44},{59,60,46,45},{60,61,47,46},{61,62,48,47},{62,63,49,48},{63,64,50,49},{64,65,51,50},{65,66,52,51},{66,67,53,52},{67,68,54,53},{68,69,55,54},{69,56,42,55},{70,71,57,56},{71,72,58,57},{72,73,59,58},{73,74,60,59},{74,75,61,60},{75,76,62,61},{76,77,63,62},{77,78,64,63},{78,79,65,64},{79,80,66,65},{80,81,67,66},{81,82,68,67},{82,83,69,68},{83,70,56,69},{84,85,71,70},{85,86,72,71},{86,87,73,72},{87,88,74,73},{88,89,75,74},{89,90,76,75},{90,91,77,76},{91,92,78,77},{92,93,79,78},{93,94,80,79},{94,95,81,80},{95,96,82,81},{96,97,83,82},{97,84,70,83},{132,134,133,131},{135,137,138,136},{140,142,141,139},{142,144,143,141},{144,146,145,143},{146,148,147,145},{148,150,149,147},{150,152,151,149},{156,155,154,153},{161,160,159,158},{172,174,173,171},{175,177,178,176},{174,178,177,173},{173,177,175,171},{189,190,180,179},{190,191,181,180},{191,192,182,181},{192,193,183,182},{193,194,184,183},{194,195,185,184},{195,196,186,185},{196,197,187,186},{197,198,188,187},{198,189,179,188},{199,200,190,189},{200,201,191,190},{201,202,192,191},{202,203,193,192},{203,204,194,193},{204,205,195,194},{205,206,196,195},{206,207,197,196},{207,208,198,197},{208,199,189,198},{219,221,220,218},{222,224,225,223},{220,224,222,218},{219,223,225,221},{227,229,228,226},{230,232,233,231},{229,233,232,228},{228,232,230,226},{227,231,233,229},{170,169,168,167}};
-static const u8 casa_QC[114][3] = {{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{19,18,16},{21,20,18},{22,21,19},{23,22,19},{22,21,19},{20,19,17},{18,17,15},{16,15,13},{16,15,13},{5,9,15},{5,9,15},{5,9,15},{5,10,16},{6,11,18},{6,12,20},{7,13,22},{7,14,23},{7,14,24},{7,14,23},{7,13,22},{6,12,20},{5,10,17},{5,9,15},{17,16,14},{17,16,14},{17,16,15},{19,18,16},{20,19,17},{22,21,19},{24,22,20},{25,23,21},{25,24,21},{25,23,21},{23,22,20},{22,20,18},{20,19,17},{18,17,15},{21,20,17},{20,19,17},{21,20,17},{21,20,18},{22,21,19},{23,22,20},{24,23,20},{25,23,21},{25,23,21},{25,23,21},{24,23,20},{23,22,19},{22,21,18},{21,20,18},{20,19,17},{16,15,13},{8,21,10},{9,23,11},{9,23,11},{8,21,10},{7,17,9},{6,15,7},{16,15,13},{5,9,15},{6,5,4},{5,4,3},{7,5,4},{5,4,3},{16,15,13},{16,15,13},{16,15,13},{16,15,14},{20,19,16},{22,21,19},{23,22,19},{21,20,18},{18,18,16},{16,15,13},{17,16,15},{17,16,14},{18,17,15},{20,19,17},{22,21,19},{24,23,20},{25,24,21},{24,23,20},{22,21,18},{19,18,16},{6,5,4},{5,4,3},{5,4,3},{6,5,4},{6,12,20},{5,9,15},{7,14,23},{5,9,15},{6,12,19},{4,6,8}};
-static const u8 casa_T[64][3] = {{98,85,84},{98,86,85},{98,87,86},{98,88,87},{98,89,88},{98,90,89},{98,91,90},{98,92,91},{98,93,92},{98,94,93},{98,95,94},{98,96,95},{98,97,96},{98,84,97},{157,139,141},{157,141,143},{157,143,145},{157,145,147},{157,147,149},{157,149,151},{163,160,162},{164,163,162},{165,164,162},{166,165,162},{209,200,199},{209,201,200},{209,202,201},{209,203,202},{209,204,203},{209,205,204},{209,206,205},{209,207,206},{209,208,207},{209,199,208},{106,105,104},{106,104,103},{106,103,102},{106,102,101},{106,101,100},{106,100,99},{114,113,112},{114,112,111},{114,111,110},{114,110,109},{114,109,108},{114,108,107},{122,121,120},{122,120,119},{122,119,118},{122,118,117},{122,117,116},{122,116,115},{130,129,128},{130,128,127},{130,127,126},{130,126,125},{130,125,124},{130,124,123},{217,216,215},{217,215,214},{217,214,213},{217,213,212},{217,212,211},{217,211,210}};
-static const u8 casa_TC[64][3] = {{9,21,11},{9,21,11},{9,21,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{9,22,11},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{8,21,10},{8,21,10},{9,21,10},{9,22,11},{9,22,11},{9,23,11},{9,23,11},{9,23,11},{9,22,11},{9,21,11},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11},{5,8,11}};
+/* v55: casa de cupula arreglada por Emi (modelos/casa/casa_cupula_v2.obj, colores de la casa aprobada).
+ * Ventanas = material resaltado (Vidrio); puerta = material con textura de madera (QTX/TTX .. QHI/THI) */
+/* casa: 108 cuadros + 48 triangulos, 200 vertices (hecho con obj2ds_mundo.py) */
+#define CASA_NV 200
+#define CASA_NQ 108
+#define CASA_NT 48
+#define CASA_POLYS 156
+#define CASA_VERTS 576
+#define CASA_QHI 107
+#define CASA_THI 24
+#define CASA_QTX 106
+#define CASA_TTX 20
+static const t16 casa_QUV[1][4][2] = {{{-451,-1311},{451,-1311},{451,-246},{-451,-246}}};
+static const t16 casa_TUV[4][3][2] = {{{319,-1597},{451,-1311},{0,-1311}},{{0,-1716},{319,-1597},{0,-1311}},{{-319,-1597},{0,-1716},{0,-1311}},{{-451,-1311},{-319,-1597},{0,-1311}}};
+static const v16 casa_V[200][3] = {{0,0,-21299},{9241,0,-19190},{16653,0,-13280},{20765,0,-4740},{20765,0,4740},{16653,0,13280},{9241,0,19190},{0,0,21299},{-9241,0,19190},{-16653,0,13280},{-20765,0,4740},{-20765,0,-4740},{-16653,0,-13280},{-9241,0,-19190},{0,1966,-21299},{9241,1966,-19190},{16653,1966,-13280},{20765,1966,-4740},{20765,1966,4740},{16653,1966,13280},{9241,1966,19190},{0,1966,21299},{-9241,1966,19190},{-16653,1966,13280},{-20765,1966,4740},{-20765,1966,-4740},{-16653,1966,-13280},{-9241,1966,-19190},{4593,1966,-19168},{12871,1966,-15371},{18600,1966,-8531},{20644,1966,0},{18600,1966,8531},{12871,1966,15371},{4593,1966,19168},{-4593,1966,19168},{-12871,1966,15371},{-18600,1966,8531},{-20644,1966,0},{-18600,1966,-8531},{-12871,1966,-15371},{-4593,1966,-19168},{2434,18639,-10157},{6821,18639,-8145},{9856,18639,-4521},{10939,18639,0},{9856,18639,4521},{6821,18639,8145},{2434,18639,10157},{-2434,18639,10157},{-6821,18639,8145},{-9856,18639,4521},{-10939,18639,0},{-9856,18639,-4521},{-6821,18639,-8145},{-2434,18639,-10157},{955,21197,-3985},{2676,21197,-3196},{3867,21197,-1773},{4292,21197,0},{3867,21197,1773},{2676,21197,3196},{955,21197,3985},{-955,21197,3985},{-2676,21197,3196},{-3867,21197,1773},{-4292,21197,0},{-3867,21197,-1773},{-2676,21197,-3196},{-955,21197,-3985},{0,21627,0},{-11783,9520,-13663},{-12862,10917,-11719},{-14864,10989,-9307},{-16616,9695,-7841},{-17092,7793,-8179},{-16013,6397,-10124},{-14011,6324,-12535},{-12259,7619,-14001},{16616,9695,-7841},{14864,10989,-9307},{12862,10917,-11719},{11783,9520,-13663},{12259,7619,-14001},{14011,6324,-12535},{16013,6397,-10124},{17092,7793,-8179},{11741,9550,13623},{12835,10917,11667},{14826,10942,9245},{16548,9610,7778},{16992,7702,8124},{15899,6335,10080},{13907,6309,12501},{12184,7641,13969},{-16548,9610,7778},{-14826,10942,9245},{-12835,10917,11667},{-11741,9550,13623},{-12184,7641,13969},{-13907,6309,12501},{-15899,6335,10080},{-16992,7702,8124},{-6881,1966,-15401},{6881,1966,-24576},{6881,1966,-15401},{-6881,12124,-9324},{-5959,14432,-24576},{-5959,14432,-9324},{-3441,16825,-24576},{-3441,16825,-9324},{0,17701,-24576},{0,17701,-9324},{3441,16825,-24576},{3441,16825,-9324},{5959,14432,-24576},{5959,14432,-9324},{6881,12124,-9324},{-6881,1966,-24576},{6881,12124,-24576},{-6881,12124,-24576},{0,12124,-24576},{-3604,1966,-24696},{3604,1966,-24696},{3604,10486,-24696},{0,10486,-24696},{2549,12780,-24696},{0,13730,-24696},{-2549,12780,-24696},{-3604,10486,-24696},{-1114,8192,-24772},{1114,8192,-24772},{1114,10158,-24772},{-1114,10158,-24772},{-7864,0,-28723},{-7864,0,-17032},{-7864,1966,-27388},{-7864,1966,-17032},{7864,0,-28723},{7864,0,-17032},{7864,1966,-27388},{7864,1966,-17032},{8520,11675,6554},{8520,11675,10486},{8520,23593,6554},{8520,23593,10486},{12452,11675,6554},{12452,11675,10486},{12452,23593,6554},{12452,23593,10486},{7864,23593,5898},{7864,23593,11141},{7864,24904,5898},{7864,24904,11141},{13107,23593,5898},{13107,23593,11141},{13107,24904,5898},{13107,24904,11141},{0,1966,-18737},{8130,1966,-16882},{14650,1966,-11682},{18268,1966,-4170},{18268,1966,4170},{14650,1966,11682},{8130,1966,16882},{0,1966,18737},{-8130,1966,16882},{-14650,1966,11682},{-18268,1966,4170},{-18268,1966,-4170},{-14650,1966,-11682},{-8130,1966,-16882},{4104,9526,-17124},{3838,12175,-16014},{10754,12174,-12843},{11499,9526,-13732},{15540,12174,-7127},{16616,9526,-7621},{17248,12174,0},{18443,9526,0},{15540,12174,7127},{16616,9526,7621},{10754,12174,12843},{11499,9526,13732},{3838,12175,16014},{4104,9526,17124},{-3838,12175,16014},{-4104,9526,17124},{-10754,12174,12843},{-11499,9526,13732},{-15540,12174,7127},{-16616,9526,7621},{-17248,12174,0},{-18443,9526,0},{-15540,12174,-7127},{-16616,9526,-7621},{-10754,12174,-12843},{-11499,9526,-13732},{-3838,12175,-16014},{-4104,9526,-17124}};
+static const u8 casa_Q[108][4] = {{14,15,1,0},{15,16,2,1},{16,17,3,2},{17,18,4,3},{18,19,5,4},{19,20,6,5},{20,21,7,6},{21,22,8,7},{22,23,9,8},{23,24,10,9},{24,25,11,10},{25,26,12,11},{26,27,13,12},{27,14,0,13},{135,137,136,134},{138,140,141,139},{137,141,140,136},{136,140,138,134},{143,145,144,142},{146,148,149,147},{144,148,146,142},{143,147,149,145},{19,18,162,163},{24,23,167,168},{17,16,160,161},{22,21,165,166},{27,26,170,171},{15,14,158,159},{20,19,163,164},{25,24,168,169},{18,17,161,162},{23,22,166,167},{14,27,171,158},{16,15,159,160},{21,20,164,165},{26,25,169,170},{43,44,176,174},{44,45,178,176},{45,46,180,178},{46,47,182,180},{47,48,184,182},{48,49,186,184},{49,50,188,186},{50,51,190,188},{51,52,192,190},{52,53,194,192},{53,54,196,194},{54,55,198,196},{175,177,30,29},{199,172,28,41},{177,179,31,30},{179,181,32,31},{181,183,33,32},{183,185,34,33},{185,187,35,34},{187,189,36,35},{189,191,37,36},{191,193,38,37},{193,195,39,38},{195,197,40,39},{197,199,41,40},{42,43,174,173},{56,57,43,42},{57,58,44,43},{58,59,45,44},{59,60,46,45},{60,61,47,46},{61,62,48,47},{62,63,49,48},{63,64,50,49},{64,65,51,50},{65,66,52,51},{66,67,53,52},{67,68,54,53},{68,69,55,54},{69,56,42,55},{103,106,120,118},{104,119,117,105},{106,108,107,120},{108,110,109,107},{110,112,111,109},{112,114,113,111},{114,116,115,113},{116,117,119,115},{120,119,104,118},{55,42,173,198},{172,175,29,28},{151,153,152,150},{154,156,157,155},{153,157,156,152},{152,156,154,150},{151,155,157,153},{173,174,175,172},{174,176,177,175},{176,178,179,177},{178,180,181,179},{180,182,183,181},{182,184,185,183},{184,186,187,185},{186,188,189,187},{188,190,191,189},{190,192,193,191},{192,194,195,193},{194,196,197,195},{196,198,199,197},{172,199,198,173},{129,124,123,122},{133,132,131,130}};
+static const u8 casa_QC[108][3] = {{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{7,5,4},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{6,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{17,16,14},{17,16,14},{18,17,15},{20,19,17},{22,21,18},{23,22,20},{25,23,21},{25,24,21},{24,23,21},{23,22,19},{21,20,18},{19,18,16},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{17,16,14},{19,18,16},{21,20,18},{23,21,19},{23,22,19},{22,21,19},{21,20,17},{18,17,15},{16,15,13},{17,16,14},{21,20,17},{20,19,17},{21,20,17},{21,20,18},{22,21,19},{23,22,20},{24,23,20},{25,23,21},{25,23,21},{25,23,21},{24,23,20},{23,22,19},{22,21,18},{21,20,18},{20,19,17},{16,15,13},{22,21,19},{24,23,20},{24,23,20},{22,21,18},{18,17,15},{16,15,13},{16,15,13},{18,17,15},{16,15,13},{6,12,20},{5,9,15},{7,14,23},{5,9,15},{6,12,19},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{5,11,18},{6,12,20},{7,13,22},{7,14,23},{7,14,23},{7,14,23},{7,13,21},{6,12,19},{5,10,17},{5,9,15},{12,9,6},{4,6,8}};
+static const u8 casa_T[48][3] = {{121,120,107},{121,107,109},{121,109,111},{121,111,113},{121,113,115},{121,115,119},{70,57,56},{70,58,57},{70,59,58},{70,60,59},{70,61,60},{70,62,61},{70,63,62},{70,64,63},{70,65,64},{70,66,65},{70,67,66},{70,68,67},{70,69,68},{70,56,69},{126,124,125},{127,126,125},{128,127,125},{129,128,125},{78,77,76},{78,76,75},{78,75,74},{78,74,73},{78,73,72},{78,72,71},{86,85,84},{86,84,83},{86,83,82},{86,82,81},{86,81,80},{86,80,79},{94,93,92},{94,92,91},{94,91,90},{94,90,89},{94,89,88},{94,88,87},{102,101,100},{102,100,99},{102,99,98},{102,98,97},{102,97,96},{102,96,95}};
+static const u8 casa_TC[48][3] = {{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{7,14,22},{7,13,22},{7,14,22},{7,14,22},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,23},{7,14,22},{12,9,6},{12,9,6},{12,9,6},{12,9,6},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,7,9},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,8},{4,6,9},{4,6,9},{4,6,9},{4,6,9},{4,6,9},{4,6,9},{5,8,12},{5,8,12},{5,8,12},{5,8,12},{5,8,12},{5,8,12}};
 
 /* mercado: 207 cuadros + 56 triangulos, 242 vertices (hecho con obj2ds_mundo.py) */
 #define MERCADO_NV 242
@@ -4651,6 +5954,21 @@ static const u8 mercado_Q[207][4] = {{93,29,64,98},{82,3,33,87},{68,40,10,37},{4
 static const u8 mercado_QC[207][3] = {{18,17,15},{20,19,17},{16,15,13},{18,17,15},{22,21,18},{22,21,18},{24,23,20},{24,23,21},{23,22,19},{21,20,18},{20,19,17},{20,19,17},{16,15,13},{20,19,16},{21,20,18},{22,21,19},{23,22,20},{24,22,20},{24,23,20},{24,23,20},{19,18,16},{22,21,18},{22,21,18},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{18,17,15},{21,19,17},{23,21,19},{18,17,15},{22,21,19},{22,21,19},{16,15,13},{18,17,15},{16,15,13},{16,15,13},{16,15,14},{16,16,14},{20,19,17},{24,23,20},{19,18,16},{23,22,19},{16,15,13},{20,19,17},{16,15,13},{16,15,13},{5,4,3},{5,4,3},{6,4,3},{6,4,3},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{7,5,4},{6,5,4},{7,6,5},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{7,5,4},{7,6,4},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{7,5,4},{7,5,4},{6,4,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,4,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{8,6,5},{8,6,5},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{7,5,4},{5,4,3},{5,4,3},{7,6,5},{7,6,5},{6,5,4},{7,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{7,13,21},{6,13,21},{6,12,20},{6,12,21},{5,10,16},{5,10,16},{6,12,19},{6,11,19},{16,15,13},{19,18,16},{16,15,13},{24,22,20},{23,22,19},{16,15,13},{16,15,13},{18,17,15},{23,22,19},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{6,12,20},{6,12,19},{5,9,15},{6,12,20},{5,9,15},{5,9,15},{6,15,7},{6,15,7},{8,20,10},{8,20,10},{7,17,8},{7,17,9},{9,22,11},{9,22,11},{8,19,9},{6,15,7},{7,16,8},{6,15,7},{6,15,7},{9,23,11},{6,15,7},{8,19,10},{6,15,7},{6,15,7},{8,20,10},{9,21,11},{7,17,8},{7,17,8},{9,23,12},{10,24,12},{9,22,11},{7,18,9},{9,22,11},{6,15,7},{6,15,7},{8,18,9},{6,15,7},{8,19,9}};
 static const u8 mercado_T[56][3] = {{210,209,195},{210,195,207},{210,207,217},{210,217,219},{205,208,210},{205,210,219},{205,219,218},{205,218,222},{205,222,221},{203,197,211},{203,211,212},{203,212,204},{208,209,210},{217,218,219},{202,205,221},{202,221,220},{202,220,206},{220,221,222},{229,238,236},{229,236,207},{229,207,195},{229,195,228},{226,240,241},{226,241,237},{226,237,238},{226,238,229},{226,229,227},{203,225,231},{203,231,230},{203,230,197},{227,229,228},{236,238,237},{202,206,239},{202,239,240},{202,240,226},{239,241,240},{196,199,200},{196,200,215},{196,215,216},{213,214,201},{213,201,198},{213,198,194},{220,222,218},{220,218,217},{220,217,207},{220,207,206},{196,235,234},{196,234,223},{196,223,199},{232,194,198},{232,198,224},{232,224,233},{239,206,207},{239,207,236},{239,236,237},{239,237,241}};
 static const u8 mercado_TC[56][3] = {{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{16,15,13},{16,15,13},{16,15,13},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{16,15,13},{16,15,13},{16,15,13},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{20,19,17},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{6,5,4}};
+/* === MODELO boq (v53): la boquilla de Emi (Boquilla.obj), para el alimentador y el recolector.
+ * Hecho con: obj2ds_mundo.py Boquilla.obj --nombre boq --alto 1.5 --girar 180 --resaltar Verde
+ *            (colores como el mercado y la casa) */
+#define BOQ_NV 194
+#define BOQ_NQ 156
+#define BOQ_NT 0
+#define BOQ_POLYS 156
+#define BOQ_VERTS 624
+#define BOQ_QHI 124
+#define BOQ_THI 0
+static const v16 boq_V[194][3] = {{-1828,2551,1257},{-1821,375,1275},{-1878,2469,-1164},{-1821,373,-1233},{0,373,2051},{0,2386,-2074},{0,371,-2180},{0,2443,2130},{-1718,4975,768},{-1876,4902,-831},{0,5637,1406},{0,6039,-1310},{0,54,-1572},{-1656,90,-997},{-1656,90,1088},{0,54,1367},{-856,3648,-881},{0,3218,-1189},{0,5062,-1182},{-861,4621,-879},{-410,3824,-618},{0,3645,-670},{0,4597,-670},{-410,4414,-618},{-1853,1177,1266},{-1879,1179,-1120},{-2383,2416,14},{-1054,371,-1983},{-1049,2424,1993},{-2268,372,130},{-1054,373,1973},{-1025,2422,-1910},{0,1092,2191},{-1809,266,-1220},{0,1023,-2191},{-1271,3442,-1669},{-1944,5255,-46},{-1034,5464,1348},{-991,5833,-1264},{0,6144,12},{0,4346,2021},{-1783,3888,1170},{-1867,3860,-1133},{-1034,60,-1414},{-1956,66,60},{-1034,60,1332},{0,0,-112},{-1809,267,1393},{0,262,-2168},{0,262,2016},{-528,3357,-1100},{-527,4966,-1100},{-1001,4122,-797},{0,2794,-1878},{-1273,4889,-1633},{0,5239,-1809},{-223,3683,-654},{0,4105,-555},{-223,4558,-654},{-488,4118,-597},{0,4798,-844},{-610,4516,-696},{-609,3731,-697},{0,3468,-844},{-2252,264,126},{-2366,1072,96},{-1047,1089,1993},{-1044,1033,-1961},{-1052,4258,1937},{-1223,5924,12},{-2276,4050,35},{-734,2941,-1734},{-1225,8,-48},{-1052,263,-1968},{-1052,263,1940},{-344,4735,-796},{-1471,4161,-1624},{-734,5406,-1674},{-279,4105,-552},{-344,3526,-796},{-717,4119,-641},{-2304,2467,-660},{-2200,373,-568},{-1928,5217,-513},{0,6090,-665},{-1802,79,-481},{0,28,-859},{-2186,265,-563},{-2263,1077,-566},{-1104,5877,-641},{-2245,4034,-676},{-1127,35,-747},{-2272,2482,725},{-2205,374,773},{-1892,5173,445},{0,5891,709},{-1806,78,574},{0,27,628},{-2191,265,760},{-2270,1089,707},{-1128,5694,680},{-2186,4027,719},{-1130,34,642},{-982,5625,-1429},{-977,5882,-1281},{-798,5507,-1228},{-801,5770,-1070},{-1212,5535,-1285},{-1224,5786,-1127},{-1045,5410,-1074},{-1049,5674,-916},{1828,2551,1257},{1821,375,1275},{1878,2469,-1164},{1821,373,-1233},{1718,4975,768},{1876,4902,-831},{1656,90,-997},{1656,90,1088},{856,3648,-881},{861,4621,-879},{410,3824,-618},{410,4414,-618},{1853,1177,1266},{1879,1179,-1120},{2383,2416,14},{1054,371,-1983},{1049,2424,1993},{2268,372,130},{1054,373,1973},{1025,2422,-1910},{1809,266,-1220},{1271,3442,-1669},{1944,5255,-46},{1034,5464,1348},{991,5833,-1264},{1783,3888,1170},{1867,3860,-1133},{1034,60,-1414},{1956,66,60},{1034,60,1332},{1809,267,1393},{528,3357,-1100},{527,4966,-1100},{1001,4122,-797},{1273,4889,-1633},{223,3683,-654},{223,4558,-654},{488,4118,-597},{610,4516,-696},{609,3731,-697},{2252,264,126},{2366,1072,96},{1047,1089,1993},{1044,1033,-1961},{1052,4258,1937},{1223,5924,12},{2276,4050,35},{734,2941,-1734},{1225,8,-48},{1052,263,-1968},{1052,263,1940},{344,4735,-796},{1471,4161,-1624},{734,5406,-1674},{279,4105,-552},{344,3526,-796},{717,4119,-641},{2304,2467,-660},{2200,373,-568},{1928,5217,-513},{1802,79,-481},{2186,265,-563},{2263,1077,-566},{1104,5877,-641},{2245,4034,-676},{1127,35,-747},{2272,2482,725},{2205,374,773},{1892,5173,445},{1806,78,574},{2191,265,760},{2270,1089,707},{1128,5694,680},{2186,4027,719},{1130,34,642},{982,5625,-1429},{977,5882,-1281},{798,5507,-1228},{801,5770,-1070},{1212,5535,-1285},{1224,5786,-1127},{1045,5410,-1074},{1049,5674,-916}};
+static const u8 boq_Q[156][4] = {{93,29,64,98},{82,3,33,87},{68,40,10,37},{41,68,37,8},{94,100,69,36},{100,95,39,69},{89,84,11,38},{83,89,38,9},{5,31,71,53},{31,2,35,71},{3,27,73,33},{27,6,48,73},{4,30,74,49},{30,1,47,74},{2,42,76,35},{42,9,54,76},{9,38,77,54},{38,11,55,77},{36,69,89,83},{69,39,84,89},{29,82,87,64},{37,10,95,100},{8,37,100,94},{1,93,98,47},{178,181,151,128},{169,172,131,114},{155,134,10,40},{136,115,134,155},{179,133,156,183},{183,156,39,95},{174,135,11,84},{170,116,135,174},{5,53,158,130},{130,158,132,113},{114,131,160,126},{126,160,48,6},{4,49,161,129},{129,161,141,112},{113,132,163,137},{137,163,145,116},{116,145,164,135},{135,164,55,11},{133,170,174,156},{156,174,84,39},{128,151,172,169},{134,183,95,10},{115,179,183,134},{112,141,181,178},{93,99,65,29},{99,92,26,65},{88,81,2,25},{82,88,25,3},{4,32,66,30},{32,7,28,66},{66,28,0,24},{30,66,24,1},{0,28,68,41},{28,7,40,68},{81,26,70,90},{92,0,41,101},{101,41,8,94},{90,70,36,83},{71,35,16,50},{53,71,50,17},{75,60,22,58},{61,75,58,23},{76,54,19,52},{35,76,52,16},{77,55,18,51},{54,77,51,19},{79,62,20,56},{63,79,56,21},{80,61,23,59},{62,80,59,20},{42,90,83,9},{2,81,90,42},{29,65,88,82},{65,26,81,88},{70,101,94,36},{26,92,101,70},{24,0,92,99},{1,24,99,93},{178,128,152,182},{182,152,125,177},{173,124,113,168},{169,114,124,173},{4,129,153,32},{32,153,127,7},{153,123,111,127},{129,112,123,153},{111,136,155,127},{127,155,40,7},{168,175,157,125},{177,184,136,111},{184,179,115,136},{175,170,133,157},{158,142,119,132},{53,17,142,158},{162,147,22,60},{149,122,147,162},{163,144,120,145},{132,119,144,163},{164,143,18,55},{145,120,143,164},{166,146,121,150},{63,21,146,166},{167,148,122,149},{150,121,148,167},{137,116,170,175},{113,137,175,168},{128,169,173,152},{152,173,168,125},{157,133,179,184},{125,157,184,177},{123,182,177,111},{112,178,182,123},{3,25,67,27},{25,2,31,67},{67,31,5,34},{27,67,34,6},{114,126,154,124},{124,154,130,113},{154,34,5,130},{126,6,34,154},{19,51,75,61},{51,18,60,75},{21,56,78,57},{56,20,59,78},{78,59,23,58},{57,78,58,22},{17,50,79,63},{50,16,62,79},{16,52,80,62},{52,19,61,80},{103,104,106,105},{105,106,110,109},{109,110,108,107},{107,108,104,103},{105,109,107,103},{110,106,104,108},{120,149,162,143},{143,162,60,18},{21,57,165,146},{146,165,148,121},{165,147,122,148},{57,22,147,165},{17,63,166,142},{142,166,150,119},{119,150,167,144},{144,167,149,120},{186,188,189,187},{188,192,193,189},{192,190,191,193},{190,186,187,191},{188,186,190,192},{193,191,187,189}};
+static const u8 boq_QC[156][3] = {{19,18,16},{16,15,14},{23,22,19},{23,22,20},{25,24,21},{25,23,21},{24,22,20},{23,22,20},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{17,16,15},{25,23,21},{17,16,14},{18,17,15},{18,17,15},{17,16,14},{23,22,20},{23,22,20},{18,17,15},{25,23,21},{25,23,21},{20,19,17},{16,15,13},{16,15,13},{22,21,18},{17,16,14},{19,18,16},{23,22,19},{22,21,18},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{17,16,14},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{18,17,15},{18,17,15},{22,21,18},{16,15,13},{23,22,19},{20,19,17},{17,16,14},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{7,5,4},{6,5,4},{7,5,4},{6,5,4},{6,5,4},{7,5,4},{7,5,4},{7,5,4},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{5,4,3},{6,4,3},{6,5,4},{7,5,4},{6,5,4},{7,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,4},{6,4,3},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,10,16},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{7,18,9},{7,17,8},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{7,18,9},{7,18,9},{6,15,7},{9,23,11},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{6,15,7},{8,19,9},{8,19,10},{6,16,8},{6,15,7},{8,18,9},{7,17,8},{6,15,7},{6,15,7},{6,15,7},{9,23,11}};
+static const u8 boq_T[1][3] = {{0,0,0}};
+static const u8 boq_TC[1][3] = {{0,0,0}};
 
 /* Dibuja un modelo convertido. Las caras desde qhi/thi (el material "resaltado") salen del color hi si hi != NULL */
 static void drawMesh(const v16 (*V)[3], const u8 (*Q)[4], const u8 (*QC)[3], int nq,
@@ -4684,6 +6002,39 @@ static void drawHenShape(int heading, int food)
     else                DRAW_MESH(gallina, GALLINA, NULL);
 }
 
+/* v56: un recurso suelto (o en la veta). var cambia el color de las piedras de colores */
+static void drawResShape(int r, int var)
+{
+    const unsigned char *c = resCol[r];
+    switch (r) {
+    case R_PIEDRA:                                        /* piedrita tallada de color */
+        c = stoneCols[var & 3];
+        drawBlob(floattov16(0.15), 0, floattov16(0.12), floattov16(0.3), c[0], c[1], c[2]);
+        break;
+    case R_RESINA:                                        /* gota de resina */
+        drawBlob(floattov16(0.14), 0, floattov16(0.1), floattov16(0.3), c[0], c[1], c[2]);
+        break;
+    case R_CRISTAL:                                       /* cristal alargado */
+        drawBlob(floattov16(0.1), 0, floattov16(0.12), floattov16(0.42), c[0], c[1], c[2]);
+        break;
+    case R_CONCHA:                                        /* concha: abanico chato con rayas */
+        drawPyramid(floattov16(0.2), 0, floattov16(0.12), c[0], c[1], c[2]);
+        drawBox(floattov16(0.06), floattov16(0.05), floattov16(0.2), SH(c[0], 80), SH(c[1], 70), SH(c[2], 70));
+        break;
+    case R_CORAL:                                         /* coral: dos ramitas */
+        drawBox(floattov16(0.04), floattov16(0.34), floattov16(0.04), c[0], c[1], c[2]);
+        glPushMatrix();
+        glRotateZi(ANG(35));
+        drawBox(floattov16(0.035), floattov16(0.26), floattov16(0.035), c[0], c[1] + 4, c[2]);
+        glPopMatrix(1);
+        break;
+    default:                                              /* pieza antigua: bloque con una placa dorada */
+        drawBox(floattov16(0.15), floattov16(0.2), floattov16(0.12), 17, 18, 16);
+        drawBox(floattov16(0.1), floattov16(0.24), floattov16(0.13), c[0], c[1], c[2]);
+        break;
+    }
+}
+
 static void drawItem(const Item *it, int lod)
 {
     f32 ox, oy, oz;
@@ -4700,6 +6051,14 @@ static void drawItem(const Item *it, int lod)
         int t = it->kind - ITEM_PLORT0;
         glRotateYi(it->spin & 0x7FFF);
         drawPlort(slimeCol[t][0], slimeCol[t][1], slimeCol[t][2]);
+    } else if (IS_WATER(it->kind)) {                     /* v57: chorrito de agua */
+        int savedLight = lightK;
+        lightK = 32;
+        drawBlob(floattov16(0.16), 0, floattov16(0.12), floattov16(0.3), 10, 22, 31);
+        lightK = savedLight;
+    } else if (IS_RES(it->kind)) {                       /* v56 */
+        glRotateYi(it->heading & 0x7FFF);
+        drawResShape(it->kind - ITEM_RES0, (int)(it - items));
     } else if (FOOD_IS_FRUIT(it->kind - ITEM_FOOD0)) {
         drawBayaShape(it->kind - ITEM_FOOD0);
     } else if (ITEM_IS_MEAT(it->kind)) {
@@ -4743,9 +6102,6 @@ static int padCellColor(int wx, int wz, int *r, int *g, int *b)
  * la textura solo agrega detalle (hojitas, piedritas). Se generan al empezar (sin archivos).
  * Para cambiarlas por dibujos propios: llenar groundTexPx[t] con indices 0..15 (0 = oscuro, 15 = blanco). */
 /* ------------------------------------------------------------------ */
-#define GT_GRASS 0
-#define GT_DIRT  1
-#define GT_COUNT 2
 #define GT_SIZE  32
 #define GT_NEAR  16                         /* hasta donde se ve la textura (unidades) */
 static int groundTex[GT_COUNT];
@@ -4786,6 +6142,53 @@ static void initGroundTex(void)
         gtPut(GT_DIRT, px, py, 10);
         if (big) { gtPut(GT_DIRT, px + 1, py, 10); gtPut(GT_DIRT, px, py + 1, 9); gtPut(GT_DIRT, px + 1, py + 1, 8); }
     }
+    /* madera: vetas verticales onduladas, una junta entre tablas y algun nudo */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) {
+        int w = x * 2 + ((sinLerp((y * 1024 + x * 300) & 0x7FFF) * 3) >> 12);   /* veta que ondula */
+        int v = 13 + ((w & 7) == 0 ? -4 : (w & 7) == 1 ? -2 : (hash2(x, y, 71) & 3) == 0 ? -1 : 0);
+        if (x == 0 || x == 16) v = 5;                                         /* junta entre tablas */
+        if (x == 1 || x == 17) v = 9;
+        gtPut(GT_WOOD, x, y, clampi(v + 2, 0, 15));
+    }
+    for (k = 0; k < 2; k++) {                                                 /* nudos */
+        int nx = 6 + k * 16, ny = 8 + k * 13;
+        for (y = -2; y <= 2; y++) for (x = -2; x <= 2; x++)
+            if (x * x + y * y <= 4) gtPut(GT_WOOD, nx + x, ny + y, (x * x + y * y <= 1) ? 4 : 8);
+    }
+    /* piedra: manchas suaves, puntitos y un par de grietas */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) {
+        int n = (int)(hash2(x >> 2, y >> 2, 81) & 3) + (int)(hash2(x >> 1, y >> 1, 82) & 1);
+        int v = 11 + n + ((hash2(x, y, 83) & 7) == 0 ? -3 : 0);
+        gtPut(GT_STONE, x, y, clampi(v, 0, 15));
+    }
+    for (k = 0; k < 3; k++) {
+        unsigned h = hash2(k, 2, 84);
+        int cx = h & 31, cy = (h >> 5) & 31, len = 7 + ((h >> 10) & 7), dx = ((h >> 13) & 1) ? 1 : -1;
+        for (i = 0; i < len; i++) { gtPut(GT_STONE, cx, cy + i, 3); if ((hash2(k, i, 85) & 3) == 0) cx += dx; }
+    }
+    /* v55: corteza: surcos verticales que ondulan, con placas mas claras entre ellos */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) {
+        int w = x + ((sinLerp((y * 900 + (int)(hash2(x >> 3, 0, 91) & 255) * 64) & 0x7FFF) * 2) >> 12);
+        int ph = w & 7;                                                       /* un surco cada 8 pixeles */
+        int v = ph == 0 ? 3 : ph == 1 ? 6 : ph == 7 ? 8 : 12 + (int)(hash2(x, y >> 1, 92) & 3);
+        if ((hash2(x >> 2, y >> 2, 93) & 15) == 0 && ph > 2) v -= 3;          /* algun hueco oscuro */
+        gtPut(GT_BARK, x, y, clampi(v, 0, 15));
+    }
+    /* hojas: fondo medio y montoncitos de hojas (claro arriba a la izquierda, sombra abajo) */
+    for (y = 0; y < GT_SIZE; y++) for (x = 0; x < GT_SIZE; x++) gtPut(GT_LEAF, x, y, 7 + (int)(hash2(x, y, 101) & 1));
+    for (k = 0; k < 46; k++) {
+        unsigned h = hash2(k, 3, 102);
+        int cx = h & 31, cy = (h >> 5) & 31, r2 = 3 + (int)((h >> 10) & 3);
+        for (y = -3; y <= 3; y++) for (x = -3; x <= 3; x++) {
+            int d = x * x + y * y;
+            if (d > r2) continue;
+            gtPut(GT_LEAF, cx + x, cy + y, (x + y < -1) ? 15 : (x + y > 1) ? 9 : 13);
+        }
+    }
+    for (k = 0; k < 30; k++) {                                                /* huequitos oscuros entre hojas */
+        unsigned h = hash2(k, 4, 103);
+        gtPut(GT_LEAF, h & 31, (h >> 5) & 31, 3);  gtPut(GT_LEAF, (h & 31) + 1, (h >> 5) & 31, 5);
+    }
     (void)gtGet;
     glGenTextures(GT_COUNT, groundTex);
     for (i = 0; i < GT_COUNT; i++) {
@@ -4795,6 +6198,20 @@ static void initGroundTex(void)
         glColorTableEXT(0, 0, 16, 0, 0, groundTexPal);
     }
     glBindTexture(0, 0);
+}
+
+/* v52: textura para los objetos que se dibujan despues (madera o piedra), solo si estan cerca */
+static void texBegin(int t, f32 x, f32 z)
+{
+    f32 dx = x - gpx, dz = z - gpz;
+    if (abs(dx) > I2F(GT_OBJ_NEAR) || abs(dz) > I2F(GT_OBJ_NEAR)) { boxTexOn = 0; return; }
+    glBindTexture(0, groundTex[t]);
+    boxTexOn = 1;
+}
+static void texEnd(void)
+{
+    if (boxTexOn) glBindTexture(0, 0);
+    boxTexOn = 0;  boxTexSwap = 0;
 }
 
 /* Que textura lleva una celda segun el color del suelo: pasto si es verde, tierra si no; -1 sin textura */
@@ -4837,6 +6254,7 @@ static void drawGrass(void)
             if (padCellColor(F2I(x) & ~3, F2I(z) & ~3, &k, &k, &k) >= 0) continue;   /* ni en parcelas */
             if (abs(x - HOUSE_X) < HOUSE_HX + I2F(1) && abs(z - HOUSE_Z) < HOUSE_HZ + I2F(1)) continue;   /* ni en la casa */
             if (abs(x - MKT_X) < I2F(4) && abs(z - MKT_Z) < I2F(4)) continue;                            /* ni en el mercado */
+            if (abs(x - TALLER_X) < I2F(3) && abs(z - TALLER_Z) < I2F(2)) continue;                      /* v56: ni en el taller */
             gy = terrainY(x, z);
             sc = 4096 - clampi((d2 - (GRASS_R - 3) * (GRASS_R - 3)) * 4096 / (GRASS_R * GRASS_R - (GRASS_R - 3) * (GRASS_R - 3)), 0, 4096);
             if (sc < 400) continue;
@@ -4889,7 +6307,7 @@ static void drawTerrain(void)
                 f32 dz = I2F((j - GRID_OFF) * CELL) - gpz;
                 int d2 = (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
                 int k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
-                unsigned c = latC[j * GRID_N + i];
+                unsigned c = (!caveIn && caveCode(i, j) == CV_ROOM) ? caveTopC[j - CB_J0][i - CB_I0] : latC[j * GRID_N + i];   /* v57 */
                 int r = c & 31, g = (c >> 5) & 31, bl = (c >> 10) & 31;
                 if (lightK < 32) {
                     r  = (r  * lightK) >> 5;
@@ -4910,6 +6328,7 @@ static void drawTerrain(void)
             int i = i0 + a, j = j0 + b;
             f32 wx, wz, base, d00, d10, d01, d11;
             unsigned short c00, c10, c01, c11;
+            int tall;
 
             if (i < 0 || j < 0 || i >= GRID_N - 1 || j >= GRID_N - 1) continue;
 
@@ -4918,15 +6337,22 @@ static void drawTerrain(void)
             if (culled(wx + I2F(2), wz + I2F(2), 3)) continue;
 
             /* alturas relativas al promedio de la celda, para no pasar del limite de +-8 */
-            d00 = latH[j * GRID_N + i];
-            d10 = latH[j * GRID_N + i + 1];
-            d01 = latH[(j + 1) * GRID_N + i];
-            d11 = latH[(j + 1) * GRID_N + i + 1];
+            d00 = latHv(i, j);                           /* v57: afuera, la sala de la cueva lleva su montana encima */
+            d10 = latHv(i + 1, j);
+            d01 = latHv(i, j + 1);
+            d11 = latHv(i + 1, j + 1);
+            {                                            /* v54: bajo el agua del todo: no se dibuja (el agua lo tapa) */
+                const f32 wl = WATER_Y - floattof32(0.1);
+                if (d00 < wl && d10 < wl && d01 < wl && d11 < wl) continue;
+            }
             base = (d00 + d10 + d01 + d11) >> 2;
-            d00 = clampi(d00 - base, -I2F(7), I2F(7));
-            d10 = clampi(d10 - base, -I2F(7), I2F(7));
-            d01 = clampi(d01 - base, -I2F(7), I2F(7));
-            d11 = clampi(d11 - base, -I2F(7), I2F(7));
+            d00 -= base;  d10 -= base;  d01 -= base;  d11 -= base;
+            tall = abs(d00) > I2F(7) || abs(d10) > I2F(7) || abs(d01) > I2F(7) || abs(d11) > I2F(7);
+            if (tall) { d00 >>= 2;  d10 >>= 2;  d01 >>= 2;  d11 >>= 2; }   /* v57: celda muy empinada (paredes de la cueva): se dibuja con escala 4 en y */
+            d00 = clampi(d00, -I2F(7), I2F(7));
+            d10 = clampi(d10, -I2F(7), I2F(7));
+            d01 = clampi(d01, -I2F(7), I2F(7));
+            d11 = clampi(d11, -I2F(7), I2F(7));
             c00 = winC[b * 17 + a];
             c10 = winC[b * 17 + a + 1];
             c01 = winC[(b + 1) * 17 + a];
@@ -4952,9 +6378,12 @@ static void drawTerrain(void)
                 /* solo cerca: la DS no tiene mipmaps y a lo lejos la textura "chispea" */
                 f32 tdx = wx + I2F(2) - gpx, tdz = wz + I2F(2) - gpz;
                 int td2 = (mulf32(tdx, tdx) + mulf32(tdz, tdz)) >> 12;
-                int tt = (td2 > GT_NEAR * GT_NEAR) ? -1 : isPad ? GT_DIRT : groundTexFor(latC[j * GRID_N + i]);   /* parcelas: tierra */
+                int cc = caveCode(i, j);
+                int tt = (td2 > GT_NEAR * GT_NEAR) ? -1 : isPad ? GT_DIRT :
+                         (cc == CV_MOUTH || (cc == CV_ROOM && caveIn)) ? GT_STONE : groundTexFor(latC[j * GRID_N + i]);   /* parcelas: tierra; v57: cueva: piedra */
                 if (tt != curTex) { glBindTexture(0, tt < 0 ? 0 : groundTex[tt]); curTex = tt; }
             }
+            if (tall) { glPushMatrix();  glScalef32(I2F(1), I2F(4), I2F(1)); }
             glBegin(GL_TRIANGLES);
             /* la textura se repite cada 2 unidades: 64 pixeles por celda de 4 */
             glColor(c00); glTexCoord2t16(0, 0);                                 glVertex3v16(0, (v16)d00, 0);
@@ -4965,9 +6394,64 @@ static void drawTerrain(void)
             glColor(c01); glTexCoord2t16(0, inttot16(64));                      glVertex3v16(0, (v16)d01, floattov16(4.0) - 1);
             glColor(c10); glTexCoord2t16(inttot16(64), 0);                      glVertex3v16(floattov16(4.0) - 1, (v16)d10, 0);
             glEnd();
+            if (tall) glPopMatrix(1);
         }
     }
     glBindTexture(0, 0);                                 /* lo demas va sin textura */
+    glPopMatrix(1);
+}
+
+/* v54: el agua (lago, rio y mar). Un cuadro por celda a la altura WATER_Y, con color por esquina:
+ * el mar mas oscuro donde es hondo, y un brillo que se mueve como olas. Fuera del mundo (oeste) es mar. */
+static int waterDrawn = 0;                  /* (pruebas) cuantos cuadros de agua */
+static void drawWater(void)
+{
+    int ci = (gpx >> 14) + GRID_OFF, cj = (gpz >> 14) + GRID_OFF;
+    int i0 = ci - 8, j0 = cj - 8, a, b;
+    f32 ox = 0, oz = 0;
+    static unsigned short wc[17 * 17];
+    static u8 wt[17 * 17];
+
+    waterDrawn = 0;
+    for (b = 0; b <= 16; b++)
+        for (a = 0; a <= 16; a++) {
+            int i = i0 + a, j = j0 + b, typ, r, g, bl, k, dep, wav;
+            f32 dx = I2F((i - GRID_OFF) * CELL) - gpx, dz = I2F((j - GRID_OFF) * CELL) - gpz;
+            int d2 = (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
+            if (i < 0 || j < 0 || i >= GRID_N || j >= GRID_N) { typ = (i < 0 && j >= 0 && j < GRID_N) ? W_SEA : W_NONE;  dep = 32; }
+            else {
+                typ = waterG[j * GRID_N + i];
+                dep = clampi((WATER_Y - latH[j * GRID_N + i]) * 32 / I2F(3), 0, 32);
+            }
+            wt[b * 17 + a] = (u8)typ;
+            wav = sinLerp((tick * 90 + i * 1500 + j * 2300) & 0x7FFF) >> 11;      /* -2..2: las olas */
+            if (typ == W_SEA) { r = 9 - (dep * 6 >> 5);  g = 19 - (dep * 10 >> 5);  bl = 27 - (dep * 7 >> 5); }
+            else              { r = 9;  g = 20;  bl = 27; }
+            r += wav >> 1;  g += wav;  bl += wav;
+            if (lightK < 32) { r = (r * lightK) >> 5;  g = (g * lightK) >> 5;  bl = (bl * lightK) >> 5; }
+            k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
+            r += ((skyR - r) * k) >> 5;  g += ((skyG - g) * k) >> 5;  bl += ((skyB - bl) * k) >> 5;
+            wc[b * 17 + a] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(bl, 0, 31));
+        }
+
+    glPushMatrix();
+    glTranslatef32(0, WATER_Y, 0);
+    for (b = 0; b < 16; b++)
+        for (a = 0; a < 16; a++) {
+            int k = b * 17 + a;
+            f32 wx = I2F((i0 + a - GRID_OFF) * CELL), wz = I2F((j0 + b - GRID_OFF) * CELL);
+            if (!(wt[k] | wt[k + 1] | wt[k + 17] | wt[k + 18])) continue;
+            if (culled(wx + I2F(2), wz + I2F(2), 3)) continue;
+            glTranslatef32(wx - ox, 0, wz - oz);
+            ox = wx;  oz = wz;
+            glBegin(GL_QUADS);
+            glColor(wc[k]);      glVertex3v16(0, 0, 0);
+            glColor(wc[k + 1]);  glVertex3v16(floattov16(4.0) - 1, 0, 0);
+            glColor(wc[k + 18]); glVertex3v16(floattov16(4.0) - 1, 0, floattov16(4.0) - 1);
+            glColor(wc[k + 17]); glVertex3v16(0, 0, floattov16(4.0) - 1);
+            glEnd();
+            waterDrawn++;
+        }
     glPopMatrix(1);
 }
 
@@ -5041,6 +6525,24 @@ static void drawMarket(void)
     glPopMatrix(1);
 }
 
+static void drawMeshUV(const v16 (*V)[3], const u8 (*Q)[4], const u8 (*QC)[3], const t16 (*QUV)[4][2], int q0, int q1,
+                       const u8 (*T)[3], const u8 (*TC)[3], const t16 (*TUV)[3][2], int t0, int t1)
+{
+    int f, k;
+    glBegin(GL_QUADS);
+    for (f = q0; f < q1; f++) {
+        setColor(QC[f][0], QC[f][1], QC[f][2]);
+        for (k = 0; k < 4; k++) { glTexCoord2t16(QUV[f - q0][k][0], QUV[f - q0][k][1]); glVertex3v16(V[Q[f][k]][0], V[Q[f][k]][1], V[Q[f][k]][2]); }
+    }
+    glEnd();
+    glBegin(GL_TRIANGLES);
+    for (f = t0; f < t1; f++) {
+        setColor(TC[f][0], TC[f][1], TC[f][2]);
+        for (k = 0; k < 3; k++) { glTexCoord2t16(TUV[f - t0][k][0], TUV[f - t0][k][1]); glVertex3v16(V[T[f][k]][0], V[T[f][k]][1], V[T[f][k]][2]); }
+    }
+    glEnd();
+}
+
 static void drawHouse(void)
 {
     static const u8 glow[3] = { 31, 28, 10 };            /* las ventanas de noche */
@@ -5048,15 +6550,17 @@ static void drawHouse(void)
     fogFor(HOUSE_X, HOUSE_Z);
     glPushMatrix();
     glTranslatef32(HOUSE_X, terrainY(HOUSE_X, HOUSE_Z), HOUSE_Z);
-    if (skyT < 22) {                                      /* de noche las ventanas brillan (sin la sombra de la noche) */
+    drawMesh(casa_V, casa_Q, casa_QC, CASA_QTX, casa_T, casa_TC, CASA_TTX, CASA_NQ, CASA_NT, NULL);
+    texBegin(GT_WOOD, HOUSE_X, HOUSE_Z);                 /* v55: puerta de madera (de lejos, color liso) */
+    drawMeshUV(casa_V, casa_Q, casa_QC, casa_QUV, CASA_QTX, CASA_QHI, casa_T, casa_TC, casa_TUV, CASA_TTX, CASA_THI);
+    texEnd();
+    {
         int savedLight = lightK;
-        drawMesh(casa_V, casa_Q, casa_QC, CASA_QHI, casa_T, casa_TC, CASA_THI, CASA_NQ, CASA_NT, NULL);
-        lightK = 32;
+        if (skyT < 22) lightK = 32;                       /* de noche las ventanas brillan (sin la sombra de la noche) */
         drawMesh(casa_V, casa_Q + CASA_QHI, casa_QC + CASA_QHI, CASA_NQ - CASA_QHI,
-                 casa_T + CASA_THI, casa_TC + CASA_THI, CASA_NT - CASA_THI, 0, 0, glow);
+                 casa_T + CASA_THI, casa_TC + CASA_THI, CASA_NT - CASA_THI, 0, 0, skyT < 22 ? glow : NULL);
         lightK = savedLight;
-    } else
-        DRAW_MESH(casa, CASA, NULL);
+    }
     glPopMatrix(1);
 }
 
@@ -5073,14 +6577,19 @@ static void drawCanadaGate(void)
     for (k = -1; k <= 1; k += 2) {                                        /* postes a los lados */
         glPushMatrix();
         glTranslatef32(0, 0, k * I2F((CAN_GZ1 - CAN_GZ0) / 2));
-        drawBox(floattov16(0.3), floattov16(3.0), floattov16(0.3), 12, 8, 4);
+        texBegin(GT_WOOD, gx, gz);
+        drawBox(floattov16(0.3), floattov16(3.0), floattov16(0.3), 18, 12, 6);
+        texEnd();
         glPopMatrix(1);
     }
     glPushMatrix();                                                       /* travesano de arriba */
     glTranslatef32(0, floattof32(2.8), 0);
-    drawBox(floattov16(0.25), floattov16(0.3), floattov16(4.3), 26, 9, 7);
+    texBegin(GT_WOOD, gx, gz);  boxTexSwap = 1;
+    drawBox(floattov16(0.25), floattov16(0.3), floattov16(4.3), 26, 12, 8);
+    texEnd();
     glPopMatrix(1);
     if (!open) {                                                          /* tablas del porton */
+        texBegin(GT_WOOD, gx, gz);  boxTexSwap = 1;
         for (k = 0; k < 3; k++) {
             glPushMatrix();
             glTranslatef32(0, floattof32(0.35 + 0.75 * k), 0);
@@ -5092,6 +6601,7 @@ static void drawCanadaGate(void)
         glRotateXi(ANG(22));
         drawBox(floattov16(0.1), floattov16(0.25), floattov16(3.6), 14, 9, 4);
         glPopMatrix(1);
+        texEnd();
     }
     glPopMatrix(1);
 
@@ -5099,42 +6609,101 @@ static void drawCanadaGate(void)
     fogFor(CAN_SIGN_X, CAN_SIGN_Z);                                       /* el letrero */
     glPushMatrix();
     glTranslatef32(CAN_SIGN_X, terrainY(CAN_SIGN_X, CAN_SIGN_Z), CAN_SIGN_Z);
-    drawBox(floattov16(0.1), floattov16(1.3), floattov16(0.1), 12, 8, 4);
+    texBegin(GT_WOOD, CAN_SIGN_X, CAN_SIGN_Z);
+    drawBox(floattov16(0.1), floattov16(1.3), floattov16(0.1), 16, 11, 6);
     glTranslatef32(0, floattof32(1.2), 0);
-    drawBox(floattov16(0.08), floattov16(0.7), floattov16(0.75), 26, 21, 12);
+    boxTexSwap = 1;
+    drawBox(floattov16(0.08), floattov16(0.7), floattov16(0.75), 28, 22, 13);
+    texEnd();
     glTranslatef32(-floattof32(0.1), floattof32(0.2), 0);
     drawBox(floattov16(0.02), floattov16(0.3), floattov16(0.5), 8, 26, 10); /* una franja verde: "se vende" */
     glPopMatrix(1);
 }
 
+/* v52: entrada del rancho mas vistosa: bases de piedra, postes de madera con remate,
+ * dos travesanos con diagonales, letrero colgando, un slime de adorno arriba y matas con flores. */
 static void drawGate(void)
 {
     f32 gz = I2F(RANCH_Z0 - 1);
-    if (culled(0, gz, 9)) return;
+    int k, near;
+    if (culled(0, gz, 10)) return;
+    near = abs(gpz - gz) < I2F(20) && abs(gpx) < I2F(24);              /* los adornos chicos solo de cerca */
     fogFor(0, gz);
 
     glPushMatrix();
     glTranslatef32(0, terrainY(0, gz), gz);
 
-    glPushMatrix();
-    glTranslatef32(I2F(-GATE_HALF) - floattof32(0.3), 0, 0);
-    drawBox(floattov16(0.45), floattov16(4.4), floattov16(0.45), 14, 9, 4);
+    for (k = -1; k <= 1; k += 2) {
+        f32 px = k * (I2F(GATE_HALF) + floattof32(0.3));
+        glPushMatrix();
+        glTranslatef32(px, 0, 0);
+        texBegin(GT_STONE, px, gz);                                     /* base de piedra */
+        drawBox(floattov16(0.85), floattov16(1.1), floattov16(0.85), 20, 20, 19);
+        glTranslatef32(0, floattof32(1.1), 0);
+        if (near) drawBox(floattov16(0.95), floattov16(0.18), floattov16(0.95), 24, 24, 22);
+        texEnd();
+        glTranslatef32(0, floattof32(0.18), 0);
+        texBegin(GT_WOOD, px, gz);                                      /* poste */
+        drawBox(floattov16(0.42), floattov16(4.2), floattov16(0.42), 20, 13, 7);
+        texEnd();
+        glTranslatef32(0, floattof32(4.2), 0);
+        drawPyramid(floattov16(0.55), 0, floattov16(0.6), 8, 22, 12);   /* remate verde */
+        glPopMatrix(1);
+        if (!near) continue;
+
+        glPushMatrix();                                                 /* matas con flores junto a la base */
+        glTranslatef32(px + k * floattof32(1.5), 0, -floattof32(0.6));
+        drawBox(floattov16(0.6), floattov16(0.55), floattov16(0.45), 7, 18, 6);
+        glTranslatef32(0, floattof32(0.55), 0);
+        drawBox(floattov16(0.12), floattov16(0.12), floattov16(0.12), k > 0 ? 31 : 30, k > 0 ? 16 : 26, k > 0 ? 24 : 8);
+        glTranslatef32(floattof32(0.35), 0, floattof32(0.2));
+        drawBox(floattov16(0.1), floattov16(0.1), floattov16(0.1), 28, 28, 30);
+        glPopMatrix(1);
+    }
+
+    texBegin(GT_WOOD, 0, gz);
+    boxTexSwap = 1;                                                     /* tablas acostadas: veta a lo largo */
+    glPushMatrix();                                                     /* travesano de arriba */
+    glTranslatef32(0, floattof32(4.85), 0);
+    drawBox(floattov16(8.2), floattov16(0.55), floattov16(0.32), 22, 14, 7);
+    glPopMatrix(1);
+    glPushMatrix();                                                     /* travesano de abajo */
+    glTranslatef32(0, floattof32(4.05), 0);
+    drawBox(floattov16(7.4), floattov16(0.28), floattov16(0.22), 18, 11, 6);
+    glPopMatrix(1);
+    for (k = -1; k <= 1; k += 2) {                                      /* diagonales en las esquinas */
+        glPushMatrix();
+        glTranslatef32(k * floattof32(6.4), floattof32(3.55), 0);
+        glRotateZi((k > 0 ? -ANG(40) : ANG(40)) & 0x7FFF);
+        drawBox(floattov16(0.95), floattov16(0.2), floattov16(0.16), 18, 11, 6);
+        glPopMatrix(1);
+    }
+    texEnd();
+
+    glPushMatrix();                                                     /* letrero colgando */
+    glTranslatef32(0, floattof32(2.65), 0);
+    for (k = -1; k <= 1 && near; k += 2) {                              /* cadenitas */
+        glPushMatrix();
+        glTranslatef32(k * floattof32(1.3), floattof32(1.1), 0);
+        drawBox(floattov16(0.04), floattov16(0.32), floattov16(0.04), 10, 10, 11);
+        glPopMatrix(1);
+    }
+    texBegin(GT_WOOD, 0, gz);
+    boxTexSwap = 1;
+    drawBox(floattov16(1.8), floattov16(1.1), floattov16(0.12), 28, 21, 11);
+    texEnd();
+    glTranslatef32(0, floattof32(0.3), -floattof32(0.13));
+    drawBox(floattov16(1.45), floattov16(0.5), floattov16(0.02), 8, 24, 12);    /* franja verde */
     glPopMatrix(1);
 
-    glPushMatrix();
-    glTranslatef32(I2F(GATE_HALF) + floattof32(0.3), 0, 0);
-    drawBox(floattov16(0.45), floattov16(4.4), floattov16(0.45), 14, 9, 4);
+    if (near) {
+    glPushMatrix();                                                     /* un slime de adorno arriba del todo */
+    glTranslatef32(0, floattof32(5.4), 0);
+    glScalef32(floattof32(1.2), floattof32(1.2), floattof32(1.2));
+    glRotateYi(ANG(180));
+    drawSlimeModel(0, tick * 300);
     glPopMatrix(1);
-
-    glPushMatrix();
-    glTranslatef32(0, floattof32(4.0), 0);
-    drawBox(floattov16(7.7), floattov16(0.5), floattov16(0.3), 18, 12, 6);
-    glPopMatrix(1);
-
-    glPushMatrix();                                  /* letrero en el centro */
-    glTranslatef32(0, floattof32(3.1), 0);
-    drawBox(floattov16(1.6), floattov16(0.8), floattov16(0.15), 28, 24, 10);
-    glPopMatrix(1);
+    }
 
     glPopMatrix(1);
 }
@@ -5200,6 +6769,247 @@ static void drawBarrierPost(int x, int z, int tall)
     glPopMatrix(1);
 }
 
+/* v53: anillo de 8 lados en la cara de enfrente (z fija), de radio r0 (adentro) a r1 (afuera); r0 = 0 es un disco */
+static void drawOctRing(v16 x, v16 y, v16 z, v16 r0, v16 r1, int r, int g, int b)
+{
+    static const short oc[9] = { 4096, 2896, 0, -2896, -4096, -2896, 0, 2896, 4096 };   /* coseno cada 45 grados */
+    int k;
+    glBegin(GL_QUADS);
+    setColor(r, g, b);
+    for (k = 0; k < 8; k++) {
+        int c0 = oc[k], s0 = oc[(k + 6) & 7], c1 = oc[k + 1], s1 = oc[(k + 7) & 7];
+        glVertex3v16(x + ((r0 * c0) >> 12), y + ((r0 * s0) >> 12), z);
+        glVertex3v16(x + ((r1 * c0) >> 12), y + ((r1 * s0) >> 12), z);
+        glVertex3v16(x + ((r1 * c1) >> 12), y + ((r1 * s1) >> 12), z);
+        glVertex3v16(x + ((r0 * c1) >> 12), y + ((r0 * s1) >> 12), z);
+    }
+    glEnd();
+}
+
+/* Una boquilla como la del mercado: borde oscuro, anillo verde y el hueco */
+static void drawNozzle(v16 x, v16 y, v16 z)
+{
+    const v16 w = floattov16(0.38);                           /* el borde oscuro: un solo cuadro (ahorra poligonos) */
+    glBegin(GL_QUADS);
+    setColor(5, 4, 3);
+    glVertex3v16(x - w, y - w, z);  glVertex3v16(x + w, y - w, z);
+    glVertex3v16(x + w, y + w, z);  glVertex3v16(x - w, y + w, z);
+    glEnd();
+    drawOctRing(x, y, z - floattov16(0.02), floattov16(0.20), floattov16(0.32), 8, 22, 11);
+}
+
+/* Pantallita encima de la boquilla con lo que guarda: el icono de su color y una barrita de cuanto lleva */
+#define WIN_Y0  floattof32(1.50)
+#define WIN_Z   (-floattov16(0.12))
+static void drawMachWindow(v16 x, int kind, int amt, int max)
+{
+    const v16 z = WIN_Z, w = floattov16(0.24), y0 = (v16)WIN_Y0, y1 = (v16)(WIN_Y0 + floattof32(0.36));
+    glBegin(GL_QUADS);
+    setColor(5, 4, 3);                                        /* el marco (un poco mas grande, detras) */
+    glVertex3v16(x - w - floattov16(0.04), y0 - floattov16(0.04), z + floattov16(0.01));  glVertex3v16(x + w + floattov16(0.04), y0 - floattov16(0.04), z + floattov16(0.01));
+    glVertex3v16(x + w + floattov16(0.04), y1 + floattov16(0.04), z + floattov16(0.01));  glVertex3v16(x - w - floattov16(0.04), y1 + floattov16(0.04), z + floattov16(0.01));
+    setColor(3, 6, 8);                                        /* el vidrio */
+    glVertex3v16(x - w, y0, z);  glVertex3v16(x + w, y0, z);
+    glVertex3v16(x + w, y1, z);  glVertex3v16(x - w, y1, z);
+    if (amt > 0) {                                            /* la barrita */
+        v16 bx = x - w + floattov16(0.03) + (v16)(((w * 2 - floattov16(0.06)) * amt) / max);
+        setColor(10, 28, 12);
+        glVertex3v16(x - w + floattov16(0.03), y0 + floattov16(0.03), z - floattov16(0.01));  glVertex3v16(bx, y0 + floattov16(0.03), z - floattov16(0.01));
+        glVertex3v16(bx, y0 + floattov16(0.08), z - floattov16(0.01));                       glVertex3v16(x - w + floattov16(0.03), y0 + floattov16(0.08), z - floattov16(0.01));
+    }
+    glEnd();
+    if (amt > 0) {                                            /* el icono: un cubito del color de lo guardado */
+        const unsigned char *c;
+        int r, g, b;
+        if (IS_PLORT(kind)) { r = slimeCol[kind - ITEM_PLORT0][0];  g = slimeCol[kind - ITEM_PLORT0][1];  b = slimeCol[kind - ITEM_PLORT0][2]; }
+        else { c = foodCol[kind - ITEM_FOOD0];  r = c[0];  g = c[1];  b = c[2]; }
+        glBegin(GL_QUADS);                                    /* un cuadrito, para no gastar */
+        setColor(r, g, b);
+        glVertex3v16(x - floattov16(0.09), (v16)(WIN_Y0 + floattof32(0.12)), z - floattov16(0.02));  glVertex3v16(x + floattov16(0.09), (v16)(WIN_Y0 + floattof32(0.12)), z - floattov16(0.02));
+        glVertex3v16(x + floattov16(0.09), (v16)(WIN_Y0 + floattof32(0.31)), z - floattov16(0.02));  glVertex3v16(x - floattov16(0.09), (v16)(WIN_Y0 + floattof32(0.31)), z - floattov16(0.02));
+        glEnd();
+    }
+}
+
+/* La maquina mas cercana (si esta a menos de MACH_FULL) se dibuja con el modelo de Emi; las demas, simples.
+ * Esa se dibuja al final (despues de los slimes): planDetail le aparta sus poligonos solo si caben
+ * con todos los slimes y objetos al minimo; si no, va simple (machFullOk = 0). */
+static int machFullId = -1, machFullOk = 0, machDeferNow = 0;
+static void drawMachine(int p, int m);
+#define POD_LOW_P   16                                     /* una boquilla simple: cajas, boquilla y pantallita */
+#define POD_FULL_P  (BOQ_POLYS + 4)
+static int machPods(int id) { return (id & 1) ? 2 : 1; }
+static void machPickFull(void)
+{
+    int p, m;
+    f32 bd = I2F(MACH_FULL * MACH_FULL);
+    machFullId = -1;
+    for (p = 0; p < NUM_PLOTS; p++)
+        for (m = 0; m < 2; m++) {
+            f32 dx, dz, d2;
+            if (!hasMach(p, m)) continue;
+            dx = machX(p, m) - gpx;  dz = machZ(p) - gpz;
+            d2 = mulf32(dx, dx) + mulf32(dz, dz);
+            if (d2 < bd) { bd = d2; machFullId = p * 2 + m; }
+        }
+    {                                                     /* v56: la boquilla del taller tambien */
+        f32 dx = TPOD_X - gpx, dz = TPOD_Z - gpz;
+        if (mulf32(dx, dx) + mulf32(dz, dz) < bd) machFullId = TALLER_MID;
+    }
+    if (machFullId == TALLER_MID) { if (culled(TPOD_X, TPOD_Z, 2)) machFullId = -1; }
+    else if (machFullId >= 0 && culled(machX(machFullId >> 1, machFullId & 1), machZ(machFullId >> 1), 2)) machFullId = -1;
+    machFullOk = 0;
+}
+
+static void drawPod(v16 x, int lod, int fl);
+/* La maquina apartada, despues de los slimes */
+static void drawMachineFull(void)
+{
+    int p;
+    f32 cx, cz;
+    if (machFullId < 0) return;
+    if (machFullId == TALLER_MID) {                       /* v56: la boquilla del taller */
+        fogFor(TPOD_X, TPOD_Z);
+        glPushMatrix();
+        glTranslatef32(TPOD_X, terrainY(TALLER_X, TALLER_Z) + floattof32(0.18), TPOD_Z);
+        drawPod(0, machFullOk ? 0 : 1, tallerFlash > 0);
+        glPopMatrix(1);
+        return;
+    }
+    p = machFullId >> 1;
+    cx = I2F(plotCX[p]);  cz = I2F(plotCZ[p]);
+    fogFor(machX(p, machFullId & 1), machZ(p));
+    glPushMatrix();
+    glTranslatef32(0, terrainY(cx, cz), 0);
+    machDeferNow = 1;
+    drawMachine(p, machFullId & 1);
+    machDeferNow = 0;
+    glPopMatrix(1);
+}
+
+/* Una boquilla en (x, 0, 0): lod 0 = el modelo de Emi, 1 = simple, 2 = de lejos */
+static void drawPod(v16 x, int lod, int fl)
+{
+    static const u8 hiOn[3] = { 18, 31, 16 };             /* el verde brilla al apretar el boton */
+    glPushMatrix();
+    glTranslatef32(x, 0, 0);
+    if (lod == 0) DRAW_MESH(boq, BOQ, fl ? hiOn : NULL);
+    else {
+        drawBox(floattov16(0.50), floattov16(0.55), floattov16(0.48), 3, 6, 17);           /* la base azul */
+        glPushMatrix();
+        glTranslatef32(0, floattof32(0.55), 0);
+        drawBox(floattov16(0.46), floattov16(0.85), floattov16(0.42), 22, 20, 15);        /* el cuerpo claro */
+        glPopMatrix(1);
+        if (lod == 1) {                                                                   /* la boquilla: dos cuadros */
+            const v16 y = floattov16(1.15), z = -floattov16(0.44), a = floattov16(0.34), c = floattov16(0.2);
+            glBegin(GL_QUADS);
+            setColor(8, 22, 11);
+            glVertex3v16(-a, y - a, z);  glVertex3v16(a, y - a, z);  glVertex3v16(a, y + a, z);  glVertex3v16(-a, y + a, z);
+            setColor(5, 4, 3);
+            glVertex3v16(-c, y - c, z - floattov16(0.02));  glVertex3v16(c, y - c, z - floattov16(0.02));
+            glVertex3v16(c, y + c, z - floattov16(0.02));   glVertex3v16(-c, y + c, z - floattov16(0.02));
+            glEnd();
+        }
+    }
+    glPopMatrix(1);
+}
+
+/* Alimentador (m = 0) o recolector (m = 1) del corral p, con la boquilla de Emi (el recolector lleva dos) */
+static void drawMachine(int p, int m)
+{
+    f32 mx = machX(p, m), mz = machZ(p), dx = mx - gpx, dz = mz - gpz;
+    int lod, fl = machFlash[p][m] > 0, k;
+    if (machFullId == p * 2 + m && !machDeferNow) return;  /* esta se dibuja despues de los slimes (drawMachineFull) */
+    lod = machDeferNow ? (machFullOk ? 0 : 1) : ((mulf32(dx, dx) + mulf32(dz, dz)) > I2F(MACH_LOD * MACH_LOD) ? 2 : 1);
+    glPushMatrix();
+    glTranslatef32(mx, 0, mz);
+    if (lod == 2) {                                       /* de lejos: una sola caja */
+        drawBox(m ? COL_HX - floattov16(0.1) : FEED_HX - floattov16(0.1), floattov16(1.4), MACH_HZ - floattov16(0.08), 18, 16, 12);
+        glPopMatrix(1);
+        return;
+    }
+    if (m == 0) {
+        drawPod(0, lod, fl);
+        if (lod < 2) drawMachWindow(0, ITEM_FOOD0 + feedKind[p], feedAmt[p], FEED_MAX);
+    } else {
+        for (k = 0; k < 2; k++) {
+            v16 nx = (v16)(k ? -NOZ_DX : NOZ_DX);
+            drawPod(nx, lod, fl);
+            if (lod < 2) drawMachWindow(nx, ITEM_PLORT0 + colKind[p][k], colAmt[p][k], COL_MAX);
+        }
+    }
+    glPopMatrix(1);
+}
+
+/* v57: el taller: una consola de alta tecnologia (base azul, cuerpo claro, pantalla con brillo verde
+ * como el mercado) y la boquilla de Emi como deposito de recursos */
+static void tallerQuad(v16 x0, v16 y0, v16 x1, v16 y1, v16 z, int r, int g, int b)
+{
+    glBegin(GL_QUADS);
+    setColor(r, g, b);
+    glVertex3v16(x0, y0, z);  glVertex3v16(x1, y0, z);  glVertex3v16(x1, y1, z);  glVertex3v16(x0, y1, z);
+    glEnd();
+}
+static void drawTaller(void)
+{
+    f32 dx = TALLER_X - gpx, dz = TALLER_Z - gpz;
+    int far_ = (mulf32(dx, dx) + mulf32(dz, dz)) > I2F(22 * 22), savedLight = lightK;
+    int pulse = 20 + ((sinLerp(tick * 300) + 4096) * 11 >> 13);   /* el verde late despacio */
+    if (culled(TALLER_X, TALLER_Z, 4)) return;
+    fogFor(TALLER_X, TALLER_Z);
+    glPushMatrix();
+    glTranslatef32(TALLER_X, terrainY(TALLER_X, TALLER_Z), TALLER_Z);
+    drawBox(floattov16(2.05), floattov16(0.18), floattov16(0.8), 3, 6, 17);                    /* base azul */
+    glPushMatrix();  glTranslatef32(-floattof32(0.7), floattof32(0.18), floattof32(0.05));        /* la consola */
+    drawBox(floattov16(1.1), floattov16(0.85), floattov16(0.45), 22, 20, 15);
+    glTranslatef32(0, floattof32(0.85), -floattof32(0.05));                                     /* tablero inclinado */
+    glRotateXi(ANG(20));
+    drawBox(floattov16(1.15), floattov16(0.1), floattov16(0.42), 5, 9, 15);
+    if (!far_) {
+        lightK = 32;
+        glBegin(GL_QUADS);                                                                     /* botones que brillan */
+        setColor(8, pulse, 11);
+        glVertex3v16(-floattov16(0.9), floattov16(0.11), -floattov16(0.25));  glVertex3v16(-floattov16(0.5), floattov16(0.11), -floattov16(0.25));
+        glVertex3v16(-floattov16(0.5), floattov16(0.11), floattov16(0.05));   glVertex3v16(-floattov16(0.9), floattov16(0.11), floattov16(0.05));
+        setColor(31, 24, 6);
+        glVertex3v16(floattov16(0.3), floattov16(0.11), -floattov16(0.2));   glVertex3v16(floattov16(0.5), floattov16(0.11), -floattov16(0.2));
+        glVertex3v16(floattov16(0.5), floattov16(0.11), 0);                  glVertex3v16(floattov16(0.3), floattov16(0.11), 0);
+        glEnd();
+        lightK = savedLight;
+    }
+    glPopMatrix(1);
+    glPushMatrix();  glTranslatef32(-floattof32(0.7), floattof32(0.18), floattof32(0.6));        /* la torre de atras con la pantalla */
+    drawBox(floattov16(1.25), floattov16(2.5), floattov16(0.14), 21, 19, 14);
+    drawBox(floattov16(0.06), floattov16(3.1), floattov16(0.06), 12, 12, 13);                  /* antena */
+    if (!far_) {
+        v16 zf = -floattov16(0.15);
+        tallerQuad(-floattov16(1.05), floattov16(1.25), floattov16(1.05), floattov16(2.35), zf, 6, 12, 20);   /* marco azul */
+        lightK = 32;
+        tallerQuad(-floattov16(0.95), floattov16(1.35), floattov16(0.95), floattov16(2.25), zf - 8, 2, 5, 7);   /* pantalla */
+        drawOctRing(-floattov16(0.45), floattov16(1.8), zf - 16, floattov16(0.14), floattov16(0.3), 8, pulse, 11);   /* engrane verde */
+        tallerQuad(floattov16(0.0), floattov16(1.95), floattov16(0.75), floattov16(2.05), zf - 16, 8, 26, 29);   /* barras */
+        tallerQuad(floattov16(0.0), floattov16(1.75), floattov16(0.55), floattov16(1.85), zf - 16, 8, 26, 29);
+        tallerQuad(floattov16(0.0), floattov16(1.55), floattov16(0.65), floattov16(1.65), zf - 16, 8, 26, 29);
+        glPushMatrix();  glTranslatef32(0, floattof32(3.1), 0);                                  /* luz de la antena */
+        drawBlob(floattov16(0.1), 0, floattov16(0.08), floattov16(0.2), 10, pulse, 12);
+        glPopMatrix(1);
+        lightK = savedLight;
+    }
+    glPopMatrix(1);
+    if (machFullId != TALLER_MID) {                                                               /* la boquilla (de cerca va despues) */
+        glTranslatef32(TPOD_X - TALLER_X, floattof32(0.18), 0);
+        drawPod(0, far_ ? 2 : 1, tallerFlash > 0);
+    }
+    glPopMatrix(1);
+}
+
+static void drawMachines(int p)
+{
+    int m;
+    for (m = 0; m < 2; m++)
+        if (hasMach(p, m)) drawMachine(p, m);
+}
+
 /* Corral: pilares en las esquinas y paredes de energia (translucidas) */
 static void drawCorral(int i)
 {
@@ -5214,24 +7024,13 @@ static void drawCorral(int i)
     drawBarrierPost(cx - h, cz + h, tall);
     drawBarrierPost(cx + h, cz + h, tall);
 
-    if (plotUp[i] & UP_COLLECTOR) {                      /* tanque del recolector */
-        glPushMatrix();
-        glTranslatef32(I2F(cx - h + 1), 0, I2F(cz - h + 1));
-        drawBox(floattov16(0.45), floattov16(0.9), floattov16(0.45), 10, 22, 26);
-        glPopMatrix(1);
-    }
+    drawMachines(i);                                     /* v53: alimentador y recolector */
     if (plotUp[i] & UP_NIGHT) {                          /* farol de luz lunar */
         glPushMatrix();
         glTranslatef32(I2F(cx + h - 1), 0, I2F(cz + h - 1));
         drawBox(floattov16(0.08), floattov16(1.6), floattov16(0.08), 12, 12, 16);
         glTranslatef32(0, floattof32(1.6), 0);
         drawBox(floattov16(0.26), floattov16(0.26), floattov16(0.26), 27, 28, 31);
-        glPopMatrix(1);
-    }
-    if (plotUp[i] & UP_FEEDER) {                         /* alimentador */
-        glPushMatrix();
-        glTranslatef32(I2F(cx + h - 1), 0, I2F(cz - h + 1));
-        drawBox(floattov16(0.4), floattov16(1.3), floattov16(0.4), 27, 16, 6);
         glPopMatrix(1);
     }
 
@@ -5287,7 +7086,9 @@ static void drawCoop(int i)
 
     glPushMatrix();                                      /* casita del fondo */
     glTranslatef32(I2F(cx), 0, I2F(cz + h - 2));
-    drawBox(floattov16(2.0), floattov16(1.5), floattov16(1.2), 22, 15, 8);
+    texBegin(GT_WOOD, I2F(cx), I2F(cz));
+    drawBox(floattov16(2.0), floattov16(1.5), floattov16(1.2), 24, 17, 9);
+    texEnd();
     drawPyramid(floattov16(2.4), floattov16(1.5), floattov16(2.7), 26, 8, 6);
     glBegin(GL_QUADS);                                   /* puertita */
     setColor(8, 5, 3);
@@ -5931,6 +7732,44 @@ static void drawVacFaces(int q0, int q1)
 }
 
 /*
+ * v52: efecto de aspirar. Rayitas de aire que vienen desde enfrente y se meten a la boquilla
+ * cada vez mas rapido (en espacio de camara, translucidas). SUCK_N cuadros.
+ */
+#define SUCK_N      10
+#define SUCK_LIFE   36                      /* cuadros que tarda una rayita en llegar */
+static void drawSuction(void)
+{
+    int k;
+    glPolyFmt(POLY_ALPHA(13) | POLY_CULL_NONE | POLY_ID(5));
+    glBegin(GL_QUADS);
+    for (k = 0; k < SUCK_N; k++) {
+        int age = (tick + k * SUCK_LIFE / SUCK_N) % SUCK_LIFE;
+        int cyc = (tick + k * SUCK_LIFE / SUCK_N) / SUCK_LIFE;
+        unsigned h = hash2(k, cyc, 77);
+        f32 sx = ((int)(h & 0xFFF) - 2048) * 3 + NOZ_X / 2;      /* de donde sale: enfrente, repartido */
+        f32 sy = ((int)((h >> 12) & 0xFFF) - 2048) * 2 + NOZ_Y / 2;
+        f32 sz = -floattof32(4.5) - (int)((h >> 24) & 0xFF) * 8;
+        f32 ex = NOZ_X, ey = NOZ_Y, ez = NOZ_Z - floattof32(0.15);    /* la punta */
+        f32 t = (age << 12) / SUCK_LIFE, e = mulf32(t, t);         /* acelera al acercarse */
+        f32 dx = ex - sx, dy = ey - sy, dz = ez - sz;
+        f32 x = sx + mulf32(dx, e), y = sy + mulf32(dy, e), z = sz + mulf32(dz, e);
+        f32 len = sqrtf32(mulf32(dx, dx) + mulf32(dy, dy)) + 1;
+        f32 w = floattof32(0.03) + mulf32(floattof32(0.07), 4096 - t);
+        f32 px = mulf32(divf32(-dy, len), w), py = mulf32(divf32(dx, len), w);
+        f32 tl = floattof32(0.10) + mulf32(floattof32(0.25), t);   /* la cola se alarga con la velocidad */
+        f32 tx = x - mulf32(dx, tl), ty = y - mulf32(dy, tl), tz = z - mulf32(dz, tl);
+        int br = (t < 2048) ? (t >> 7) : 16;                       /* aparece suave */
+        glColor(RGB15(16 + br * 15 / 16, 24 + br * 7 / 16, 23 + br / 2));
+        glVertex3v16((v16)(x + px), (v16)(y + py), (v16)z);
+        glVertex3v16((v16)(x - px), (v16)(y - py), (v16)z);
+        glVertex3v16((v16)(tx - px / 3), (v16)(ty - py / 3), (v16)tz);
+        glVertex3v16((v16)(tx + px / 3), (v16)(ty + py / 3), (v16)tz);
+    }
+    glEnd();
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+}
+
+/*
  * Aspiradora (vacaspirante, el modelo de Emi) en la esquina inferior derecha, en espacio de camara.
  * El modelo tiene la punta de la boquilla en su origen y el cuerpo hacia ti (+z).
  * La boquilla se agranda al tragar algo y al disparar, creciendo desde donde se une al cuerpo.
@@ -5948,6 +7787,7 @@ static void drawViewmodel(int vac)
         int ph = (ABSORB_FRAMES - nozAbsorb) * ANG(180) / ABSORB_FRAMES;
         sc += mulf32(sinLerp(ph), floattof32(0.45));
     }
+    if (vac && heldLargo < 0) drawSuction();             /* v52: el aire entrando a la boquilla */
     if (nozFire > 0) {
         int ph = (FIRE_FRAMES - nozFire) * ANG(180) / FIRE_FRAMES;
         sc += mulf32(sinLerp(ph), floattof32(0.30));
@@ -6222,6 +8062,7 @@ static void slimeCost(int type, int lod, int *p, int *v)
     int ta = partA(type), tb = partB(type);
     *p = bodyP[lod];  *v = bodyV[lod];
     if (lod == LOD_TINY) return;
+    if (IS_AMAL(type)) { *p += AMAL_ACC_P;  *v += AMAL_ACC_P * 4;  return; }   /* v57 */
     *p += accP[ta];  *v += accV[ta];
     if (tb != ta) { *p += accP[tb];  *v += accV[tb]; }
     if (hasPart(type, T_HADA)) { *p += 8;  *v += 24; }      /* alas */
@@ -6232,6 +8073,8 @@ static const unsigned char foodP[NUM_FOODS] = { 10, 10, GALLINA_POLYS, 10, 10, 1
 static void itemCost(int kind, int lod, int *p, int *v)
 {
     if (IS_PLORT(kind)) { *p = 8;  *v = 24; }
+    else if (IS_RES(kind)) { *p = 10;  *v = 40; }         /* v56: el coral y la pieza son 2 cajas */
+    else if (IS_WATER(kind)) { *p = 8;  *v = 24; }
     else { *p = foodP[kind - ITEM_FOOD0];  *v = foodV[kind - ITEM_FOOD0]; }
     if (lod == LOD_FULL) { *p += 1;  *v += 4; }
 }
@@ -6276,14 +8119,21 @@ static void planDetail(int vac)
         want[j] = (unsigned char)w;
         n++;
     }
-    if (n == 0) return;
-
     gpuCount(&usedP, &usedV);
-    bp = POLY_LIMIT - usedP - (vac >= 0 ? VIEW_P : 0);
-    bv = VERT_LIMIT - usedV - (vac >= 0 ? VIEW_V : 0);
+    if (n == 0) {                                          /* v53: sin slimes ni objetos: la maquina cercana completa si cabe */
+        int fp = machFullId >= 0 ? machPods(machFullId) * POD_FULL_P : 0;
+        machFullOk = machFullId >= 0 && usedP + fp + (vac >= 0 ? VIEW_P : 0) + SUCK_N < POLY_LIMIT &&
+                     usedV + fp * 4 + (vac >= 0 ? VIEW_V : 0) + SUCK_N * 4 < VERT_LIMIT;
+        return;
+    }
+    bp = POLY_LIMIT - usedP - (vac >= 0 ? VIEW_P : 0) - (vac > 0 && heldLargo < 0 ? SUCK_N : 0);       /* v52: + el aire al aspirar */
+    bv = VERT_LIMIT - usedV - (vac >= 0 ? VIEW_V : 0) - (vac > 0 && heldLargo < 0 ? SUCK_N * 4 : 0);
     if (vac >= 0 && heldLargo >= 0 && slimes[heldLargo].active) {     /* el largo de la boquilla */
         slimeCost(slimes[heldLargo].type, LOD_FULL, &p, &v);
         bp -= p;  bv -= v;
+    }
+    if (machFullId >= 0) {                                 /* v53: la maquina cercana, al menos simple */
+        bp -= machPods(machFullId) * POD_LOW_P;  bv -= machPods(machFullId) * POD_LOW_P * 4;
     }
 
     /* 1) todos los que quepan, al minimo (de cerca a lejos) */
@@ -6294,6 +8144,12 @@ static void planDetail(int vac)
         if (p > bp || v > bv) { planDrop = n - i; n = i; break; }
         bp -= p;  bv -= v;
         if (e >= 0) slimeLod[e] = LOD_TINY; else itemLod[~e] = LOD_LOW;
+    }
+    /* v53: si sobra, la maquina cercana con el modelo de Emi (antes que mejorar slimes) */
+    machFullOk = 0;
+    if (machFullId >= 0) {
+        int ep = machPods(machFullId) * (POD_FULL_P - POD_LOW_P);
+        if (ep <= bp && ep * 4 <= bv) { bp -= ep;  bv -= ep * 4;  machFullOk = 1; }
     }
     /* 2) con lo que sobra, se mejoran los cercanos */
     for (i = 0; i < n; i++) {
@@ -6312,10 +8168,137 @@ static void planDetail(int vac)
     }
 }
 
+/* v57: adentro de la cueva (y que tan oscuro: va bajando la luz del tunel a la sala) */
+static void caveUpdate(f32 px, f32 pz)
+{
+    int k = 0;
+    caveIn = caveAt(px, pz) != 0;
+    if (caveIn) k = clampi((I2F(CAVE_FACE_Z) - pz) * 32 / I2F(9), 0, 32);
+    caveDark = k;
+    lightK = dayLightK;  skyR = daySkyR;  skyG = daySkyG;  skyB = daySkyB;
+    if (k > 0) {
+        if (lightK > CAVE_LIGHT) lightK += ((CAVE_LIGHT - lightK) * k) >> 5;
+        skyR += ((1 - skyR) * k) >> 5;  skyG += ((2 - skyG) * k) >> 5;  skyB += ((5 - skyB) * k) >> 5;
+    }
+    glClearColor(skyR, skyG, skyB, 31);
+}
+
+/* Un cuadro plano del techo, de (x0, z0) a (x1, z1) unidades (lados de 16 o menos) */
+static void caveCeilQuad(int x0, int z0, int x1, int z1, f32 y)
+{
+    f32 cx = I2F(x0 + x1) / 2, cz = I2F(z0 + z1) / 2;
+    v16 hx = (v16)((x1 - x0) * 2048), hz = (v16)((z1 - z0) * 2048);
+    t16 tu = inttot16((x1 - x0) * 16), tv = inttot16((z1 - z0) * 16);
+    if (culled(cx, cz, 8)) return;
+    fogFor(cx, cz);
+    if (fogK >= 30) return;                               /* en la niebla del todo: no se ve */
+    glPushMatrix();
+    glTranslatef32(cx, y, cz);
+    glBegin(GL_QUADS);
+    setColor(9, 9, 13);
+    glTexCoord2t16(0, 0);    glVertex3v16(-hx, 0, -hz);
+    setColor(7, 7, 11);
+    glTexCoord2t16(tu, 0);   glVertex3v16(hx, 0, -hz);
+    setColor(9, 9, 13);
+    glTexCoord2t16(tu, tv);  glVertex3v16(hx, 0, hz);
+    setColor(7, 8, 12);
+    glTexCoord2t16(0, tv);   glVertex3v16(-hx, 0, hz);
+    glEnd();
+    glPopMatrix(1);
+}
+
+/* racimo de cristales que brillan (no se aspiran: solo alumbran la cueva) */
+static const short caveGlow[6][3] = { { 21, -137, 0 }, { 47, -139, 1 }, { 25, -148, 2 }, { 42, -132, 0 }, { 39, -149, 1 }, { 29, -131, 2 } };
+static const short caveDrip[7][2] = { { 27, -140 }, { 33, -145 }, { 39, -139 }, { 31, -135 }, { 44, -141 }, { 36, -133 }, { 23, -143 } };
+static void drawCrystalCluster(int seed, int big)
+{
+    static const unsigned char cc[3][3] = { { 12, 29, 31 }, { 22, 14, 31 }, { 14, 31, 25 } };   /* celeste, morado, verde agua */
+    int k, savedLight = lightK;
+    lightK = 32;
+    for (k = 0; k < 3; k++) {
+        const unsigned char *c = cc[(seed + k) % 3];
+        glPushMatrix();
+        glTranslatef32((k - 1) * floattof32(0.22), 0, (k == 1) ? -floattof32(0.12) : floattof32(0.08));
+        glRotateZi(((k - 1) * 2600) & 0x7FFF);
+        glRotateXi(((k & 1) ? 1200 : -900) & 0x7FFF);
+        drawBlob(floattov16(0.11 + 0.04 * big), 0, floattov16(0.12), (v16)(floattov16(0.55 + 0.25 * big) - k * 500), c[0], c[1], c[2]);
+        glPopMatrix(1);
+    }
+    lightK = savedLight;
+}
+
+static void drawCave(void)
+{
+    f32 dx = I2F(CAVE_CX) - gpx, dz = I2F(CAVE_CZ) - gpz, ceil = caveFloor + CAVE_CEIL_H;
+    int near_ = abs(dx) < I2F(24) && abs(dz) < I2F(22), tex, i;
+    if (abs(dx) > I2F(50) || abs(dz) > I2F(56)) return;
+    tex = abs(I2F(30) - gpx) < I2F(GT_OBJ_NEAR) && abs(I2F(-124) - gpz) < I2F(GT_OBJ_NEAR + 6);
+    if (tex) glBindTexture(0, groundTex[GT_STONE]);
+    caveCeilQuad(24, -128, 36, CAVE_FACE_Z, ceil);                /* techo del tunel (se ve desde afuera) */
+    if (caveIn || near_) {                                             /* techo de la sala: 4 x 3 cuadros */
+        int a, b;
+        for (b = 0; b < 3; b++)
+            for (a = 0; a < 4; a++) caveCeilQuad(16 + a * 9, -152 + b * 8, 25 + a * 9, -144 + b * 8, ceil);
+    }
+    if (tex) glBindTexture(0, 0);
+    {                                                                  /* la cara de roca encima de la boca */
+        f32 hl = latH[10 * GRID_N + 46], hr = latH[10 * GRID_N + 49];
+        if (!culled(I2F(30), I2F(CAVE_FACE_Z), 6)) {
+        fogFor(I2F(30), I2F(CAVE_FACE_Z));
+        glPushMatrix();
+        glTranslatef32(I2F(30), ceil, I2F(CAVE_FACE_Z));
+        glBegin(GL_QUADS);
+        setColor(10, 11, 16);
+        glVertex3v16(-floattov16(6.0), 0, 0);  glVertex3v16(floattov16(6.0), 0, 0);
+        setColor(13, 14, 19);
+        glVertex3v16(floattov16(6.0), (v16)(hr - ceil + floattof32(0.2)), 0);  glVertex3v16(-floattov16(6.0), (v16)(hl - ceil + floattof32(0.2)), 0);
+        glEnd();
+        glPopMatrix(1);
+        }
+    }
+    for (i = 0; i < 2; i++) {                                          /* los lados de roca de la boca (como un arco) */
+        f32 x = I2F(i ? 34 : 26) + (i ? floattof32(0.3) : -floattof32(0.3)), z = I2F(CAVE_FACE_Z) - floattof32(0.2);
+        if (culled(x, z, 3)) continue;
+        fogFor(x, z);
+        glPushMatrix();
+        glTranslatef32(x, caveFloor - floattof32(0.3), z);
+        glRotateYi(i ? -1400 : 1400);
+        glRotateZi(i ? 300 : -300);
+        texBegin(GT_STONE, x, z);
+        drawBox(floattov16(1.1), (v16)(CAVE_CEIL_H + floattof32(0.6)), floattov16(1.0), 12, 13, 18);
+        glTranslatef32(i ? floattof32(0.5) : -floattof32(0.5), 0, floattof32(0.5));
+        drawBox(floattov16(1.0), floattov16(1.7), floattov16(0.9), 11, 12, 16);
+        texEnd();
+        glPopMatrix(1);
+    }
+    if (!caveIn && !near_) return;
+    for (i = 0; i < 7; i++) {                                          /* estalactitas */
+        f32 x = I2F(caveDrip[i][0]), z = I2F(caveDrip[i][1]);
+        if (culled(x, z, 1)) continue;
+        fogFor(x, z);
+        glPushMatrix();
+        glTranslatef32(x, ceil + floattof32(0.05), z);
+        glRotateYi(i * 3000);
+        drawPyramid(floattov16(0.28 + 0.03 * (i % 3)), 0, -(v16)floattov16(0.8 + 0.25 * (i % 3)), 11, 11, 16);
+        glPopMatrix(1);
+    }
+    for (i = 0; i < 6; i++) {                                          /* cristales en las paredes */
+        f32 x = I2F(caveGlow[i][0]), z = I2F(caveGlow[i][1]);
+        if (culled(x, z, 1)) continue;
+        fogFor(x, z);
+        glPushMatrix();
+        glTranslatef32(x, terrainY(x, z) - floattof32(0.1), z);
+        glRotateYi(i * 5100);
+        drawCrystalCluster(caveGlow[i][2], i & 1);
+        glPopMatrix(1);
+    }
+}
+
 static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 {
     int i;
 
+    caveUpdate(px, pz);                                    /* v57: adentro de la cueva: oscuro */
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
     glLoadIdentity();
     drawSky(yaw & 0x7FFF, pitch & 0x7FFF);
@@ -6325,16 +8308,20 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     glTranslatef32(-px, -(EYE_H + py), -pz);
 
     drawTerrain();
+    drawWater();                                           /* v54: lago, rio y mar */
     drawGrass();
+    drawCave();                                            /* v57: techo, boca y cristales */
 
     for (i = 0; i < numObjs; i++) {
         if (culled(objs[i].x, objs[i].z, 2)) continue;
         fogFor(objs[i].x, objs[i].z);
         if (objs[i].kind == OBJ_TREE)        drawTree(&objs[i]);
         else if (objs[i].kind == OBJ_PILLAR) drawPillar(&objs[i]);
+        else if (objs[i].kind == OBJ_VEIN)   drawVein(&objs[i], i);
         else                                 drawRock(&objs[i]);
     }
 
+    machPickFull();                                      /* v53: que maquina va con el modelo completo */
     for (i = 0; i < NUM_PLOTS; i++) drawPlotStructure(i);
 
     for (i = 0; i < MAX_PLANTS; i++) {
@@ -6345,6 +8332,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 
     drawMarket();
     drawHouse();
+    drawTaller();                                          /* v56 */
     drawGate();
     drawCanadaGate();
 
@@ -6353,6 +8341,7 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     planDetail(vac);                                       /* cuanto detalle cabe para slimes y objetos */
     for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i], itemLod[i]);
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i], slimeLod[i]);   /* el pegado va en la boquilla */
+    drawMachineFull();                                     /* v53: la maquina cercana (planDetail ya decidio cuanto detalle) */
 
     /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla (vac = -1: sin ellas, en el menu de inicio) */
     fogK = 0;
@@ -6360,6 +8349,15 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     if (vac >= 0) {
         drawViewmodel(vac);
         drawCrosshair();
+        if (hurtFlash > 0) {                              /* v57: te mordieron: la vista se pone roja un momento */
+            const v16 W = floattov16(1.5), Z = floattov16(-0.45);
+            glPolyFmt(POLY_ALPHA(hurtFlash) | POLY_CULL_NONE | POLY_ID(6));
+            glColor(RGB15(31, 2, 2));
+            glBegin(GL_QUADS);
+            glVertex3v16(-W, -W, Z);  glVertex3v16(W, -W, Z);  glVertex3v16(W, W, Z);  glVertex3v16(-W, W, Z);
+            glEnd();
+            glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+        }
     }
 }
 
@@ -6481,8 +8479,18 @@ typedef struct {
     u8 mapSeen[MAP_BYTES];                  /* v45: lo que ya exploraste */
     int expOpen;                            /* v49: ampliaciones compradas */
     int soldToday[NUM_TYPES];               /* v50: lo vendido hoy (al final: los de v49 no lo traen) */
+    int feedKind[NUM_PLOTS], feedAmt[NUM_PLOTS];          /* v53: alimentadores */
+    int colKind[NUM_PLOTS][2], colAmt[NUM_PLOTS][2];      /* v53: recolectores */
+    int resStore[NUM_RES];                                /* v56: deposito del taller */
+    int upLevel[4];                                       /* v56: mejoras del jugador (mochila, energia, botas, jetpack) */
+    int veinKey[VEIN_KEYS], veinTaken[VEIN_KEYS], veinKeys;   /* v56: vetas ya aspiradas hoy */
+    int upLevel2[2];                                      /* v57: vida y tanque de agua */
+    int hp;                                               /* v57 */
 } SaveBlob;
 #define V5A_SIZE  offsetof(SaveBlob, soldToday)   /* version 5 de v49 */
+#define V5B_SIZE  offsetof(SaveBlob, feedKind)    /* version 5 de v50-v52 (sin maquinas) */
+#define V5C_SIZE  offsetof(SaveBlob, resStore)    /* version 5 de v53-v55 (sin taller) */
+#define V5D_SIZE  offsetof(SaveBlob, upLevel2)    /* version 5 de v56 (sin vida ni tanque) */
 
 /* Guardados viejos (8 parcelas). Se siguen pudiendo cargar. */
 typedef struct { SAVE_COMMON_N(BASE_PLOTS) } SaveCommon8;
@@ -6713,6 +8721,12 @@ static void buildSaveBlob(SaveBlob *b)
     memcpy(b->mapSeen, mapSeen, sizeof(mapSeen));
     b->expOpen = expOpen;
     memcpy(b->soldToday, soldToday, sizeof(soldToday));
+    memcpy(b->feedKind, feedKind, sizeof(feedKind));  memcpy(b->feedAmt, feedAmt, sizeof(feedAmt));
+    memcpy(b->colKind, colKind, sizeof(colKind));     memcpy(b->colAmt, colAmt, sizeof(colAmt));
+    memcpy(b->resStore, resStore, sizeof(resStore));  memcpy(b->upLevel, upLevel, sizeof(b->upLevel));
+    b->upLevel2[0] = upLevel[PU_HEALTH];  b->upLevel2[1] = upLevel[PU_TANK];  b->hp = hp;
+    memcpy(b->veinKey, veinKey, sizeof(veinKey));     memcpy(b->veinTaken, veinTaken, sizeof(veinTaken));
+    b->veinKeys = veinKeys;
     for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
         const Slime *s = &slimes[i];
         if (i == heldLargo && s->active) {               /* el largo de la boquilla se guarda donde estas */
@@ -6739,6 +8753,15 @@ static void buildSaveBlob(SaveBlob *b)
 static void applySaveBlob(const SaveBlob *b)
 {
     int i, j;
+    for (i = 0; i < 4; i++) upLevel[i] = clampi(b->upLevel[i], 0, pupMax[i]);   /* v56: primero (cambian los topes) */
+    upLevel[PU_HEALTH] = clampi(b->upLevel2[0], 0, pupMax[PU_HEALTH]);
+    upLevel[PU_TANK]   = clampi(b->upLevel2[1], 0, pupMax[PU_TANK]);
+    hp = b->hp > 0 ? clampi(b->hp, 1, HP_MAX) : HP_MAX;   /* las de antes no traen vida: llena */
+    hurtFlash = 0;  hurtCalm = 0;  knockX = knockZ = 0;
+    for (i = 0; i < NUM_RES; i++) resStore[i] = clampi(b->resStore[i], 0, RES_MAX);
+    veinKeys = clampi(b->veinKeys, 0, VEIN_KEYS);  veinNext = 0;
+    for (i = 0; i < VEIN_KEYS; i++) { veinKey[i] = b->veinKey[i];  veinTaken[i] = clampi(b->veinTaken[i], 0, VEIN_CHARGES); }
+    tallerOpen = 0;  nearTaller = 0;
     money    = clampi(b->money, 0, 99999999);
     dayClock = clampi(b->dayClock, 0, DAY_FRAMES - 1);
     energy   = clampi(b->energy, 0, ENERGY_MAX);
@@ -6761,12 +8784,12 @@ static void applySaveBlob(const SaveBlob *b)
     for (i = 0; i < NUM_SLOTS; i++) {
         slots[i] = b->slots[i];
         if (slots[i].item < 0 || slots[i].item >= NUM_ITEMS || slots[i].count < 0) slots[i].count = 0;
-        slots[i].count = clampi(slots[i].count, 0, STACK_MAX);
+        slots[i].count = clampi(slots[i].count, 0, capOf(slots[i].item));
         if (slots[i].count == 0) slots[i].hsum = 0;
     }
     for (i = 0; i < MAX_SLIMES; i++) {
         slimes[i] = b->slimes[i];
-        if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_SKINDS)) slimes[i].active = 0;   /* tipos puros y largos */
+        if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_STYPES)) slimes[i].active = 0;   /* puros, largos y amalgama */
         slimes[i].sucked = 0;
     }
     for (i = 0; i < MAX_ITEMS; i++) {
@@ -6783,6 +8806,16 @@ static void applySaveBlob(const SaveBlob *b)
     mapOpen = 0;  marketOpen = 0;  nearMarket = 0;
     expOpen = b->expOpen & EXP_CANADA;  nearSign = 0;  signConfirm = 0;
     for (i = 0; i < NUM_TYPES; i++) soldToday[i] = clampi(b->soldToday[i], 0, 9999);
+    for (i = 0; i < NUM_PLOTS; i++) {                     /* v53: lo que guardan las maquinas */
+        feedKind[i] = clampi(b->feedKind[i], 0, NUM_FOODS - 1);
+        feedAmt[i]  = clampi(b->feedAmt[i], 0, FEED_MAX);
+        for (j = 0; j < 2; j++) {
+            colKind[i][j] = clampi(b->colKind[i][j], 0, NUM_TYPES - 1);
+            colAmt[i][j]  = clampi(b->colAmt[i][j], 0, COL_MAX);
+        }
+    }
+    memset(pullTo, 0, sizeof(pullTo));
+    nearMach = -1;  machTimer = 0;
     menuPlot = -1;  nearPlot = -1;  nearSilo = -1;  siloSel = 0;  selSlot = 0;
     heldLargo = -1;
     noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
@@ -6822,9 +8855,24 @@ static int readSaveFile(const char *path, SaveBlob *out)
         if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
             fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
             ok = 1;
+        else if (h.version == SAVE_VERSION && h.size == V5D_SIZE &&     /* v56: sin vida ni tanque */
+                 fread(out, V5D_SIZE, 1, f) == 1 && blobSum(out, V5D_SIZE) == h.sum) {
+            memset((char *)out + V5D_SIZE, 0, sizeof(SaveBlob) - V5D_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5C_SIZE &&     /* v53-v55: sin taller ni mejoras */
+                 fread(out, V5C_SIZE, 1, f) == 1 && blobSum(out, V5C_SIZE) == h.sum) {
+            memset((char *)out + V5C_SIZE, 0, sizeof(SaveBlob) - V5C_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5B_SIZE &&     /* v50-v52: sin maquinas */
+                 fread(out, V5B_SIZE, 1, f) == 1 && blobSum(out, V5B_SIZE) == h.sum) {
+            memset((char *)out + V5B_SIZE, 0, sizeof(SaveBlob) - V5B_SIZE);
+            ok = 1;
+        }
         else if (h.version == SAVE_VERSION && h.size == V5A_SIZE &&
                  fread(out, V5A_SIZE, 1, f) == 1 && blobSum(out, V5A_SIZE) == h.sum) {
-            memset(out->soldToday, 0, sizeof(out->soldToday));
+            memset((char *)out + V5A_SIZE, 0, sizeof(SaveBlob) - V5A_SIZE);
             ok = 1;
         }
         else if (h.version == 4 && h.size == sizeof(SaveBlobV4) &&
@@ -6914,6 +8962,9 @@ static void newGameWorld(void)
     for (i = 0; i < MAX_ITEMS; i++) items[i].active = 0;
     placeStarter();
     mapReset();  mapOpen = 0;  marketOpen = 0;  expOpen = 0;  nearSign = 0;
+    memset(upLevel, 0, sizeof(upLevel));  memset(resStore, 0, sizeof(resStore));   /* v56 */
+    veinsRefill();  tallerOpen = 0;  nearTaller = 0;  tallerSel = 0;
+    energy = ENERGY_MAX;  hp = HP_MAX;  hurtFlash = 0;  hurtCalm = 0;  knockX = knockZ = 0;
     selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
@@ -7233,6 +9284,31 @@ static void sleepThroughNight(void)
     if (dayClock + d >= DAY_FRAMES) newMarketDay();            /* paso la medianoche durmiendo */
 }
 
+/* v54: caerse al mar slime: se te va la mochila (y lo pegado a la boquilla), pasa la noche
+ * como si durmieras y despiertas a las 6:00 afuera de tu casa (regla de Emi) */
+static void faint(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *yaw, const char *why);
+static void seaFall(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *yaw)
+{
+    faint(px, pz, py, pvy, yaw, "Te hundiste en el mar slime...");
+}
+/* v57: desmayarse (mar slime o sin vida): igual que caerse al mar */
+static void faint(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *yaw, const char *why)
+{
+    int k;
+    for (k = 0; k <= 24; k++) { setBrightness(3, -(k * 16 / 24)); swiWaitForVBlank(); }
+    for (k = 0; k < NUM_SLOTS; k++) { slots[k].count = 0;  slots[k].hsum = 0; }
+    if (heldLargo >= 0) { slimes[heldLargo].active = 0;  heldLargo = -1; }
+    sleepThroughNight();
+    dayClock = (int)((long long)SLEEP_HOUR * 60 * DAY_FRAMES / 1440);
+    energy = ENERGY_MAX;  tired = 0;  energyCool = 0;
+    updateDayNight();
+    *px = HOUSE_X;  *pz = HOUSE_Z - I2F(9);  *py = terrainY(*px, *pz);  *pvy = 0;  *yaw = 0;
+    hp = HP_MAX;  hurtFlash = 0;  knockX = knockZ = 0;
+    noteText = why;  noteTimer = 300;
+    hudDirty = 1;
+    setBrightness(3, 0);
+}
+
 /* Pantalla de abajo del cuarto */
 #define ROOM_OPTS 5
 static void roomPrint(const char *const *opt, int sel, const char *msg)
@@ -7330,6 +9406,7 @@ static int roomMenu(void)
                 sleepThroughNight();
                 dayClock = (int)((long long)SLEEP_HOUR * 60 * DAY_FRAMES / 1440);
                 energy = ENERGY_MAX;  tired = 0;  energyCool = 0;
+                hp = HP_MAX;                                          /* v57 */
                 updateDayNight();
                 msg = "Dormiste. Son las 06:00";  msgT = 200;  dirty = 1;
                 phase = 2;  fade = 0;
@@ -7430,15 +9507,37 @@ static int runGame(f32 px, f32 pz, int yaw)
         r = ((held & KEY_RIGHT) ? 1 : 0) - ((held & KEY_LEFT) ? 1 : 0);
         vac = (held & KEY_R) != 0;
 
-        if (menuPlot >= 0) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
+        if (menuPlot >= 0 || tallerOpen) { u = 0; r = 0; vac = 0; }       /* con el menu abierto te quedas quieto */
 
         if (tester && money < TESTER_MONEY) { money = TESTER_MONEY;  hudDirty = 1; }   /* v51: modo tester */
-        updateEnergy((menuPlot < 0) && (held & KEY_START) != 0, (u != 0 || r != 0));
+        if (tester) {                                                         /* v56: y recursos para probar las mejoras */
+            int k;
+            for (k = 0; k < NUM_RES; k++) if (resStore[k] < 99) { resStore[k] = 99;  hudDirty = 1; }
+        }
+        updateEnergy((menuPlot < 0 && !tallerOpen) && (held & KEY_START) != 0, (u != 0 || r != 0));
         {
             int wasGrounded = grounded;
-            movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0) && (held & KEY_L) != 0);
+            movePlayer(&px, &pz, &py, &pvy, &grounded, u, r, yaw, (menuPlot < 0 && !tallerOpen) && (held & KEY_L) != 0);
             if (wasGrounded && !grounded && pvy > 0) SFX_JUMP();          /* salto (no al caer de un borde) */
         }
+        if (knockX || knockZ) {                                  /* v57: el empujon de una mordida */
+            px += knockX;  pz += knockZ;
+            clampWorld(&px, &pz);
+            pushOutObstacles(&px, &pz, PLAYER_R, 0, OB_PLAYER);
+            knockX = knockX * 3 / 4;  knockZ = knockZ * 3 / 4;
+            if (abs(knockX) < 40 && abs(knockZ) < 40) knockX = knockZ = 0;
+        }
+        if (waterAt(px, pz) == W_SEA && py < WATER_Y - floattof32(0.45)) {   /* v54: te hundiste en el mar slime */
+            seaFall(&px, &pz, &py, &pvy, &yaw);
+            hudDirty = 1;
+        }
+        if (hp <= 0) {                                           /* v57: sin vida te desmayas */
+            faint(&px, &pz, &py, &pvy, &yaw, "Te desmayaste... perdiste la mochila");
+            hudDirty = 1;
+        }
+        if (hurtFlash > 0) hurtFlash--;
+        if (hurtCalm > 0) hurtCalm--;
+        else if (hp < HP_MAX && (tick & 15) == 0) { hp++;  if ((hp & 3) == 0) hudDirty = 1; }   /* se recupera sola, despacio */
         gpx = px;
         gpz = pz;
         players[localPlayer].active = 1;  players[localPlayer].x = px;  players[localPlayer].y = py;
@@ -7471,13 +9570,17 @@ static int runGame(f32 px, f32 pz, int yaw)
         region = inRanchM(px, pz, 0) ? 1 : 0;
         {
             int zn = zoneAt(F2I(px), F2I(pz));
+            static int lastCaveIn = -1;
             if (zn != zone) { zone = zn; hudDirty = 1; }
+            if (caveIn != lastCaveIn) { lastCaveIn = caveIn;  hudDirty = 1; }   /* v57 */
         }
         if (region != lastRegion) { lastRegion = region; hudDirty = 1; }
 
         /* ---- boton de parcela: SELECT abre y cierra el menu ---- */
         {
-            int np = (menuPlot >= 0) ? menuPlot : plotButtonNear(px, pz);
+            int nmc = (menuPlot >= 0) ? -1 : machNear(px, pz);   /* v53: frente a una maquina, esa manda */
+            int np = (menuPlot >= 0) ? menuPlot : (nmc >= 0 ? -1 : plotButtonNear(px, pz));
+            if (nmc != nearMach) { nearMach = nmc; hudDirty = 1; }
             if (np != nearPlot) { nearPlot = np; hudDirty = 1; }
             {
                 f32 hdx = px - HOUSE_X, hdz = pz - HOUSE_Z;
@@ -7495,11 +9598,20 @@ static int runGame(f32 px, f32 pz, int yaw)
                 if (!nm && marketOpen) { marketOpen = 0; hudDirty = 1; }   /* al irte se cierran los precios */
             }
             {
+                f32 tdx = px - (TALLER_X - floattof32(0.3)), tdz = pz - TALLER_Z;   /* v56: frente al taller */
+                int nt = (menuPlot < 0 && abs(tdx) < floattof32(3.2) && tdz > -floattof32(4.5) && tdz < floattof32(1.5));
+                if (nt != nearTaller) { nearTaller = nt; hudDirty = 1; }
+                if (!nt && tallerOpen) { tallerOpen = 0; hudDirty = 1; }
+            }
+            {
                 f32 sdx = px - CAN_SIGN_X, sdz = pz - CAN_SIGN_Z;
                 int ns = (menuPlot < 0 && !(expOpen & EXP_CANADA) && abs(sdx) < floattof32(3.5) && abs(sdz) < floattof32(3.5));
                 if (ns != nearSign) { nearSign = ns; signConfirm = 0; hudDirty = 1; }
             }
-            if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
+            if ((down & KEY_SELECT) && tallerOpen) {                  /* v56: cerrar el taller */
+                tallerOpen = 0;
+                hudDirty = 1;
+            } else if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
                 siloSel = (siloSel + 1) % SILO_KINDS;
                 hudDirty = 1;
             } else if (down & KEY_SELECT) {
@@ -7509,6 +9621,14 @@ static int runGame(f32 px, f32 pz, int yaw)
                 } else if (marketOpen) {
                     marketOpen = 0;
                     hudDirty = 1;
+                } else if (nearTaller) {                          /* v56: el menu de mejoras */
+                    mapOpen = 0;  marketOpen = 0;
+                    tallerOpen = 1;
+                    noteTimer = 0;
+                    SFX_BLIP();
+                    hudDirty = 1;
+                } else if (nearMach >= 0) {                       /* v53: el boton de la maquina */
+                    machButton(nearMach);
                 } else if (nearPlot >= 0) {
                     mapOpen = 0;
                     menuPlot = nearPlot;
@@ -7558,7 +9678,22 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (touchFrames >= 2) {
             touchRead(&touch);
             if (touch.px != 0 || touch.py != 0) {
-                if (menuPlot >= 0) {
+                if (tallerOpen) {                                     /* v56: el menu del taller */
+                    ListMenu lm;
+                    int idx;
+                    tallerMenuDef(&lm);
+                    idx = lmHit(&lm, touch.py);
+                    if (idx >= 0) {
+                        if (idx != tallerSel) { tallerSel = idx; hudDirty = 1; SFX_BLIP(); }
+                    } else if (idx == LM_BUTTON && touchFrames == 2) {
+                        int res = pupBuy(pupOrder[tallerSel]);
+                        static const char *const msg[4] = { "Mejora lista!", "No te alcanza el dinero", "Ya esta al maximo", "Te faltan recursos" };
+                        noteText = msg[res];
+                        noteTimer = res ? 120 : 180;
+                        if (res == 0) SFX_BUY(); else SFX_ERROR();
+                        hudDirty = 1;
+                    }
+                } else if (menuPlot >= 0) {
                     int isUp = (plotType[menuPlot] != PLOT_EMPTY);
                     ListMenu lm;
                     int idx;
@@ -7625,18 +9760,22 @@ static int runGame(f32 px, f32 pz, int yaw)
         updateSlimes();
         updateHadas();
         updateEating();
+        updateAmalgams();                                        /* v57 */
         updateDayNight();
         updateItems();
+        updateWaterShots();                                      /* v57 */
         updateSilos();
         updateCorralUpgrades();
         updateCoops();
         {
             int wasAbs = nozAbsorb;
             siloExtract(vac && heldLargo < 0);
+            machExtract(vac && heldLargo < 0);
             if (nozAbsorb == ABSORB_FRAMES && wasAbs != ABSORB_FRAMES) SFX_ABSORB();
         }
         updatePlants();
         updateMarket();
+        tallerIntake();                                          /* v56 */
         if (saleFlash == 20) SFX_SELL();
         despawnFar();
 
