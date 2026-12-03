@@ -1,5 +1,16 @@
 /*
- * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 33)
+ * SLIME RANCH DS - prototipo 3D en PRIMERA PERSONA (version 67)
+ *
+ *  v67: el boton de pausa va debajo del boton MAPA y el menu de pausa sale en la pantalla de ARRIBA
+ *  (texto en el BG1 del motor principal, VRAM F, encima del 3D congelado y oscurecido).
+ *
+ *  v66: PAUSA (boton II arriba a la derecha de la pantalla de abajo): todo se congela; desde ahi
+ *  se puede volver al menu principal. En la casa, la Slimepedia se cambio por el CORREO (buzon
+ *  para las cartas de otros rancheros, todavia vacio). Modo tester: Slimepedia completa.
+ *
+ *  v65: SLIMEPEDIA. Un libro con una entrada por slime, comida, recurso y zona (se desbloquean
+ *  al verlos de cerca) y 14 notas de Lupe, la ranchera de antes, dentro de las capsulas.
+ *  Se abre con SELECT lejos de todo, con el boton del MAPA o en la casa. Se guarda en la partida.
  *
  *  v36: elegir otra opcion en un menu ya no traba: solo se redibujan las filas de la
  *  opcion que se deja y la que se elige (uiDyn), no el menu entero. Igual la barra de energia.
@@ -104,7 +115,8 @@ typedef int f32;
 #define F2I(v) ((v) >> 12)
 #define SH(c, p)      ((c) * (p) / 100)     /* oscurecer componente */
 
-#define RANCH_MAX     48                    /* slimes que caben en el rancho (v37) */
+#define RANCH_MAX     64                    /* slimes que caben en el rancho (v37: 48; v60: 64, para que La Canada tambien tenga) */
+#define SAVE_SLIMES1  60                    /* v60: los guardados de antes traian 48 + 8 + 4 lugares */
 #define MAX_WILD      8                     /* slimes silvestres a la vez (siempre tienen su lugar) */
 #define MAX_SLIMES    (RANCH_MAX + MAX_WILD + 4)   /* +4 de margen: los que sueltas fuera del rancho */
 #define MAX_ITEMS     64                    /* comida y plorts sueltos en el mundo */
@@ -245,9 +257,9 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define START_MONEY   250
 
 /* Cultivos */
-#define GARDEN_GROW   3600                  /* un huerto tarda 60 s en dar la primera cosecha */
-#define GARDEN_REGROW 1200                  /* y 20 s en dar cada una de las siguientes */
-#define GARDEN_CAP    5                     /* cosecha maxima (con Tierra nutriente: el doble) */
+#define GARDEN_GROW   (2 * HOUR_FRAMES)     /* v60: recien sembrado tarda 2 horas del juego (con irrigador 1) en dar la primera cosecha */
+#define GARDEN_REGROW 1200                  /* (ya no se usa para rebrotar: v60 se llena completo cada manana) */
+#define GARDEN_CAP    10                    /* v60: cosecha de cada dia (con Tierra nutritiva: el doble). Antes 5 */
 #define GARDEN_START  2                     /* cuantas salen en la primera */
 #define GROW_PLOT     1200                  /* cuadros que tarda en crecer una parcela */
 #define BERRY_MAX     3
@@ -320,6 +332,7 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define HUNGER_FOOD   2000                  /* cuanto baja el hambre con cada comida */
 #define HUNGER_START  3000
 #define HUNGER_AGIT   4500                  /* 75%: con tanta hambre se agitan */
+#define HUNGER_TICK   11                    /* v60: el hambre sube 1 cada 11 cuadros: les vuelve a dar hambre a las ~6 horas del juego */
 
 /* Carga y descarga del mundo */
 #define CHUNK_SHIFT   16                    /* trozos de 16 x 16 unidades */
@@ -407,11 +420,70 @@ typedef struct {
 } Plant;
 
 static Slime slimes[MAX_SLIMES];
+/* v61: solo para verse (no se guardan): susto, aplastado al caer, encogido al soltar plort, mirarte */
+static unsigned char scaredT[MAX_SLIMES], landT[MAX_SLIMES], wasAir[MAX_SLIMES], plortPop[MAX_SLIMES], lookOn[MAX_SLIMES];
+static unsigned short faceYaw[MAX_SLIMES];
 static Item  items[MAX_ITEMS];
 static Slot  slots[NUM_SLOTS];
 static Obj   objs[MAX_OBJS];
 static int   numObjs = 0;
 static Plant plants[MAX_PLANTS];
+static int coopStock[NUM_PLOTS];                       /* v60: gallinas esperando en el nido del gallinero */
+
+/* v63: GORDOS. Un slime gigante en cada zona lejana: le disparas su comida, se infla y al llenarse
+ * revienta en plorts y recursos. Donde estaba queda un teletransportador de ida y vuelta al rancho.
+ * En el rancho hay 3 plataformas apagadas que se encienden con cada Gordo. */
+#define NUM_GORDOS    3
+typedef struct {
+    short x, z;            /* donde vive (claro sin arboles, plano) */
+    unsigned char type;    /* tipo de slime */
+    unsigned char need;    /* comida para llenarse (la favorita cuenta 2) */
+    unsigned char res;     /* recurso que suelta al reventar */
+    unsigned char zone;
+    short padX, padZ;      /* su plataforma en el rancho */
+    const char *what;      /* lo que come, para el aviso */
+} GordoDef;
+static const GordoDef gordoDef[NUM_GORDOS] = {
+    { 108,  -39, 2, 30, R_RESINA, 2 /*Z_MOSS*/,  6, 74, "verduras" },     /* Ambar, Denso Verde */
+    { -58, -114, 3, 20, R_PIEDRA, 3 /*Z_QUARRY*/, 12, 74, "carne" },        /* Lava, Cantera Anil */
+    {  96, -136, 5, 40, R_PIEZA,  4 /*Z_RUINS*/, 18, 74, "frutas" },       /* Antiguo, Las Ruinas */
+};
+#define GORDO_SCALE   floattof32(3.0)       /* el modelo del slime x3 (y crece hasta x3.75 al llenarse) */
+#define GORDO_CLEAR   7                     /* radio del claro sin arboles ni vetas */
+#define GORDO_PLORTS  14                    /* plorts al reventar */
+#define GORDO_RES     4                     /* recursos al reventar */
+#define TP_R          floattof32(0.95)      /* pisar la plataforma a menos de esto: te lleva */
+static int gordoFed[NUM_GORDOS];            /* cuanto ha comido */
+static int gordoDone = 0;                   /* bits: ya revento (su teletransportador funciona) */
+static int gordoEatT[NUM_GORDOS], gordoBurstT[NUM_GORDOS], gordoNear = -1, tpNear = -1;
+
+/* v64: CAPSULAS escondidas en rincones del mapa (pegadas a los riscos, en la cueva, en las orillas).
+ * Al acercarte se abren: dinero y recursos. Mas adelante tambien traeran notas para la Slimepedia. */
+#define NUM_CAPS      14
+#define CAP_OPEN_R    floattof32(1.3)       /* a esta distancia se abre */
+typedef struct { short x, z; short money; signed char res, nres; } CapDef;
+static const CapDef capDef[NUM_CAPS] = {
+    {  -86,  144, 250, R_PIEDRA,  2 },      /* Llanuras: rincon del suroeste */
+    {   48,    4, 150, -1,        0 },      /* Llanuras: junto al camino, detras de las rocas */
+    {  -84,    8, 200, R_CONCHA,  2 },      /* Llanuras: al pie del risco de la playa */
+    {  144,  -54, 300, R_RESINA,  4 },      /* Denso Verde: el borde este */
+    {    6,  144, 250, R_RESINA,  3 },      /* Denso Verde: el fondo del sur */
+    {  144,  102, 350, R_RESINA,  3 },      /* Denso Verde: la esquina del sureste */
+    {   72, -146, 300, R_PIEDRA,  4 },      /* Cantera: el fondo del norte */
+    {  -52, -146, 300, R_PIEDRA,  4 },      /* Cantera: la esquina del noroeste */
+    {   34, -139, 400, R_CRISTAL, 4 },      /* dentro de la Cueva Anil */
+    {  106, -146, 450, R_PIEZA,   4 },      /* Ruinas: el fondo */
+    {  144,  -90, 400, R_PIEZA,   3 },      /* Ruinas: el borde este */
+    { -100, -114, 300, R_CORAL,   3 },      /* Playa: el norte */
+    { -120,  144, 350, R_CORAL,   3 },      /* Playa: la esquina del sur */
+    { -100,   16, 250, R_CONCHA,  4 },      /* Playa: pegada al risco */
+};
+static int capsOpen = 0;                    /* bits: las que ya abriste */
+static int capPop = -1, capPopT = 0;        /* la que se acaba de abrir (para la animacion) */
+static int lavaCool = 0;                    /* v64: el Lava no te quema en cada cuadro */
+static int capsCount(void);
+static void pediaUnlock(int id, int loud);   /* v65 */
+static int amalFlee(const Slime *s, f32 *fx, f32 *fz);
 static int   tick = 0;
 static int   hudDirty = 1;
 static int   selSlot = 0;
@@ -445,7 +517,7 @@ static const PupCost pupCost[NUM_PUP][3] = {
     { {  400, R_RESINA, 5, -1, 0 },      { 1200, R_RESINA, 8, R_CONCHA, 5 }, { 3000, R_PIEDRA, 10, R_PIEZA, 6 } },   /* mochila */
     { {  300, R_PIEDRA, 5, -1, 0 },      { 1000, R_PIEDRA, 8, R_CORAL, 4 },  { 2500, R_PIEZA, 6, R_RESINA, 8 } },    /* energia */
     { {  500, R_CONCHA, 5, -1, 0 },      { 1500, R_CORAL, 6, R_RESINA, 6 },  { 0, -1, 0, -1, 0 } },                  /* botas */
-    { { 2000, R_PIEDRA, 8, R_RESINA, 8 }, { 4000, R_CORAL, 8, R_PIEZA, 8 },  { 0, -1, 0, -1, 0 } },                 /* jetpack */
+    { {  700, R_PIEDRA, 5, R_RESINA, 5 }, { 1800, R_CORAL, 6, R_PIEZA, 6 },  { 0, -1, 0, -1, 0 } },                 /* jetpack (v60: antes 2000 y 4000) */
     { {  600, R_RESINA, 6, R_PIEDRA, 4 }, { 1800, R_CRISTAL, 4, R_PIEZA, 6 }, { 4000, R_CRISTAL, 8, R_CORAL, 8 } }, /* vida */
     { {  800, R_CORAL, 6, R_CONCHA, 6 },  { 2500, R_CRISTAL, 4, R_PIEDRA, 6 }, { 0, -1, 0, -1, 0 } }                 /* tanque */
 };
@@ -455,7 +527,8 @@ static f32   knockX = 0, knockZ = 0;                    /* empujon de la mordida
 static int   energy = ENERGY_BASE, energyCool = 0, tired = 0, sprintNow = 0;
 
 /* Dia y noche: 10 minutos reales = 24 horas del juego; empieza a las 9:00 */
-#define DAY_FRAMES    36000
+#define DAY_FRAMES    86400                 /* v60: 1 hora del juego = 1 minuto real (antes 36000: 25 s por hora) */
+#define HOUR_FRAMES   (DAY_FRAMES / 24)
 #define NIGHT_LIGHT   10                    /* luz de noche (de 32) */
 static int   dayClock = DAY_FRAMES * 9 / 24;
 static int   lightK = 32;                   /* 10..32: que tan iluminado esta todo */
@@ -488,8 +561,8 @@ static int   chunkCX = 9999, chunkCZ = 9999;
 
 /* Dinero y mercado */
 static int   money = START_MONEY;
-static const int basePrice[NUM_TYPES] = { 10, 14, 18, 30, 26, 34, 40 };
-static int   price[NUM_TYPES] = { 10, 14, 18, 30, 26, 34, 40 };
+static const int basePrice[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40 };   /* v60: Fresa 10 -> 14 */
+static int   price[NUM_TYPES] = { 14, 14, 18, 30, 26, 34, 40 };
 static int   soldToday[NUM_TYPES];          /* v50: plorts vendidos hoy (bajan el precio de manana) */
 static int   lastSale = 0, lastSaleType = 0, saleMsgTimer = 0, saleFlash = 0;
 
@@ -548,6 +621,9 @@ static int slimeJump[NUM_TYPES] = { 4096, 4096, 4096, 8192, 8192, 8192, 6963 }; 
 #define AMAL_HUNT     I2F(8)                /* y a ti hasta aqui */
 #define AMAL_BITE     15                    /* dano de una mordida */
 #define AMAL_HOLD     240                   /* 4 s pegado a la boquilla y empieza a morderte */
+#define AMAL_SHOT_CALM 150                  /* v58: cuadros sin morder despues de dispararlo */
+#define AMAL_LIFE     3600                  /* v60: un amalgama dura 1 minuto y se disuelve solo */
+#define AMAL_FLEE     I2F(7)                /* v58: a esta distancia los slimes huyen del amalgama */
 #define LARGO_R       floattof32(0.80)      /* radio de choque: ocupa mas lugar */
 #define LARGO_H       floattof32(1.20)
 #define LARGO_JUMP    8192                  /* todos los largos saltan alto (x2): necesitan muros altos */
@@ -630,6 +706,7 @@ static int siloTimer = 0;
 #define WALLS_H        floattof32(6.0)    /* v50: igual que el dibujo */
 #define COOP_FRAMES    1500               /* cada cuanto una pareja de gallinas cria */
 #define COOP_MAX       6
+#define COOP_STOCK     40                 /* v60: gallinas que caben en el nido de la casita */
 #define FEED_FRAMES    240                /* el alimentador suelta comida cada 4 s (si hay hambre) */
 static int plotUp[NUM_PLOTS];
 
@@ -663,7 +740,7 @@ static void machExtract(int vac);
 static const char *upName[NUM_ACTS] = { "Recolector", "Alimentador", "Muros altos", "Techo", "Luz lunar", "Irrigador", "Tierra nutr.", "Quitar crop", "Demoler" };
 static const int   upCost[NUM_ACTS] = { 500, 250, 350, 425, 500, 500, 350, 10, 100 };   /* v50: muros 350, techo 425, luz lunar 500 (Emi) */
 static const char *upDesc[NUM_ACTS] = { "Junta los plorts del corral.", "Da de comer solo al corral.", "Frena a los que saltan mucho.", "Frena a los que vuelan.", "Las Hadas no se van de dia.",
-    "El cultivo crece al doble.", "El doble de cosecha.", "Quita el cultivo para otro.", "Deja la parcela vacia." };
+    "Tambien se llena a las 18:00.", "El doble de cosecha.", "Quita el cultivo para otro.", "Deja la parcela vacia." };
 static int menuAct[NUM_ACTS], menuCount = 0, menuConfirm = 0;
 static int menuPlot = -1, menuSel = 0, nearPlot = -1, nearHouse = 0;
 static const char *noteText = "";
@@ -909,8 +986,23 @@ static int waterAt(f32 x, f32 z)
 }
 
 /* Pasillos entre zonas: ahi no se ponen arboles ni rocas para no taparlos */
+static int inGordoClear(f32 x, f32 z)
+{
+    int g;
+    for (g = 0; g < NUM_GORDOS; g++) {
+        int dx = F2I(x) - gordoDef[g].x, dz = F2I(z) - gordoDef[g].z;
+        if (dx * dx + dz * dz < GORDO_CLEAR * GORDO_CLEAR) return 1;
+    }
+    return 0;
+}
 static int inPassage(f32 x, f32 z)
 {
+    if (inGordoClear(x, z)) return 1;                  /* v63: el claro del Gordo */
+    {
+        int c;
+        for (c = 0; c < NUM_CAPS; c++)                   /* v64: el lugar de cada capsula */
+            if (abs(F2I(x) - capDef[c].x) < 3 && abs(F2I(z) - capDef[c].z) < 3) return 1;
+    }
     return (x > I2F(-9) && x < I2F(9) && z > I2F(2) && z < I2F(38)) ||
            (abs(F2I(x) + 92) < 14 && z > I2F(GAP_Z0 - 2) && z < I2F(GAP_Z1 + 2)) ||     /* v54: el paso a La Playa */
            (x > I2F(RANCH_X1) && x < I2F(CAN_X0) && z > I2F(CAN_GZ0 - 2) && z < I2F(CAN_GZ1 + 2));   /* paso a La Canada */
@@ -1340,6 +1432,10 @@ static f32 barrierTop(int plot)
     return BARRIER_H;
 }
 
+static f32 gordoScale(int g)                           /* v63: crece al comer */
+{
+    return GORDO_SCALE + GORDO_SCALE * clampi(gordoFed[g], 0, gordoDef[g].need) / (gordoDef[g].need * 4);
+}
 static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 {
     int i;
@@ -1356,6 +1452,18 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
         if (plants[i].active && FOOD_IS_FRUIT(plants[i].food))
             pushOutCircle(x, z, plants[i].x, plants[i].z, BUSH_R, radius);
 
+    {                                                   /* v64: las capsulas */
+        int c;
+        for (c = 0; c < NUM_CAPS; c++)
+            if (abs(*x - I2F(capDef[c].x)) < I2F(2) && abs(*z - I2F(capDef[c].z)) < I2F(2))
+                pushOutCircle(x, z, I2F(capDef[c].x), I2F(capDef[c].z), floattof32(0.42), radius);
+    }
+    {                                                   /* v63: los Gordos (mientras no revienten) */
+        int g;
+        for (g = 0; g < NUM_GORDOS; g++)
+            if (!((gordoDone >> g) & 1))
+                pushOutCircle(x, z, I2F(gordoDef[g].x), I2F(gordoDef[g].z), mulf32(gordoScale(g), floattof32(0.92)), radius);
+    }
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
     pushOutRect(x, z, radius, MKT_X + floattof32(0.32), MKT_X + floattof32(0.68), MKT_Z - floattof32(1.66), MKT_Z + floattof32(1.66));   /* la pantalla de atras */
     /* casa de cupula (v47/v48; v55 sin anexo, como la arreglo Emi): cupula y entrada */
@@ -1625,10 +1733,12 @@ static void sfxStopAll(void)
 #define SND_RATE      16384                 /* con este valor la DS toca justo a la velocidad del archivo */
 #define SND_MAXBYTES  (128 * 1024)          /* un efecto no puede pasar de 4 segundos */
 enum { SN_ASPIRAR, SN_ABSORBE, SN_ABSORBE_LARGO, SN_DISPARO, SN_VENDER1, SN_VENDER2,
-       SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_SALTO_JUG, SN_COUNT };
+       SN_SELECCION, SN_COMER, SN_SALTO1, SN_SALTO2, SN_SALTO_JUG,
+       SN_CHILLIDO1, SN_CHILLIDO2, SN_CHILLIDO3, SN_PLORT, SN_SUSTO, SN_COUNT };   /* v61: chillidos, plort y susto */
 static const char *const sndFile[SN_COUNT] = {
     "sfx_aspirar", "sfx_absorbe", "sfx_absorbe_largo", "sfx_disparo", "sfx_vender1", "sfx_vender2",
-    "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2", "sfx_salto_jugador" };
+    "sfx_seleccion", "sfx_comer", "sfx_salto1", "sfx_salto2", "sfx_salto_jugador",
+    "sfx_chillido1", "sfx_chillido2", "sfx_chillido3", "sfx_plort", "sfx_susto" };
 static s16 *sndData[SN_COUNT];              /* NULL = no esta en la SD: se usa el chip */
 static u32  sndBytes[SN_COUNT];
 static int  sndLoaded = 0;
@@ -1645,6 +1755,11 @@ static int sndPlayF(int id, int vol, int pan, int freq)
     return 1;
 }
 #define sndPlay(id, vol, pan)  sndPlayF(id, vol, pan, SND_RATE)
+/* v61: el mismo sonido nunca suena identico: tono un poco al azar (+-5%) */
+#define SND_VAR()              (SND_RATE - 820 + rand() % 1640)
+#define sndPlayV(id, vol, pan) sndPlayF(id, vol, pan, SND_VAR())
+/* v61: tono de la voz de cada slime (los chicos agudos, el Antiguo y el Lava mas graves) */
+static const short slimeVoice[7] = { 17600, 16900, 15800, 13900, 16400, 13200, 19400 };
 
 /* Cuanto se oye algo del mundo (0..128, 0 = muy lejos) y de que lado (pan) */
 static int sndPlace(f32 x, f32 z, int range, int *pan)
@@ -1659,13 +1774,26 @@ static int sndPlace(f32 x, f32 z, int range, int *pan)
 }
 
 /* Efecto grabado en un lugar del mundo. Devuelve 0 si no esta (para usar el chip). */
-static int sndAt(int id, f32 x, f32 z, int vol, int range)
+static int sndAtF(int id, f32 x, f32 z, int vol, int range, int freq)
 {
     int pan = 64, k;
     if (!sndData[id]) return 0;
     k = sndPlace(x, z, range, &pan);
-    if (k > 0) sndPlayF(id, vol * k / 128, pan, SND_RATE);
+    if (k > 0) sndPlayF(id, vol * k / 128, pan, freq);
     return 1;
+}
+static int sndAt(int id, f32 x, f32 z, int vol, int range) { return sndAtF(id, x, z, vol, range, SND_VAR()); }   /* v61: con tono variado */
+
+/* v61: chillido de un slime (con su voz y un poco al azar). Pocos a la vez. */
+static int voiceCool = 0;
+static void slimeSqueak(const Slime *s, int vol)
+{
+    int t = partA(s->type), f;
+    if (voiceCool > 0 || !sndData[SN_CHILLIDO1] || IS_AMAL(s->type)) return;
+    f = slimeVoice[t] + rand() % 1400 - 700;
+    if (IS_LARGO(s->type)) f = f * 4 / 5;
+    sndAtF(SN_CHILLIDO1 + rand() % 3, s->x, s->z, vol, 14, f);
+    voiceCool = 20;
 }
 
 /* Brinquito de un slime: los largos suenan mas grave. Pocos a la vez para no saturar. */
@@ -1698,10 +1826,10 @@ static void sndStopAll(void)
 }
 
 /* Los efectos del juego: el grabado si esta en la SD; si no, el de chip */
-#define SFX_ABSORB()      do { if (!sndPlay(SN_ABSORBE, 90, 64))        sfxPlay(DutyCycle_25, 420, 1250, 7, 70, 0, 72); } while (0)
+#define SFX_ABSORB()      do { if (!sndPlayV(SN_ABSORBE, 90, 64))        sfxPlay(DutyCycle_25, 420, 1250, 7, 70, 0, 72); } while (0)
 #define SFX_STICK()       do { if (!sndPlay(SN_ABSORBE_LARGO, 110, 64)) sfxPlay(DutyCycle_50, 170, 80, 12, 100, 0, 72); } while (0)
-#define SFX_FIRE()        do { if (!sndPlay(SN_DISPARO, 100, 64)) { sfxPlay(DutyCycle_25, 950, 260, 7, 80, 0, 72); sfxPlay(SFX_NOISE, 9000, 3000, 4, 40, 0, 72); } } while (0)
-#define SFX_SELL()        do { sellAlt ^= 1; if (!sndPlay(SN_VENDER1 + sellAlt, 95, 64)) { sfxPlay(DutyCycle_12, 1319, 1319, 7, 70, 0, 64); sfxPlay(DutyCycle_12, 1760, 1760, 12, 70, 6, 64); } } while (0)
+#define SFX_FIRE()        do { if (!sndPlayV(SN_DISPARO, 100, 64)) { sfxPlay(DutyCycle_25, 950, 260, 7, 80, 0, 72); sfxPlay(SFX_NOISE, 9000, 3000, 4, 40, 0, 72); } } while (0)
+#define SFX_SELL()        do { sellAlt ^= 1; if (!sndPlayV(SN_VENDER1 + sellAlt, 95, 64)) { sfxPlay(DutyCycle_12, 1319, 1319, 7, 70, 0, 64); sfxPlay(DutyCycle_12, 1760, 1760, 12, 70, 6, 64); } } while (0)
 #define SFX_JUMP()        do { if (!sndPlay(SN_SALTO_JUG, 100, 64)) { sfxPlay(DutyCycle_50, 140, 60, 6, 70, 0, 64); sfxPlay(SFX_NOISE, 1500, 400, 5, 60, 0, 64); } } while (0)
 #define SFX_BUY()         do { sfxPlay(DutyCycle_25, 784, 784, 6, 70, 0, 64); sfxPlay(DutyCycle_25, 1047, 1047, 6, 70, 5, 64); sfxPlay(DutyCycle_25, 1568, 1568, 10, 70, 10, 64); } while (0)
 #define SFX_ERROR()       sfxPlay(DutyCycle_50, 180, 140, 14, 70, 0, 64)
@@ -2033,6 +2161,7 @@ static void initPlots(void)
     memset(plotUp, 0, sizeof(plotUp));
     memset(feedAmt, 0, sizeof(feedAmt));  memset(feedKind, 0, sizeof(feedKind));
     memset(colAmt, 0, sizeof(colAmt));    memset(colKind, 0, sizeof(colKind));
+    memset(coopStock, 0, sizeof(coopStock));             /* v60 */
     nearMach = -1;
     heldLargo = -1;
     siloSel = 0;
@@ -2119,6 +2248,7 @@ static int tryUpgrade(int plot, int act)
         if (plotType[plot] == PLOT_GARDEN) plants[plot * SPOTS_PER].active = 0;
         memset(siloAmt[plot], 0, sizeof(siloAmt[plot]));
         feedAmt[plot] = 0;  colAmt[plot][0] = colAmt[plot][1] = 0;
+        coopStock[plot] = 0;                             /* v60 */
         plotType[plot] = PLOT_EMPTY;
         plotUp[plot] = 0;
     }
@@ -2155,15 +2285,13 @@ static void updatePlants(void)
             int dec = (plotUp[p->plot] & UP_IRRIG) ? 2 : 1;
             if (p->stage == 1) {
                 p->timer -= dec;
-                if (p->timer <= 0) {
+                if (p->timer <= 0) {                /* v60: la primera cosecha sale completa */
                     p->stage = 2;
-                    p->count = (plotUp[p->plot] & UP_SOIL) ? GARDEN_START * 2 : GARDEN_START;
+                    p->count = gardenCap(p->plot);
                     p->timer = GARDEN_REGROW;
                 }
-            } else if (p->stage == 2 && p->count < gardenCap(p->plot)) {
-                p->timer -= dec;
-                if (p->timer <= 0) { p->count++; p->timer = GARDEN_REGROW; }
             }
+            /* v60: ya no rebrota de a uno: se vuelve a llenar a las 6:00 (y a las 18:00 con irrigador), ver ranchRefill */
             continue;
         }
 
@@ -2258,6 +2386,7 @@ static int clockMinutes(void)
 }
 
 static void newMarketDay(void);
+static void ranchRefill(int evening);
 
 /* Avanza el reloj y calcula la luz y el color del cielo */
 static int dayLightK = 32, daySkyR = 14, daySkyG = 24, daySkyB = 31;
@@ -2267,6 +2396,8 @@ static void updateDayNight(void)
 
     dayClock++;
     if (dayClock >= DAY_FRAMES) { dayClock = 0;  newMarketDay(); }   /* medianoche: precios del dia nuevo */
+    if (dayClock == 6 * HOUR_FRAMES) ranchRefill(0);                    /* v60: amanece: huertos y nidos llenos */
+    else if (dayClock == 18 * HOUR_FRAMES) ranchRefill(1);              /* v60: tarde: otra vez los que tienen irrigador */
     h10 = clockMinutes() / 6;
 
     if (h10 < 40)        t = 0;                                   /* noche */
@@ -2905,7 +3036,7 @@ static void hudTop(void)
 /* ================================================================== */
 #define LM_MAX     6                        /* opciones como maximo (con big = 1) */
 #define LM_BUTTON  (-2)
-enum { LM_PRICE, LM_DONE, LM_EMPTY, LM_NOTHING };   /* que va a la derecha de cada opcion */
+enum { LM_PRICE, LM_DONE, LM_EMPTY, LM_NOTHING, LM_NEW };   /* que va a la derecha de cada opcion (v65: LM_NEW = "nuevo") */
 typedef struct {
     int id;                                 /* numero propio del menu (distinto en cada uno) */
     const char *title;                      /* fila 1, en color resaltado */
@@ -2938,8 +3069,8 @@ static void lmDraw(const ListMenu *m)
 {
     int i, mask = 0, iconCol = 3, br = lmButtonRow(m), len;
     for (i = 0; i < m->count; i++) {
-        mask = mask * 5 + m->state[i];
-        if (m->icon[i]) { mask += 4; iconCol = 5; }
+        mask = mask * 10 + m->state[i];
+        if (m->icon[i]) { mask += 5; iconCol = 5; }
     }
     {
         int sr = TOUCH_Y0 / 8 + 1 + m->sel * 2;              /* fila de la opcion elegida */
@@ -2967,6 +3098,7 @@ static void lmDraw(const ListMenu *m)
         uiText(iconCol, row, tc, "%s", m->name[i]);
         if (m->state[i] == LM_DONE)       uiText(24, row, sel ? TX_ONSEL : TX_GOOD, "listo");
         else if (m->state[i] == LM_EMPTY) uiText(23, row, sel ? TX_ONSEL : TX_DIM, "(vacio)");
+        else if (m->state[i] == LM_NEW)   uiText(24, row, sel ? TX_ONSEL : TX_ACCENT, "nuevo");
         else if (m->state[i] == LM_PRICE) { uiCoin(192, row * 8); uiText(25, row, tc, "%d", m->price[i]); }
     }
     if (m->big && m->desc2) {                             /* v57: lista grande con 2 lineas abajo */
@@ -3020,8 +3152,7 @@ static void upgradeMenuDef(ListMenu *m)
         static char st[40];
         int nG, nR;
         coopCount(menuPlot, &nG, &nR);
-        snprintf(st, sizeof st, "Gallinas %d  Gallos %d: %s", nG, nR,
-                 nG + nR >= COOP_MAX ? "lleno" : (nG && nR) ? "crian" : nG >= 2 ? "lento" : "nada");
+        snprintf(st, sizeof st, "Gallinas %d Gallos %d. Nido: %d", nG, nR, coopStock[menuPlot]);
         m->desc = st;
     }
     m->note = noteTimer > 0 ? noteText : NULL;
@@ -3134,12 +3265,19 @@ static void tallerMenuDef(ListMenu *m)
 /* Cada celda del mapa es de 4 x 4 unidades (igual que el terreno) y   */
 /* se ve con 2 x 2 pixeles. Al principio solo se conoce el rancho.     */
 /* ------------------------------------------------------------------ */
-#define MAP_X0     (-136)                   /* esquina del mapa en el mundo (x) */
-#define MAP_Z0     (-132)                   /* (z: arriba del mapa = norte = -z) */
-#define MAP_W      68                       /* celdas: x de -136 a 136 */
-#define MAP_H      64                       /*         z de -132 a 124 */
+/* v58: el mapa crecio para que entren la cueva (al norte), Las Ruinas y la orilla de la playa.
+ * El de antes (v45-v57) iba de x -136..136 y z -132..124; los guardados viejos se pasan al nuevo. */
+#define MAP_X0     (-132)                   /* esquina del mapa en el mundo (x) */
+#define MAP_Z0     (-152)                   /* (z: arriba del mapa = norte = -z) */
+#define MAP_W      70                       /* celdas: x de -132 a 148 */
+#define MAP_H      68                       /*         z de -152 a 120 */
 #define MAP_BYTES  ((MAP_W * MAP_H + 7) / 8)
-#define MAP_PX     9                       /* donde va en la pantalla de abajo */
+#define OMAP_X0    (-136)                   /* el mapa de antes (para los guardados viejos) */
+#define OMAP_Z0    (-132)
+#define OMAP_W     68
+#define OMAP_H     64
+#define OMAP_BYTES ((OMAP_W * OMAP_H + 7) / 8)
+#define MAP_PX     7                       /* donde va en la pantalla de abajo */
 #define MAP_PY     48
 #define MAP_SEE    5                        /* radio que se descubre (celdas: 20 unidades) */
 static u8  mapSeen[MAP_BYTES];              /* 1 bit por celda: ya la viste (se guarda) */
@@ -3243,6 +3381,31 @@ static int mapUpdate(f32 px, f32 pz)
     return 1;
 }
 
+/* v58: pasar el mapa viejo (68 x 64 desde -136, -132) al nuevo, y al reves */
+static void mapFromOld(const u8 *old)
+{
+    int i, j;
+    memset(mapSeen, 0, sizeof mapSeen);
+    for (j = 0; j < OMAP_H; j++)
+        for (i = 0; i < OMAP_W; i++) {
+            int ko = j * OMAP_W + i, ni = i + (OMAP_X0 - MAP_X0) / CELL, nj = j + (OMAP_Z0 - MAP_Z0) / CELL, k;
+            if (!((old[ko >> 3] >> (ko & 7)) & 1) || ni < 0 || nj < 0 || ni >= MAP_W || nj >= MAP_H) continue;
+            k = nj * MAP_W + ni;
+            mapSeen[k >> 3] |= (u8)(1 << (k & 7));
+        }
+}
+static void mapToOld(u8 *old)
+{
+    int i, j;
+    memset(old, 0, OMAP_BYTES);
+    for (j = 0; j < OMAP_H; j++)
+        for (i = 0; i < OMAP_W; i++) {
+            int ko = j * OMAP_W + i, ni = i + (OMAP_X0 - MAP_X0) / CELL, nj = j + (OMAP_Z0 - MAP_Z0) / CELL;
+            if (ni < 0 || nj < 0 || ni >= MAP_W || nj >= MAP_H || !MAP_SEEN(nj * MAP_W + ni)) continue;
+            old[ko >> 3] |= (u8)(1 << (ko & 7));
+        }
+}
+
 static int mapPercent(void) { return mapOpenTot ? mapOpenSeen * 100 / mapOpenTot : 0; }
 
 /* Boton MAPA del panel de abajo (en pixeles) */
@@ -3255,6 +3418,9 @@ static int mapPercent(void) { return mapOpenTot ? mapOpenSeen * 100 / mapOpenTot
 #define MAPCLOSE_X1 246
 #define MAPCLOSE_Y0 161
 #define MAPCLOSE_Y1 183
+/* v65: boton SLIMEPEDIA del mapa */
+#define MAPPEDIA_Y0 129
+#define MAPPEDIA_Y1 152
 /* Pixel del mapa para un punto del mundo */
 #define MAP_SX(x)  (MAP_PX + (((x) >> 12) - MAP_X0) / 2)
 #define MAP_SY(z)  (MAP_PY + (((z) >> 12) - MAP_Z0) / 2)
@@ -3302,6 +3468,13 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
     }
     uiFill(MAP_SX(HOUSE_X) - 2, MAP_SY(HOUSE_Z) - 2, MAP_SX(HOUSE_X) + 3, MAP_SY(HOUSE_Z) + 3, UC_HOUSE);
     uiFill(MAP_SX(MKT_X) - 1, MAP_SY(MKT_Z) - 2, MAP_SX(MKT_X) + 2, MAP_SY(MKT_Z) + 3, UC_MKT);
+    for (i = 0; i < NUM_GORDOS; i++) {                     /* v63: Gordo (dorado) o su teletransportador (blanco) */
+        f32 gx = I2F(gordoDef[i].x), gz = I2F(gordoDef[i].z);
+        int mi = (gordoDef[i].x - MAP_X0) / 4, mj = (gordoDef[i].z - MAP_Z0) / 4;
+        if (mi < 0 || mj < 0 || mi >= MAP_W || mj >= MAP_H || !MAP_SEEN(mj * MAP_W + mi)) continue;
+        uiFill(MAP_SX(gx) - 2, MAP_SY(gz) - 2, MAP_SX(gx) + 3, MAP_SY(gz) + 3, UC_BLACK);
+        uiFill(MAP_SX(gx) - 1, MAP_SY(gz) - 1, MAP_SX(gx) + 2, MAP_SY(gz) + 2, ((gordoDone >> i) & 1) ? UC_WHITE : UC_COIN);
+    }
 
     /* tu: un punto con una rayita hacia donde miras */
     {
@@ -3313,7 +3486,7 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
 
     /* a la derecha: zonas conocidas, simbolos y cuanto llevas */
     for (i = 0; i < NUM_ZONES; i++) {
-        int z = zoneOrd[i], row = 5 + i * 2, known = (mapZones >> z) & 1;
+        int z = zoneOrd[i], row = 5 + i, known = (mapZones >> z) & 1;      /* v65: un renglon por zona */
         const char *nm = zoneName[z];
         int len = (int)strlen(nm);
         if (len > 12) { const char *sp = strchr(nm, ' ');  if (sp) len = (int)(sp - nm); }   /* nombre largo: la primera palabra */
@@ -3321,14 +3494,650 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
         if (known) uiText(20, row, TX_NORMAL, "%.*s", len > 12 ? 12 : len, nm);
         else uiText(20, row, TX_DIM, "???");
     }
-    uiFill(152, 17 * 8 + 1, 157, 17 * 8 + 6, UC_HOUSE);   uiText(20, 17, TX_DIM, "Casa");
-    uiFill(153, 18 * 8 + 1, 156, 18 * 8 + 7, UC_MKT);     uiText(20, 18, TX_DIM, "Mercado");
-    uiText(20, 19, TX_ACCENT, "%d%% visto", mapPercent());
+    uiText(19, 11, TX_DIM, "Capsulas %d/%d", capsCount(), NUM_CAPS);   /* v64 */
+    uiFill(152, 12 * 8 + 1, 157, 12 * 8 + 6, UC_HOUSE);   uiText(20, 12, TX_DIM, "Casa");
+    uiFill(153, 13 * 8 + 1, 156, 13 * 8 + 7, UC_MKT);     uiText(20, 13, TX_DIM, "Mercado");
+    uiText(20, 14, TX_ACCENT, "%d%% visto", mapPercent());
+    uiButton(17, MAPCLOSE_X0, MAPCLOSE_X1);                /* v65 */
+    uiText(20, 17, TX_WHITE, "SLIMEPEDIA");
     uiButton(21, MAPCLOSE_X0, MAPCLOSE_X1);
     uiText(22, 21, TX_WHITE, "CERRAR");
     uiEnd();
 }
 
+
+/* ================================================================== */
+/* v65: SLIMEPEDIA                                                     */
+/* Un libro con una entrada por slime, comida, recurso y zona, y las   */
+/* notas de Lupe (la ranchera de antes) que vienen en las capsulas.    */
+/* Cada entrada se desbloquea la primera vez que la ves de cerca.      */
+/* Se abre con SELECT (lejos de todo), desde el MAPA o en la casa.     */
+/* Los TEXTOS se escriben en herramientas/slimepedia_textos.py.        */
+/* ================================================================== */
+#define PEDIA_TILDES  1                     /* 0 = sin acentos (por si la letra de alguna DS no los trae) */
+#define PEDIA_CATS    5
+#define PEDIA_PER     6                     /* entradas por pagina de la lista */
+#define PEDIA_COLS    28                    /* letras por renglon al leer */
+#define PEDIA_ROWS    13                    /* renglones por pagina al leer */
+#define PEDIA_MAXLN   48
+enum { PI_SLIME, PI_LARGO, PI_AMAL, PI_GORDO, PI_ITEM, PI_ZONE, PI_NOTE };
+typedef struct { u8 cat, icon; short arg; const char *name, *hint, *text; } PediaEntry;
+
+/* ---- SLIMEPEDIA: TEXTOS (generado) ---- */
+#define PEDIA_N  47
+static const PediaEntry pediaDef[PEDIA_N] = {
+    { 0, PI_SLIME, 0, "Slime Fresa", "Vive en las Llanuras",
+      "El primer slime que conoce todo ranchero. Es rosado, tranquilo y muy confiado: se deja aspirar sin hacer drama.\nCome DE TODO: frutas, verduras y carne. No tiene favorita, as\xA1" " que cualquier bocado le saca un plort.\nSu plort es el m\xA0" "s barato del mercado, pero como nunca hace berrinche con la comida, es perfecto para empezar tu rancho.\nVive en las Llanuras Slime y en La Playa." },
+    { 0, PI_SLIME, 1, "Slime Ar\xA0" "ndano", "Vive en la Cantera",
+      "Azul y muy glot\xA2" "n. Tiene el mejor olfato de todos los slimes: huele la comida desde mucho m\xA0" "s lejos y salta hacia ella m\xA0" "s r\xA0" "pido que nadie.\nSolo come FRUTA. Su favorita es la Mora: con ella suelta 2 plorts.\nVive en la Cantera A\xA4" "il y tambi\x82" "n se asoma por La Playa. Las moras crecen en los arbustos de la cantera." },
+    { 0, PI_SLIME, 2, "Slime Ambar", "Vive en el Denso Verde",
+      "Color miel y de buen coraz\xA2" "n. Pasa el d\xA1" "a rodando entre las ra\xA1" "ces del Denso Verde.\nSolo come VERDURAS. Su favorita es la Calabaza, que crece en esa misma zona.\nEn el Denso Verde duerme un Gordo Ambar enorme. Dicen que si le das suficientes verduras pasa algo incre\xA1" "ble." },
+    { 0, PI_SLIME, 3, "Slime Lava", "Vive en la Cantera",
+      "Rojo oscuro y calientito... demasiado calientito. Si lo tocas te quema un poco, as\xA1" " que mejor asp\xA1" "ralo r\xA0" "pido.\nSolo come CARNE. Su favorito es el Gallo. Salta muy alto: en el corral conviene ponerle muros altos.\nVive en la Cantera A\xA4" "il junto a los Ar\xA0" "ndanos. Su plort se vende caro." },
+    { 0, PI_SLIME, 4, "Slime Lim\xA2" "n", "Vive en el Denso Verde",
+      "Amarillo, \xA0" "cido y lleno de energ\xA1" "a. Rebota el doble de alto que un slime normal: sin muros altos se te escapa del corral.\nSolo come VERDURAS. Su favorito es el Pepino, que crece en el Denso Verde.\nComparte el bosque con los Ambar." },
+    { 0, PI_SLIME, 5, "Slime Antiguo", "Vive en Las Ruinas",
+      "Morado y muy viejo, o eso parece. Le encanta dormir: de 10:00 a 17:00 se echa una siesta si no tiene mucha hambre. Un susto o comida cerca lo despiertan.\nSolo come FRUTA. Su favorita es la Naranja. Salta alto.\nVive en Las Ruinas. Su plort es de los m\xA0" "s valiosos." },
+    { 0, PI_SLIME, 6, "Slime Hada", "Sale de noche",
+      "Un slime lila con alitas que solo sale de NOCHE. Flota y cae despacito.\nCon la luz del d\xA1" "a se desvanece en unos 30 segundos. Si lo quieres en tu rancho, ponle Luz lunar a su corral. Y techo, porque vuela.\nSolo come FRUTA. Su favorita es la Luna, que crece en las Llanuras Slime. Su plort es el m\xA0" "s caro de todos." },
+    { 0, PI_LARGO, 0, "Slimes largos", "Dale un plort a un slime",
+      "Si un slime se come el plort de OTRO tipo, se vuelve un largo: una mezcla de los dos, m\xA0" "s grande y saltar\xA1" "n.\nCome lo de sus dos partes y suelta un plort de cada tipo (4 si le das la favorita de alguna).\nNo cabe en la mochila: la aspiradora lo deja pegado a la boquilla y se suelta disparando.\nCUIDADO: un largo nunca debe comerse un tercer plort." },
+    { 0, PI_AMAL, 0, "Slime amalgama", "Algo que no debe pasar...",
+      "Lo que pasa cuando un largo se come un tercer plort. Morado lodoso, con muchos ojos y p\xA3" "as.\nNo come comida: come SLIMES. Si lo traes pegado a la boquilla mucho rato, te muerde. Los dem\xA0" "s slimes le tienen miedo y huyen.\nEl agua lo deshace. Por suerte no dura: en un minuto se disuelve solo." },
+    { 0, PI_GORDO, 2, "Gordos", "Gigantes en zonas lejanas",
+      "Slimes GIGANTES que no se mueven de su lugar. Hay tres: el Ambar en el Denso Verde, el Lava en la Cantera A\xA4" "il y el Antiguo en Las Ruinas.\nDisp\xA0" "rales su comida (la favorita cuenta doble). Cuando se llenan... \xAD" "revientan! Sueltan un mont\xA2" "n de plorts y recursos.\nDonde estaban queda un teletransportador de ida y vuelta a tu rancho." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_BAYA, "Baya", "Arbustos de todas partes",
+      "La fruta m\xA0" "s com\xA3" "n. Crece en arbustos por todo el mapa. Ning\xA3" "n slime la tiene de favorita, pero todos los que comen fruta la aceptan con gusto.\nPuedes sembrarla en un huerto: disp\xA0" "rala sobre la tierra oscura." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_RAIZ, "Ra\xA1" "z", "Casi en todas partes",
+      "Una verdura morada y terrosa. Sale en casi todas las zonas.\nAl Ambar y al Lim\xA2" "n les sirve, aunque no es su favorita. Tambi\x82" "n se puede sembrar en un huerto." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_GALLINA, "Gallina", "Corretea por la pradera",
+      "Carne con patas. Las gallinas silvestres corretean por la pradera: asp\xA1" "ralas para llev\xA0" "rtelas.\nEn un gallinero, gallinas y un gallo cr\xA1" "an m\xA0" "s gallinas, y cada ma\xA4" "ana el nido se llena.\nSe las comen los Lava y los Fresa." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_MORA, "Mora", "Arbustos de la Cantera",
+      "Fruta oscura y dulce. Crece en los arbustos de la Cantera A\xA4" "il.\nEs la favorita del Ar\xA0" "ndano: con ella suelta 2 plorts." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_NARANJA, "Naranja", "Arbustos de Las Ruinas",
+      "Fruta jugosa que crece en Las Ruinas y en La Playa.\nEs la favorita del Antiguo. Si\x82" "mbrala en el rancho y tendr\xA0" "s siestas muy productivas." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_LUNA, "Luna", "Crece en las Llanuras",
+      "Una fruta p\xA0" "lida que crece en las Llanuras Slime. Dicen que brilla un poquito de noche.\nEs la favorita del Hada. Con un huerto de Lunas tus Hadas estar\xA0" "n felices." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_CALABAZA, "Calabaza", "Crece en el Denso Verde",
+      "Verdura grande y naranja del Denso Verde.\nEs la favorita del Ambar: con ella suelta 2 plorts. Al Gordo Ambar le encanta: le cuenta doble." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_PEPINO, "Pepino", "Crece en el Denso Verde",
+      "Verdura verde y crujiente del Denso Verde.\nEs la favorita del Lim\xA2" "n: con \x82" "l suelta 2 plorts." },
+    { 1, PI_ITEM, ITEM_FOOD0 + F_GALLO, "Gallo", "Entre las gallinas",
+      "El gallo es m\xA0" "s raro que la gallina: m\xA0" "s o menos uno de cada tres.\nEs la carne favorita del Lava. En el gallinero hace falta un gallo para que nazcan gallinas." },
+    { 2, PI_ITEM, ITEM_RES0 + R_PIEDRA, "Piedra de color", "Vetas de la Cantera",
+      "Piedritas de colores que se aspiran de las vetas de la Cantera A\xA4" "il. Cada veta da 3 al d\xA1" "a.\nDisp\xA0" "ralas en el taller, junto a tu casa: sirven para muchas mejoras." },
+    { 2, PI_ITEM, ITEM_RES0 + R_RESINA, "Resina", "Vetas del Denso Verde",
+      "Resina dorada y pegajosa de los \xA0" "rboles del Denso Verde. Se aspira de sus vetas.\nEl taller la usa para la mochila, la vida y el jetpack." },
+    { 2, PI_ITEM, ITEM_RES0 + R_CRISTAL, "Cristal", "Dentro de una cueva",
+      "Cristales celestes que solo crecen dentro de la Cueva A\xA4" "il, al norte de la cantera.\nSirven para las mejoras m\xA0" "s fuertes: la vida y el tanque de agua." },
+    { 2, PI_ITEM, ITEM_RES0 + R_CONCHA, "Concha", "En la arena de La Playa",
+      "Conchas rayadas de La Playa. Hay muchas en la arena.\nEl taller las usa para la mochila, las botas y el tanque de agua." },
+    { 2, PI_ITEM, ITEM_RES0 + R_CORAL, "Coral", "Junto al mar",
+      "Coral rojo que solo sale en la orilla, muy cerca del mar slime. \xAD" "No te acerques demasiado!\nSirve para las botas, el jetpack, la vida y el tanque." },
+    { 2, PI_ITEM, ITEM_RES0 + R_PIEZA, "Pieza antigua", "Entre columnas viejas",
+      "Piezas de m\xA0" "quinas que nadie sabe qui\x82" "n construy\xA2" ". Est\xA0" "n tiradas en Las Ruinas.\nEl taller las usa para las mejoras m\xA0" "s avanzadas." },
+    { 3, PI_ZONE, 3, "El Rancho", "Tu hogar",
+      "Tu hogar: una cuenca rodeada de monta\xA4" "as con una sola puerta al norte.\nAqu\xA1" " est\xA0" "n tu casa (dormir y guardar), el mercado de plorts, el taller y las parcelas: corrales, huertos, silos y gallineros.\nEn el rancho no aparecen slimes silvestres: el lugar es para los tuyos." },
+    { 3, PI_ZONE, 4, "La Ca\xA4" "ada", "Se compra en un letrero",
+      "Una ampliaci\xA2" "n del rancho al este. Se compra en el letrero de su entrada por $2000.\nTrae 3 parcelas m\xA0" "s para que tu rancho siga creciendo." },
+    { 3, PI_ZONE, 2, "Llanuras Slime", "Afuera del rancho",
+      "La pradera abierta que rodea tu rancho. Aqu\xA1" " viven los Fresa, crecen bayas, ra\xA1" "ces y Lunas, y corretean las gallinas.\nTiene un lago y un r\xA1" "o de agua dulce: ah\xA1" " puedes llenar el tanque de agua. De noche salen las Hadas." },
+    { 3, PI_ZONE, 5, "Denso Verde", "Un bosque al este",
+      "Un bosque de \xA0" "rboles gigantes al este. Viven los Ambar y los Lim\xA2" "n, y crecen calabazas y pepinos.\nDe sus \xA0" "rboles se saca resina. En un claro duerme el Gordo Ambar." },
+    { 3, PI_ZONE, 6, "Cantera A\xA4" "il", "Rocas azules al norte",
+      "Una cantera de roca azulada al norte. Viven los Ar\xA0" "ndanos y los Lava, y crecen moras.\nTiene vetas de piedras de colores, al Gordo Lava y la entrada a una cueva." },
+    { 3, PI_ZONE, 0, "Cueva A\xA4" "il", "Al norte de la cantera",
+      "Una cueva oscura al norte de la Cantera A\xA4" "il. Ah\xA1" ", y solo ah\xA1" ", crecen los cristales.\nDicen que alguien dej\xA2" " una c\xA0" "psula en lo m\xA0" "s hondo." },
+    { 3, PI_ZONE, 7, "Las Ruinas", "Muy al noreste",
+      "Restos de construcciones antiguas con columnas de piedra. Viven los Antiguos y crecen naranjas.\nAqu\xA1" " se encuentran piezas antiguas, y el Gordo Antiguo espera muchas frutas." },
+    { 3, PI_ZONE, 8, "La Playa", "Detr\xA0" "s del risco del oeste",
+      "Al oeste, detr\xA0" "s de un risco con un solo paso: arena, conchas, coral... y el mar slime.\nEl mar slime es espeso y no se puede nadar. Si te hundes pierdes la mochila y despiertas junto a tu casa a las 6:00." },
+    { 4, PI_NOTE, 0, "Mi primer Fresa", "C\xA0" "psula en las Llanuras",
+      "Mi primer slime fue un Fresa. Le puse Chicle. Me segu\xA1" "a a todos lados y se com\xA1" "a TODO lo que dejaba en la mesa.\nUn consejo: los slimes contentos sueltan plorts, y los plorts se venden en el mercado. Pero no vendas muchos del mismo tipo el mismo d\xA1" "a: el precio baja.\n- Lupe" },
+    { 4, PI_NOTE, 1, "Bienvenida", "C\xA0" "psula en las Llanuras",
+      "Si est\xA0" "s leyendo esto, ya eres el nuevo ranchero. \xAD" "Bienvenido!\nMe llamo Lupe. Cuid\x82" " este rancho muchos a\xA4" "os antes que t\xA3" ". Escond\xA1" " c\xA0" "psulas como esta por todo el mapa, con algo de dinero y unas notas. Consid\x82" "ralas mi regalo.\nBusca bien: me gustaban los rincones pegados a los riscos.\n- Lupe" },
+    { 4, PI_NOTE, 2, "El mar slime", "C\xA0" "psula en las Llanuras",
+      "Detr\xA0" "s de este risco est\xA0" " la playa. Es preciosa, pero ten cuidado con el mar slime: es espeso como atole. Una vez me ca\xA1" " y despert\x82" " junto a mi casa sin la mochila.\nLas conchas de la arena y el coral de la orilla valen la pena. Nom\xA0" "s no te quedes so\xA4" "ando viendo las olas.\n- Lupe" },
+    { 4, PI_NOTE, 3, "Arboles gigantes", "C\xA0" "psula en el Denso Verde",
+      "El Denso Verde me hac\xA1" "a sentir chiquita. Esos \xA0" "rboles ya eran viej\xA1" "simos cuando yo llegu\x82" ".\nLa resina que sueltan sirve para casi todo en el taller. Y los Lim\xA2" "n... \xAD" "ay, los Lim\xA2" "n! Si no les pones muros altos, amaneces con medio corral vac\xA1" "o.\n- Lupe" },
+    { 4, PI_NOTE, 4, "Don Gordo", "C\xA0" "psula en el Denso Verde",
+      "Hay un slime ENORME dormido en un claro del bosque. Le dije Don Gordo. Le avent\x82" " verduras toda una tarde y no pasaba nada... hasta que de pronto: \xAD" "PUM!\nLlovieron plorts. Y donde estaba qued\xA2" " una plataforma que me llevaba directo al rancho. Nunca entend\xA1" " c\xA2" "mo.\n- Lupe" },
+    { 4, PI_NOTE, 5, "Huertos", "C\xA0" "psula en el Denso Verde",
+      "Los slimes comen mucho. MUCHO. Cuando me cans\x82" " de salir a juntar calabazas, empec\x82" " a sembrarlas en el rancho.\nDispara una fruta o verdura sobre la tierra oscura de un huerto y se planta sola. Con el irrigador cosechas dos veces al d\xA1" "a.\n- Lupe" },
+    { 4, PI_NOTE, 6, "Ojo con el Lava", "C\xA0" "psula en la Cantera",
+      "La primera vez que agarr\x82" " un Lava con la mano me quem\x82" " los dedos. Aprende de m\xA1" " y usa la aspiradora.\nA los Lava les encanta la carne, sobre todo el gallo. Un gallinero cerca de su corral te ahorra muchos viajes.\n- Lupe" },
+    { 4, PI_NOTE, 7, "Carnada de moras", "C\xA0" "psula en la Cantera",
+      "Los Ar\xA0" "ndanos huelen una mora desde lej\xA1" "simos. Una vez dej\x82" " una canasta en la cantera y en un minuto ten\xA1" "a diez Ar\xA0" "ndanos encima.\nSi los quieres juntar, ponles moras de carnada. Nunca falla.\n- Lupe" },
+    { 4, PI_NOTE, 8, "La cueva", "C\xA0" "psula en una cueva",
+      "Encontr\x82" " esta cueva persiguiendo a un Ar\xA0" "ndano. Adentro brillan cristales que no he visto en ning\xA3" "n otro lugar.\nDej\x82" " esta c\xA0" "psula aqu\xA1" " porque sab\xA1" "a que solo alguien curioso de verdad llegar\xA1" "a hasta el fondo. Felicidades: eres de los m\xA1" "os.\n- Lupe" },
+    { 4, PI_NOTE, 9, "\xA8" "Qui\x82" "n hizo esto?", "C\xA0" "psula en Las Ruinas",
+      "Pas\x82" " muchas noches en Las Ruinas pregunt\xA0" "ndome qui\x82" "n levant\xA2" " estas columnas. Las piezas que encuentras tiradas parecen partes de m\xA0" "quinas... \xA8" "m\xA0" "quinas para slimes?\nLos Antiguos son los \xA3" "nicos que viven aqu\xA1" ". Duermen la siesta como si cuidaran el lugar.\n- Lupe" },
+    { 4, PI_NOTE, 10, "Nunca tres", "C\xA0" "psula en Las Ruinas",
+      "Un d\xA1" "a un Fresa se comi\xA2" " un plort de Ar\xA0" "ndano y se volvi\xA2" " algo nuevo: grande, de dos colores, \xAD" "y daba plorts de los dos!\nPero escucha bien: NUNCA dejes que un largo se coma un tercer plort. Lo que sale de ah\xA1" " no es bonito. Si pasa, busca agua.\n- Lupe" },
+    { 4, PI_NOTE, 11, "Noches de Hadas", "C\xA0" "psula en La Playa",
+      "Mis noches favoritas eran las de Hadas. Salen cuando oscurece y flotan como lucecitas.\nCon el sol se desvanecen. Tard\x82" " a\xA4" "os en descubrir que una luz especial en el corral las hace quedarse. Ahora t\xA3" " ya lo sabes.\n- Lupe" },
+    { 4, PI_NOTE, 12, "M\xA0" "s all\xA0" " del mar", "C\xA0" "psula en La Playa",
+      "En los d\xA1" "as claros, desde esta esquina se alcanza a ver otra tierra del otro lado del mar slime.\nDicen que all\xA0" " hay slimes que nunca hemos visto. Alg\xA3" "n d\xA1" "a voy a construir un barco para ir a conocerlos.\n- Lupe" },
+    { 4, PI_NOTE, 13, "Hasta pronto", "C\xA0" "psula en La Playa",
+      "Cuando encuentres todas mis notas, vas a conocer este lugar tan bien como yo.\nMe fui en un barco a buscar esa tierra del otro lado del mar. El rancho ahora es tuyo: cu\xA1" "dalo, quiere a tus slimes y nunca dejes de explorar.\nNos vemos del otro lado.\n- Lupe" },
+};
+/* ---- FIN TEXTOS ---- */
+
+/* numero de algunas entradas (el orden de la lista de textos) */
+#define PE_LARGO   7
+#define PE_AMAL    8
+#define PE_GORDO   9
+#define PE_FOOD0   10
+#define PE_RES0    19
+#define PE_RANCH   25
+#define PE_CANADA  26
+#define PE_CAVE    30
+#define PE_NOTE0   33
+static const signed char pediaZoneEntry[NUM_ZONES] = { 27, PE_RANCH, 28, 29, 31, 32 };   /* por zona (Z_...) */
+static const char *const pediaCatName[PEDIA_CATS] = { "SLIMES", "COMIDA", "RECURSOS", "ZONAS", "NOTAS" };
+static u32 pediaSeen[2], pediaRead[2];      /* bits: ya la viste / ya la leiste (se guardan) */
+static int pediaOpen = 0, pediaCat = 0, pediaSel[PEDIA_CATS], pediaRd = -1, pediaPg = 0, pediaQuiet = 0;
+static char pediaLn[PEDIA_MAXLN][PEDIA_COLS + 1];
+static int pediaLines = 0;
+#define PEDIA_HAS(b, i)  (((b)[(i) >> 5] >> ((i) & 31)) & 1)
+#define PEDIA_SET(b, i)  ((b)[(i) >> 5] |= 1u << ((i) & 31))
+typedef char pediaCabeEnElGuardado[(PEDIA_N <= 64) ? 1 : -1];
+
+static int pediaFirst(int cat) { int i; for (i = 0; i < PEDIA_N; i++) if (pediaDef[i].cat == cat) return i; return 0; }
+static int pediaCount(int cat) { int i, n = 0; for (i = 0; i < PEDIA_N; i++) n += pediaDef[i].cat == cat; return n; }
+static int pediaNumSeen(int cat, int onlyNew)
+{
+    int i, n = 0;
+    for (i = 0; i < PEDIA_N; i++)
+        if ((cat < 0 || pediaDef[i].cat == cat) && PEDIA_HAS(pediaSeen, i) && (!onlyNew || !PEDIA_HAS(pediaRead, i))) n++;
+    return n;
+}
+
+/* La descubres: se marca y sale un aviso abajo (loud = 0: sin aviso, p. ej. la nota de una capsula) */
+static void pediaUnlock(int id, int loud)
+{
+    static char msg[40];
+    if (id < 0 || id >= PEDIA_N || PEDIA_HAS(pediaSeen, id)) return;
+    PEDIA_SET(pediaSeen, id);
+    if (pediaQuiet || !loud) return;
+    snprintf(msg, sizeof msg, strlen(pediaDef[id].name) <= 12 ? "Slimepedia: %s" : "Pedia: %s", pediaDef[id].name);
+    noteText = msg;  noteTimer = 200;  hudDirty = 1;
+    if (!sndPlayF(SN_SELECCION, 90, 64, 21000)) sfxPlay(DutyCycle_12, 1900, 2400, 6, 50, 0, 64);
+}
+static void pediaUnlockKind(int t, int loud)                /* un slime (puro, largo o amalgama) */
+{
+    if (IS_AMAL(t)) { pediaUnlock(PE_AMAL, loud); return; }
+    if (IS_LARGO(t)) pediaUnlock(PE_LARGO, loud);
+    pediaUnlock(partA(t), loud);
+    pediaUnlock(partB(t), loud);
+}
+static void pediaUnlockItem(int k, int loud)                /* algo de la mochila o suelto */
+{
+    if (k < 0 || k >= NUM_ITEMS) return;
+    if (IS_SLIME(k)) pediaUnlock(k - ITEM_SLIME0, loud);
+    else if (IS_FOOD(k)) pediaUnlock(PE_FOOD0 + k - ITEM_FOOD0, loud);
+    else if (IS_RES(k)) pediaUnlock(PE_RES0 + k - ITEM_RES0, loud);
+}
+
+/* Cada 16 cuadros: lo que tienes cerca se descubre */
+static void pediaScan(f32 px, f32 pz)
+{
+    int i, z;
+#define PNEAR(x, z, r)  (abs((x) - px) < I2F(r) && abs((z) - pz) < I2F(r))
+    for (z = 0; z < NUM_ZONES; z++) if ((mapZones >> z) & 1) pediaUnlock(pediaZoneEntry[z], 1);
+    if (caveIn) pediaUnlock(PE_CAVE, 1);
+    if (expOpen & EXP_CANADA) pediaUnlock(PE_CANADA, 1);
+    for (i = 0; i < MAX_SLIMES; i++)
+        if (slimes[i].active && !slimes[i].sucked && PNEAR(slimes[i].x, slimes[i].z, 11)) pediaUnlockKind(slimes[i].type, 1);
+    for (i = 0; i < NUM_GORDOS; i++)
+        if (PNEAR(I2F(gordoDef[i].x), I2F(gordoDef[i].z), 16)) pediaUnlock(PE_GORDO, 1);
+    for (i = 0; i < MAX_ITEMS; i++)
+        if (items[i].active && !items[i].sucked && PNEAR(items[i].x, items[i].z, 9)) pediaUnlockItem(items[i].kind, 1);
+    for (i = 0; i < MAX_PLANTS; i++)
+        if (plants[i].active && (plants[i].plot < 0 || plants[i].stage > 0) && PNEAR(plants[i].x, plants[i].z, 7))
+            pediaUnlock(PE_FOOD0 + plants[i].food, 1);
+    for (i = 0; i < numObjs; i++)
+        if (objs[i].kind == OBJ_VEIN && PNEAR(objs[i].x, objs[i].z, 8)) pediaUnlock(PE_RES0 + VEIN_RES(&objs[i]), 1);
+    for (i = 0; i < NUM_SLOTS; i++) if (slots[i].count > 0) pediaUnlockItem(slots[i].item, 1);
+#undef PNEAR
+}
+
+/* Partida de antes de la Slimepedia: se llena con lo que ya tenias (sin avisos) */
+static void pediaFromState(void)
+{
+    int i;
+    pediaQuiet = 1;
+    pediaUnlock(PE_RANCH, 0);
+    for (i = 0; i < NUM_ZONES; i++) if ((mapZones >> i) & 1) pediaUnlock(pediaZoneEntry[i], 0);
+    if (expOpen & EXP_CANADA) pediaUnlock(PE_CANADA, 0);
+    for (i = 0; i < NUM_CAPS; i++) if ((capsOpen >> i) & 1) { pediaUnlock(PE_NOTE0 + i, 0);  if (i == 8) pediaUnlock(PE_CAVE, 0); }
+    for (i = 0; i < NUM_GORDOS; i++) if (gordoFed[i] > 0 || ((gordoDone >> i) & 1)) pediaUnlock(PE_GORDO, 0);
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active) pediaUnlockKind(slimes[i].type, 0);
+    for (i = 0; i < MAX_ITEMS; i++) if (items[i].active) pediaUnlockItem(items[i].kind, 0);
+    for (i = 0; i < NUM_SPOTS; i++) if (plants[i].stage > 0) pediaUnlock(PE_FOOD0 + plants[i].food, 0);
+    for (i = 0; i < NUM_RES; i++) if (resStore[i] > 0) pediaUnlock(PE_RES0 + i, 0);
+    for (i = 0; i < NUM_SLOTS; i++) if (slots[i].count > 0) pediaUnlockItem(slots[i].item, 0);
+    pediaQuiet = 0;
+}
+
+/* Acomoda el texto de una entrada en renglones de 28 letras (con un renglon vacio entre parrafos) */
+static void pediaWrap(int id)
+{
+    const char *p = pediaDef[id].text;
+    pediaLines = 0;
+    while (*p && pediaLines < PEDIA_MAXLN) {
+        int n = 0, cut = -1;
+        while (p[n] && p[n] != '\n' && n < PEDIA_COLS) { if (p[n] == ' ') cut = n; n++; }
+        if (p[n] && p[n] != '\n' && p[n] != ' ' && cut > 0) n = cut;       /* se corta en el ultimo espacio */
+        memcpy(pediaLn[pediaLines], p, n);
+        pediaLn[pediaLines][n] = 0;
+        pediaLines++;
+        p += n;
+        if (*p == ' ') p++;
+        else if (*p == '\n') {
+            p++;
+            if (*p && pediaLines % PEDIA_ROWS != 0 && pediaLines < PEDIA_MAXLN) pediaLn[pediaLines++][0] = 0;
+        }
+    }
+}
+static int pediaPages(void) { return pediaLines ? (pediaLines + PEDIA_ROWS - 1) / PEDIA_ROWS : 1; }
+
+/* Texto con acentos (o sin ellos, con PEDIA_TILDES 0) */
+static void pediaText(int col, int row, int pal, const char *s)
+{
+    char buf[40];
+    int i;
+    for (i = 0; s[i] && i < 39; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!PEDIA_TILDES && c >= 0x80 && c != 0xA4 && c != 0xA5)
+            c = c == 0xA0 ? 'a' : c == 0x82 ? 'e' : c == 0xA1 ? 'i' : c == 0xA2 ? 'o' : c == 0xA3 || c == 0x81 ? 'u' :
+                c == 0x90 ? 'E' : c == 0x9A ? 'U' : c == 0xA8 || c == 0xAD ? ' ' : c;
+        buf[i] = (char)c;
+    }
+    buf[i] = 0;
+    uiText(col, row, pal, "%s", buf);
+}
+
+/* ---- dibujitos de cada entrada (8x8; sc = 3 para el grande de la pagina) ---- */
+static const char *const IC_LARGO[8] = { "..1122..", ".111222.", "11112222", "13412342", "11112222", "11112222", ".111222.", "........" };
+static const char *const IC_NOTE[8]  = { ".11111..", ".122211.", ".133321.", ".122221.", ".133331.", ".122221.", ".111111.", "........" };
+static const char *const IC_ZONE[8]  = { "...2....", "..222...", ".22322..", "2222322.", "11111111", "13111311", "11111111", "........" };
+static const char *const IC_QUEST[8] = { "..1111..", ".11..11.", ".....11.", "....11..", "...11...", "........", "...11...", "........" };
+static const char *const IC_BLANK[8] = { "........", "........", "........", "........", "........", "........", "........", "........" };
+static void pediaIconPat(int x, int y, const char *const pat[8], const int c[4], int sc)
+{
+    int i, j;
+    if (sc <= 1) { uiIcon(x, y, pat, c); return; }
+    for (j = 0; j < 8; j++)
+        for (i = 0; i < 8 && pat[j][i]; i++)
+            if (pat[j][i] >= '1' && pat[j][i] <= '4') uiFill(x + i * sc, y + j * sc, x + i * sc + sc, y + j * sc + sc, c[pat[j][i] - '1']);
+}
+static void pediaIcon(int x, int y, int id, int sc)
+{
+    const PediaEntry *e = &pediaDef[id];
+    int c[4];
+    if (!PEDIA_HAS(pediaSeen, id)) {
+        c[0] = c[1] = c[2] = c[3] = UC_OFF;
+        pediaIconPat(x, y, IC_QUEST, c, sc);
+        return;
+    }
+    switch (e->icon) {
+    case PI_SLIME: case PI_GORDO:
+        c[0] = UC_SLIME0 + e->arg;  c[1] = UC_MOUTH;  c[2] = UC_WHITE;  c[3] = UC_BLACK;
+        pediaIconPat(x, y, IC_SLIME, c, sc);
+        break;
+    case PI_LARGO:
+        c[0] = UC_SLIME0 + 0;  c[1] = UC_SLIME0 + 1;  c[2] = UC_WHITE;  c[3] = UC_BLACK;
+        pediaIconPat(x, y, IC_LARGO, c, sc);
+        break;
+    case PI_AMAL:
+        c[0] = UC_SLIME0 + 5;  c[1] = UC_BAR;  c[2] = UC_BAR;  c[3] = UC_BLACK;
+        pediaIconPat(x, y, IC_AMAL, c, sc);
+        break;
+    case PI_ITEM:
+        if (sc <= 1) { uiItemIcon(x, y, e->arg); break; }
+        {                                                      /* el grande: los mismos colores que uiItemIcon */
+            int k = e->arg;
+            if (IS_RES(k)) {
+                int r = k - ITEM_RES0;
+                c[0] = UC_RESD0 + r;  c[1] = UC_RES0 + r;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
+                if (r == R_PIEZA) { c[0] = UC_OFF;  c[2] = UC_RESD0 + r; }
+                pediaIconPat(x, y, IC_RES[r], c, sc);
+            } else {
+                int f = k - ITEM_FOOD0;
+                c[0] = UC_FOOD0 + f;  c[1] = UC_FOODD0 + f;  c[2] = UC_WHITE;  c[3] = UC_BAR;
+                pediaIconPat(x, y, FOOD_IS_MEAT(f) ? IC_MEAT : FOOD_IS_FRUIT(f) ? IC_FRUIT : IC_VEG, c, sc);
+            }
+        }
+        break;
+    case PI_ZONE:
+        c[0] = UC_MAP0 + e->arg * 2;  c[1] = UC_MAP0 + 2;  c[2] = UC_WHITE;  c[3] = UC_WHITE;
+        if (e->arg == 0) c[1] = UC_MAP0 + 1;                    /* la cueva: montana oscura */
+        else if (e->arg == 2) c[1] = UC_MAP0 + 0;
+        pediaIconPat(x, y, IC_ZONE, c, sc);
+        break;
+    default:
+        c[0] = UC_SHADE;  c[1] = UC_WHITE;  c[2] = UC_OFF;  c[3] = UC_OFF;
+        pediaIconPat(x, y, IC_NOTE, c, sc);
+        break;
+    }
+}
+
+/* ---- la lista (usa la plantilla de menu de lista) ---- */
+#define PEDIA_ARR_Y0  26                    /* flechas < > de la pestana (pagina anterior / siguiente) */
+#define PEDIA_ARR_Y1  44
+#define PEDIA_ARL_X0  184
+#define PEDIA_ARL_X1  212
+#define PEDIA_ARR_X0  216
+#define PEDIA_ARR_X1  244
+static void pediaMenuDef(ListMenu *m)
+{
+    static char hint[24], tab[24];
+    int cat = pediaCat, first = pediaFirst(cat), n = pediaCount(cat), sel = pediaSel[cat];
+    int pg = sel / PEDIA_PER, i, id = first + sel;
+    memset(m, 0, sizeof *m);
+    m->id = 20 + cat * 8 + pg;                                  /* cada pagina es otra pantalla (iconos distintos) */
+    m->title = "SLIMEPEDIA";
+    snprintf(hint, sizeof hint, "Visto %d/%d", pediaNumSeen(-1, 0), PEDIA_N);
+    m->hint = hint;
+    if (n > PEDIA_PER) snprintf(tab, sizeof tab, "%s %d/%d", pediaCatName[cat], pg + 1, (n + PEDIA_PER - 1) / PEDIA_PER);
+    else snprintf(tab, sizeof tab, "%s", pediaCatName[cat]);
+    m->tab = tab;
+    m->big = 1;
+    m->count = n - pg * PEDIA_PER;
+    if (m->count > PEDIA_PER) m->count = PEDIA_PER;
+    m->sel = sel % PEDIA_PER;
+    for (i = 0; i < m->count; i++) {
+        int k = first + pg * PEDIA_PER + i;
+        m->icon[i] = IC_BLANK;                                  /* el lugar del icono (el de color se pinta despues) */
+        if (!PEDIA_HAS(pediaSeen, k)) { m->name[i] = "???";  m->state[i] = LM_NOTHING; }
+        else { m->name[i] = pediaDef[k].name;  m->state[i] = PEDIA_HAS(pediaRead, k) ? LM_NOTHING : LM_NEW; }
+    }
+    if (PEDIA_HAS(pediaSeen, id)) { m->button = "TOCA PARA LEER";  m->desc = "A:leer B:cerrar L/R:seccion"; }
+    else                          { m->button = "SIN DESCUBRIR";   m->desc = pediaDef[id].hint; }
+    m->note = NULL;
+}
+static void pediaDrawList(void)
+{
+    ListMenu m;
+    int i, first, pg;
+    pediaMenuDef(&m);
+    lmDraw(&m);
+    first = pediaFirst(pediaCat);  pg = pediaSel[pediaCat] / PEDIA_PER;
+    for (i = 0; i < m.count; i++) pediaIcon(24, (TOUCH_Y0 / 8 + 1 + i * 2) * 8, first + pg * PEDIA_PER + i, 1);
+    if (!PEDIA_TILDES) {                                        /* sin acentos: se reescriben los nombres y la pista */
+        for (i = 0; i < m.count; i++)
+            pediaText(5, TOUCH_Y0 / 8 + 1 + i * 2, i == m.sel ? TX_ONSEL : TX_NORMAL, m.name[i]);
+        pediaText(2, 22, TX_DIM, m.desc);
+    }
+    uiRRect(PEDIA_ARL_X0, PEDIA_ARR_Y0 + 2, PEDIA_ARL_X1, PEDIA_ARR_Y1 - 2, UC_BTN, UC_BTNB, 4, 1, -1);
+    uiRRect(PEDIA_ARR_X0, PEDIA_ARR_Y0 + 2, PEDIA_ARR_X1, PEDIA_ARR_Y1 - 2, UC_BTN, UC_BTNB, 4, 1, -1);
+    uiText(24, 4, TX_WHITE, "<");
+    uiText(28, 4, TX_WHITE, ">");
+    uiEnd();
+}
+
+/* ---- una pagina para leer ---- */
+#define PEDIA_BTN_Y0  158
+#define PEDIA_BTN_Y1  186
+static void pediaDrawRead(void)
+{
+    const PediaEntry *e = &pediaDef[pediaRd];
+    int pages = pediaPages(), i, r0 = pediaPg * PEDIA_ROWS;
+    uiBegin(4, 7, pediaRd, pediaPg, pages);
+    uiBackground();
+    uiPanel(3, 3, 253, 31);
+    pediaIcon(8, 8, pediaRd, 1);
+    pediaText(3, 1, TX_ACCENT, e->name);
+    uiText(3, 2, TX_DIM, "%s", pediaCatName[e->cat]);
+    if (pages > 1) uiText(19, 2, TX_DIM, "pag %d/%d", pediaPg + 1, pages);
+    pediaIcon(224, 5, pediaRd, 3);                             /* el dibujito en grande */
+    uiPanel(3, 37, 253, 155);
+    for (i = 0; i < PEDIA_ROWS && r0 + i < pediaLines; i++)
+        pediaText(2, 6 + i, (e->cat == 4 && pediaLn[r0 + i][0] == '-') ? TX_ACCENT : TX_NORMAL, pediaLn[r0 + i]);
+    if (pediaPg > 0) { uiButton(21, 8, 64);  uiText(4, 21, TX_WHITE, "<"); }
+    uiButton(21, 72, 184);
+    uiText(13, 21, TX_WHITE, "VOLVER");
+    if (pediaPg + 1 < pages) { uiButton(21, 192, 248);  uiText(27, 21, TX_WHITE, ">"); }
+    uiEnd();
+}
+static void pediaDraw(void) { if (pediaRd >= 0) pediaDrawRead(); else pediaDrawList(); }
+
+/* ---- botones y toques ---- */
+static void pediaOpenNow(void) { pediaOpen = 1;  pediaRd = -1;  noteTimer = 0;  hudDirty = 1;  SFX_BLIP(); }
+static void pediaClose(void)   { pediaOpen = 0;  pediaRd = -1;  hudDirty = 1;  SFX_BLIP(); }
+static void pediaStartRead(void)
+{
+    int id = pediaFirst(pediaCat) + pediaSel[pediaCat];
+    if (!PEDIA_HAS(pediaSeen, id)) { SFX_ERROR();  return; }
+    pediaRd = id;  pediaPg = 0;
+    pediaWrap(id);
+    PEDIA_SET(pediaRead, id);
+    hudDirty = 1;  SFX_BLIP();
+}
+static void pediaSection(int d)
+{
+    pediaCat = (pediaCat + PEDIA_CATS + d) % PEDIA_CATS;
+    hudDirty = 1;  SFX_BLIP();
+}
+/* pagina anterior / siguiente de la lista: al terminar una seccion pasa a la otra (se hojea todo el libro) */
+static void pediaListPage(int d)
+{
+    int n = pediaCount(pediaCat), pg = pediaSel[pediaCat] / PEDIA_PER + d, pages = (n + PEDIA_PER - 1) / PEDIA_PER;
+    if (pg < 0) {
+        pediaCat = (pediaCat + PEDIA_CATS - 1) % PEDIA_CATS;
+        n = pediaCount(pediaCat);
+        pediaSel[pediaCat] = ((n - 1) / PEDIA_PER) * PEDIA_PER;
+    } else if (pg >= pages) {
+        pediaCat = (pediaCat + 1) % PEDIA_CATS;
+        pediaSel[pediaCat] = 0;
+    } else pediaSel[pediaCat] = pg * PEDIA_PER;
+    hudDirty = 1;  SFX_BLIP();
+}
+static void pediaKeys(u32 down)
+{
+    if (!pediaOpen) return;
+    if (pediaRd >= 0) {                                         /* leyendo */
+        int pages = pediaPages();
+        if (down & (KEY_RIGHT | KEY_R | KEY_A | KEY_DOWN)) {
+            if (pediaPg + 1 < pages) { pediaPg++;  hudDirty = 1;  SFX_BLIP(); }
+            else if (down & KEY_A) { pediaRd = -1;  hudDirty = 1;  SFX_BLIP(); }   /* A en la ultima pagina: a la lista */
+        } else if (down & (KEY_LEFT | KEY_L | KEY_UP)) {
+            if (pediaPg > 0) { pediaPg--;  hudDirty = 1;  SFX_BLIP(); }
+        } else if (down & KEY_B) { pediaRd = -1;  hudDirty = 1;  SFX_BLIP(); }
+        return;
+    }
+    {
+        int n = pediaCount(pediaCat);
+        if (down & KEY_DOWN) { pediaSel[pediaCat] = (pediaSel[pediaCat] + 1) % n;  hudDirty = 1;  SFX_BLIP(); }
+        else if (down & KEY_UP) { pediaSel[pediaCat] = (pediaSel[pediaCat] + n - 1) % n;  hudDirty = 1;  SFX_BLIP(); }
+        else if (down & KEY_RIGHT) pediaListPage(1);
+        else if (down & KEY_LEFT) pediaListPage(-1);
+        else if (down & KEY_R) pediaSection(1);
+        else if (down & KEY_L) pediaSection(-1);
+        else if (down & KEY_A) pediaStartRead();
+        else if (down & KEY_B) pediaClose();
+    }
+}
+/* first = 1 en el primer cuadro del toque (los botones solo responden ahi) */
+static void pediaTouch(int px, int py, int first)
+{
+    if (pediaRd >= 0) {
+        int pages = pediaPages();
+        if (!first || py < PEDIA_BTN_Y0 || py >= PEDIA_BTN_Y1) return;
+        if (px < 68) { if (pediaPg > 0) { pediaPg--;  hudDirty = 1;  SFX_BLIP(); } }
+        else if (px >= 188) { if (pediaPg + 1 < pages) { pediaPg++;  hudDirty = 1;  SFX_BLIP(); } }
+        else { pediaRd = -1;  hudDirty = 1;  SFX_BLIP(); }
+        return;
+    }
+    if (py >= PEDIA_ARR_Y0 && py < PEDIA_ARR_Y1 && px >= PEDIA_ARL_X0 - 4) {
+        if (first) pediaListPage(px < (PEDIA_ARL_X1 + PEDIA_ARR_X0) / 2 ? -1 : 1);
+        return;
+    }
+    {
+        ListMenu m;
+        int idx, pg = pediaSel[pediaCat] / PEDIA_PER;
+        pediaMenuDef(&m);
+        idx = lmHit(&m, py);
+        if (idx >= 0 && idx < m.count) {
+            int s = pg * PEDIA_PER + idx;
+            if (s != pediaSel[pediaCat]) { pediaSel[pediaCat] = s;  hudDirty = 1;  SFX_BLIP(); }
+            else if (first) pediaStartRead();                  /* tocar otra vez la elegida: leer */
+        } else if (idx == LM_BUTTON && first) pediaStartRead();
+    }
+}
+
+/* ================================================================== */
+/* v67: TEXTO EN LA PANTALLA DE ARRIBA (para la pausa)                 */
+/* El motor principal dibuja el 3D en BG0. Encima va una consola de    */
+/* texto en BG1 (VRAM F, 16 KB: letra en 0..8 KB y mapa en 8 KB).      */
+/* Se escribe en topMap (memoria) y se copia en el VBlank.             */
+/* ================================================================== */
+static u16 topMap[32 * 24];
+static u16 *topConMap = NULL;
+static int topPending = 0;
+static void topInit(void)
+{
+    static PrintConsole topCon;
+    PrintConsole *con;
+    vramSetBankF(VRAM_F_MAIN_BG);
+    con = consoleInit(&topCon, 1, BgType_Text4bpp, BgSize_T_256x256, 4, 0, true, true);
+    topConMap = (u16 *)bgGetMapPtr(con->bgId);
+    bgSetPriority(con->bgId, 0);
+    bgSetPriority(0, 1);                                     /* el 3D (BG0) queda debajo del texto */
+    BG_PALETTE[0 * 16 + 15] = RGB15(31, 31, 31);             /* normal */
+    BG_PALETTE[1 * 16 + 15] = RGB15(31, 26, 12);             /* resaltado */
+    BG_PALETTE[2 * 16 + 15] = RGB15(22, 22, 20);             /* tenue */
+    BG_PALETTE[3 * 16 + 15] = RGB15(8, 5, 2);                /* sobre la opcion elegida */
+    BG_PALETTE[5 * 16 + 15] = RGB15(31, 13, 11);             /* aviso */
+    memset(topMap, 0, sizeof topMap);
+    {
+        int i;
+        for (i = 0; i < 32 * 24; i++) topMap[i] = ' ';
+    }
+    topPending = 1;
+}
+static void topClear(void) { int i; for (i = 0; i < 32 * 24; i++) topMap[i] = ' ';  topPending = 1; }
+static void topText(int col, int row, int pal, const char *s)
+{
+    if ((unsigned)row >= 24) return;
+    for (; *s && col < 32; s++, col++)
+        if (col >= 0) topMap[row * 32 + col] = (u16)((unsigned char)*s | (pal << 12));
+    topPending = 1;
+}
+static void topTextC(int row, int pal, const char *s) { topText((32 - (int)strlen(s)) / 2, row, pal, s); }
+static void topPresent(void)                                 /* justo despues del VBlank */
+{
+    if (!topPending) return;
+    topPending = 0;
+    DC_FlushRange(topMap, sizeof topMap);
+    if (topConMap) dmaCopy(topMap, topConMap, sizeof topMap);
+}
+
+/* ---- v67: PAUSA ---- */
+#define PAUSE_X0  210                       /* el boton: debajo del boton MAPA */
+#define PAUSE_X1  248
+#define PAUSE_Y0  171
+#define PAUSE_Y1  187
+static int pauseSel = 0, pauseConfirm = 0;
+static void drawPauseButton(int paused)
+{
+    uiRRect(PAUSE_X0, PAUSE_Y0, PAUSE_X1, PAUSE_Y1, UC_BTN, UC_BTNB, 4, 1, -1);
+    if (paused) {                                            /* en pausa: triangulo de "seguir" */
+        int y;
+        for (y = 0; y < 9; y++) uiFill(225, 175 + y, 225 + 1 + (y < 5 ? y : 8 - y) * 2, 176 + y, UC_WHITE);
+    } else {
+        uiFill(224, 175, 227, 184, UC_WHITE);
+        uiFill(231, 175, 234, 184, UC_WHITE);
+    }
+}
+/* Pixel de la pantalla de arriba -> punto pegado a la camara (z = PZ) */
+#define PZ_  0.41
+#define PXV(x, z)  ((v16)(((x) - 128) * floattov16((z) * 0.6371 * 256.0 / 192.0) / 128))
+#define PYV(y, z)  ((v16)((96 - (y)) * floattov16((z) * 0.6371) / 96))
+static void pauseQuad(int x0, int y0, int x1, int y1, double z, int alpha, int id, int col)
+{
+    v16 Z = floattov16(-z);
+    glPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE | POLY_ID(id));
+    glColor(col);
+    glBegin(GL_QUADS);
+    glVertex3v16(PXV(x0, z), PYV(y1, z), Z);  glVertex3v16(PXV(x1, z), PYV(y1, z), Z);
+    glVertex3v16(PXV(x1, z), PYV(y0, z), Z);  glVertex3v16(PXV(x0, z), PYV(y0, z), Z);
+    glEnd();
+}
+static void pauseOverlay(void)
+{
+    int row = 10 + pauseSel * 3;
+    glLoadIdentity();
+    pauseQuad(-8, -8, 264, 200, 0.44, 14, 7, RGB15(0, 0, 2));               /* todo mas oscuro */
+    pauseQuad(16, 44, 240, 164, 0.43, 25, 8, RGB15(9, 6, 3));               /* el panel (madera) */
+    pauseQuad(24, row * 8 - 4, 232, row * 8 + 12, 0.42, 31, 9, RGB15(29, 23, 8));   /* la opcion elegida */
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
+}
+static void pauseText(void)
+{
+    topClear();
+    topTextC(7, 1, "- PAUSA -");
+    topTextC(10, pauseSel == 0 ? 3 : 0, "Seguir jugando");
+    topTextC(13, pauseSel == 1 ? 3 : 0, "Volver al menu principal");
+    if (pauseConfirm) {
+        topTextC(16, 5, "A otra vez: salir");
+        topTextC(18, 5, "Se pierde lo no guardado");
+    } else {
+        topTextC(16, 2, "A: elegir   B: seguir");
+        topTextC(18, 2, "Todo esta detenido");
+    }
+}
+/* La pausa: el juego no avanza; arriba se ve el mundo quieto y oscuro con el menu. 1 = volver al menu principal */
+static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac);
+static void audioFrame(void);
+static void drawHud(int region);
+static int pausedNow = 0;
+static int pauseMenu(f32 px, f32 py, f32 pz, int yaw, int pitch, int region)
+{
+    int tf = (keysHeld() & KEY_TOUCH) ? -9999 : 0, dirty = 1, ret = -1;   /* el toque que abrio la pausa no cuenta */
+    pauseSel = 0;  pauseConfirm = 0;
+    sndStopAll();
+    SFX_BLIP();
+    pausedNow = 1;
+    drawHud(region);                                         /* abajo: el boton cambia a "seguir" */
+    while (ret < 0) {
+        u32 held, down;
+        int act = -1;
+        scanKeys();
+        held = keysHeld();
+        down = keysDown();
+        if (down & (KEY_UP | KEY_DOWN)) { pauseSel ^= 1;  pauseConfirm = 0;  dirty = 1;  SFX_BLIP(); }
+        if (down & KEY_A) act = pauseSel;
+        if (down & (KEY_B | KEY_START)) act = 0;
+        if (held & KEY_TOUCH) tf++; else tf = 0;
+        if (tf == 2) {                                       /* abajo solo responde el boton (seguir) */
+            touchPosition t;
+            touchRead(&t);
+            if (t.px >= PAUSE_X0 - 4 && t.px < PAUSE_X1 + 4 && t.py >= PAUSE_Y0 - 4 && t.py < PAUSE_Y1 + 4) act = 0;
+        }
+        if (act == 0) ret = 0;
+        else if (act == 1) {
+            if (pauseConfirm) ret = 1;
+            else { pauseConfirm = 1;  dirty = 1;  SFX_BLIP(); }
+        }
+        if (dirty) { pauseText();  dirty = 0; }
+        renderScene(px, py, pz, yaw, pitch, -1);             /* sin aspiradora ni mira */
+        pauseOverlay();
+        audioFrame();
+        glFlush(2);
+        swiWaitForVBlank();
+        uiPresent();
+        topPresent();
+    }
+    topClear();
+    swiWaitForVBlank();
+    topPresent();
+    pausedNow = 0;
+    hudDirty = 1;
+    SFX_BLIP();
+    return ret;
+}
 
 /* Lo de siempre: hora, dinero, energia, mochila y ayuda */
 static int countRanch(void);
@@ -3336,6 +4145,7 @@ static int countRanch(void);
 static void drawHud(int region)
 {
     int i;
+    if (pediaOpen && menuPlot < 0 && !tallerOpen) { pediaDraw(); return; }       /* v65 */
     if (mapOpen && menuPlot < 0 && !tallerOpen) { drawMapScreen(gpx, gpz, mapYaw); return; }
     static const int clockC[4] = { UC_WHITE, UC_COIN, UC_WHITE, UC_WHITE };
     static const int boltC[4] = { UC_BOLT, UC_BOLT, UC_BOLT, UC_BOLT };
@@ -3462,6 +4272,7 @@ static void drawHud(int region)
         }
         uiButton(19, MAPBTN_X0 + 4, MAPBTN_X1);                  /* el boton del mapa */
         uiText(26, 19, TX_WHITE, "MAPA");
+        drawPauseButton(pausedNow);                              /* v67: la pausa, debajo del mapa */
         if (nearTaller) {                                        /* v56: lo que hay en el deposito del taller */
             uiText(2, 18, TX_ACCENT, "TALLER");
             uiText(9, 18, TX_DIM, "deposito");
@@ -3500,20 +4311,24 @@ static void drawHud(int region)
             }
         } else if (nearPlot >= 0) {
             if (plotType[nearPlot] == PLOT_EMPTY) uiText(2, 21, TX_ACCENT, "SELECT: construir aqui");
-            else uiText(2, 21, TX_ACCENT, "%s  SELECT: opciones", plotName[plotType[nearPlot]]);
+            else uiText(2, 21, TX_ACCENT, "%s SELECT:opciones", plotName[plotType[nearPlot]]);
         } else if (nearHouse)
             uiText(2, 21, TX_ACCENT, "Tu casa  SELECT: entrar");
         else if (nearMarket)
             uiText(2, 21, TX_ACCENT, "Mercado  SELECT: precios");
         else if (nearSign)
-            uiText(2, 21, TX_ACCENT, "La Ca\xA4" "ada $%d SELECT:comprar", CAN_PRICE);
+            uiText(2, 21, TX_ACCENT, "La Ca\xA4" "ada $%d: SELECT", CAN_PRICE);
         else if (region == 1) {
             int nr = countRanch();
             uiText(2, 21, nr >= RANCH_MAX ? TX_WARN : TX_DIM, "Slimes del rancho: %d/%d", nr, RANCH_MAX);
+        } else {                                                 /* v65: lejos de todo, SELECT abre la Slimepedia */
+            int nn = pediaNumSeen(-1, 1);
+            if (nn) uiText(2, 21, TX_ACCENT, "SELECT: Slimepedia (%d)", nn);
+            else    uiText(2, 21, TX_DIM, "SELECT: Slimepedia");
         }
     }
     if (noteTimer > 0)
-        uiText(2, 22, TX_WARN, "%.28s", noteText);
+        uiText(2, 22, TX_WARN, "%.24s", noteText);                /* v67: 24 letras (a la derecha va la pausa) */
     else if (saleMsgTimer > 0)
         uiText(2, 22, TX_GOOD, "Vendiste %s: +$%d", itemName[ITEM_PLORT0 + lastSaleType] + 6, lastSale);
     uiEnd();
@@ -3719,10 +4534,20 @@ static void amalDissolve(Slime *s)
 
 /* v57: lo que hace el amalgama cada cuadro (saltar hacia su presa va en updateSlimes) */
 static int amalBiteCd = 0, amalHeldT = 0;
+static unsigned short amalLife[MAX_SLIMES];           /* v60: cuanto lleva vivo cada amalgama */
 static void updateAmalgams(void)
 {
     int i, j, nAmal = 0;
     if (amalBiteCd > 0) amalBiteCd--;
+    for (i = 0; i < MAX_SLIMES; i++) {                    /* v60: al minuto se disuelve, este donde este */
+        if (!slimes[i].active || !IS_AMAL(slimes[i].type)) { amalLife[i] = 0;  continue; }
+        if (++amalLife[i] >= AMAL_LIFE) {
+            if (i == heldLargo) heldLargo = -1;
+            slimes[i].sucked = 0;
+            amalDissolve(&slimes[i]);
+            amalLife[i] = 0;
+        }
+    }
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && IS_AMAL(slimes[i].type)) nAmal++;
     /* pegado a la boquilla: al rato te muerde */
     if (heldLargo >= 0 && slimes[heldLargo].active && IS_AMAL(slimes[heldLargo].type)) {
@@ -3761,7 +4586,7 @@ static void updateAmalgams(void)
         }
         /* te muerde si estas pegado */
         dx = gpx - s->x;  dz = gpz - s->z;
-        if (amalBiteCd == 0 && mulf32(dx, dx) + mulf32(dz, dz) < mulf32(floattof32(1.35), floattof32(1.35))) {
+        if (amalBiteCd == 0 && !s->thrown && s->y < floattof32(1.0) && mulf32(dx, dx) + mulf32(dz, dz) < mulf32(floattof32(1.35), floattof32(1.35))) {
             playerHurt(AMAL_BITE, s->x, s->z, "Te mordio un amalgama!");
             amalBiteCd = 70;
         }
@@ -4056,6 +4881,34 @@ static void coopCount(int p, int *nG, int *nR)
  *  - Solo gallinas (2 o mas): mucho mas lento (1 de cada 3 veces) y solo nacen gallinas.
  *  - Solo gallos: nada. Hasta COOP_MAX en total. */
 static int coopTurn[NUM_PLOTS];
+/* v60: el nido esta frente a la puertita de la casita */
+#define NEST_X(p)  I2F(plotCX[p])
+#define NEST_Z(p)  (I2F(plotCZ[p] + PAD_HALF - 2) - floattof32(1.7))
+/* Cada manana el nido se llena segun las gallinas que viven en el gallinero:
+ * con gallo, 10 por gallina (hasta 4); solo gallinas (2 o mas), 2 por gallina. */
+static void coopMorning(void)
+{
+    int p, nG, nR, add;
+    for (p = 0; p < NUM_PLOTS; p++) {
+        if (plotType[p] != PLOT_COOP) continue;
+        coopCount(p, &nG, &nR);
+        add = (nG >= 1 && nR >= 1) ? 10 * mini(nG, 4) : (nG >= 2) ? 2 * nG : 0;
+        coopStock[p] = mini(COOP_STOCK, coopStock[p] + add);
+    }
+}
+/* v60: 6:00 = todo se llena; 18:00 = solo los huertos con irrigador */
+static void ranchRefill(int evening)
+{
+    int i;
+    for (i = 0; i < NUM_SPOTS; i++) {
+        Plant *p = &plants[i];
+        if (!p->active || p->plot < 0 || plotType[p->plot] != PLOT_GARDEN || p->stage != 2) continue;
+        if (evening && !(plotUp[p->plot] & UP_IRRIG)) continue;
+        p->count = gardenCap(p->plot);
+    }
+    if (!evening) coopMorning();
+    hudDirty = 1;
+}
 static void updateCoops(void)
 {
     int p, k;
@@ -4085,16 +4938,20 @@ static void updateItems(void)
 {
     int i;
     static signed char prevCorral[MAX_ITEMS];    /* corral donde estaba cada objeto al empezar el cuadro */
+    static u8 wasFrozen[MAX_ITEMS];              /* v59: congelado al empezar el cuadro */
 
-    for (i = 0; i < MAX_ITEMS; i++)
+    for (i = 0; i < MAX_ITEMS; i++) {
         prevCorral[i] = (signed char)((items[i].active && !items[i].sucked) ? corralAt(items[i].x, items[i].z) : -1);
+        wasFrozen[i] = 0;
+    }
 
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
         if (!it->active) continue;
 
         if (it->ignoreVac > 0) it->ignoreVac--;
-        if (isFrozen(it->x, it->z)) continue;
+        wasFrozen[i] = (u8)isFrozen(it->x, it->z);
+        if (wasFrozen[i]) continue;
 
         /* las gallinas dan saltitos por su cuenta */
         if (ITEM_IS_MEAT(it->kind) && !it->sucked && it->y == 0 && it->vy == 0 && it->vx == 0 && it->vz == 0) {
@@ -4134,7 +4991,7 @@ static void updateItems(void)
     for (i = 0; i < MAX_ITEMS; i++) {
         Item *it = &items[i];
         if (!it->active) continue;
-        if (isFrozen(it->x, it->z)) continue;
+        if (wasFrozen[i]) continue;                    /* v59: igual que los slimes, se mira al empezar el cuadro */
         clampWorld(&it->x, &it->z);
         pushOutObstacles(&it->x, &it->z, ITEM_R, it->y, (ITEM_IS_MEAT(it->kind) && !it->thrown) ? OB_WALKER : 0);
         /* igual que con los slimes: la barrera del corral deja entrar lo disparado, pero nada sale
@@ -4156,6 +5013,10 @@ static void updateItems(void)
 
 static void initSlime(Slime *s, int type, f32 x, f32 z)
 {
+    if (s >= slimes && s < slimes + MAX_SLIMES) {          /* v61: lo de la cara empieza de cero */
+        int k_ = (int)(s - slimes);
+        scaredT[k_] = landT[k_] = wasAir[k_] = plortPop[k_] = lookOn[k_] = 0;
+    }
     s->active = 1;
     s->type = type;
     s->x = x;
@@ -4250,6 +5111,7 @@ static void spawnWild(void)
     int tries, i;
 
     if (countWild() >= MAX_WILD) return;
+    if (inRanchM(gpx, gpz, 0)) return;                    /* v60: en el rancho (o La Canada) no salen silvestres: el lugar es para los tuyos */
 
     for (i = 0; i < MAX_SLIMES; i++) {
         if (slimes[i].active) continue;
@@ -4334,6 +5196,7 @@ static int findFood(const Slime *s, f32 *dx, f32 *dz)
 {
     int j, found = 0;
     f32 best = mulf32(SEEK_R, SEEK_R);
+    if (!IS_AMAL(s->type) && hasPart(s->type, 1)) best = mulf32(SEEK_R * 8 / 5, SEEK_R * 8 / 5);   /* v64: el Arandano huele la comida de mas lejos (y se la gana a los demas) */
 
     if (s->hunger < HUNGER_EAT) return 0;
 
@@ -4349,6 +5212,19 @@ static int findFood(const Slime *s, f32 *dx, f32 *dz)
         if (d2 < best) { best = d2; *dx = ex; *dz = ez; found = 1; }
     }
     return found;
+}
+
+/* v64: el Antiguo duerme a media tarde (de 10:00 a 17:00) si no tiene mucha hambre */
+static int antiguoNap(const Slime *s)
+{
+    int m = clockMinutes();
+    return !IS_AMAL(s->type) && hasPart(s->type, 5) && m >= 10 * 60 && m < 17 * 60 && s->hunger < HUNGER_AGIT;
+}
+static int slimeAsleep(const Slime *s)
+{
+    f32 fx, fz;
+    if (!antiguoNap(s)) return 0;
+    return !amalFlee(s, &fx, &fz) && !findFood(s, &fx, &fz);   /* el susto o la comida lo despiertan */
 }
 
 /* Los slimes que se tocan se separan; si uno viene volando, empuja al otro */
@@ -4449,12 +5325,32 @@ static int amalTarget(const Slime *s, f32 *dx, f32 *dz)
     return found;
 }
 
+/* v58: los slimes le tienen miedo al amalgama: (dx, dz) apunta LEJOS del mas cercano */
+static int amalAlive = 0;
+static int amalFlee(const Slime *s, f32 *dx, f32 *dz)
+{
+    int j, found = 0;
+    f32 best = mulf32(AMAL_FLEE, AMAL_FLEE), ex, ez, d2;
+    if (!amalAlive || IS_AMAL(s->type)) return 0;
+    for (j = 0; j < MAX_SLIMES; j++) {
+        const Slime *o = &slimes[j];
+        if (!o->active || !IS_AMAL(o->type) || o->sucked || j == heldLargo) continue;
+        ex = s->x - o->x;  ez = s->z - o->z;
+        d2 = mulf32(ex, ex) + mulf32(ez, ez);
+        if (d2 < best) { best = d2;  *dx = ex;  *dz = ez;  found = 1; }
+    }
+    if (found && *dx == 0 && *dz == 0) *dx = I2F(1);
+    return found;
+}
+
 static void updateSlimes(void)
 {
     int i;
     static signed char prevCorral[MAX_SLIMES];   /* corral donde estaba cada slime al empezar el cuadro */
     static f32 prevX[MAX_SLIMES], prevZ[MAX_SLIMES];   /* y su posicion (para rebotar en las montanas) */
 
+    amalAlive = 0;
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && IS_AMAL(slimes[i].type) && i != heldLargo) amalAlive++;
     for (i = 0; i < MAX_SLIMES; i++) {
         prevCorral[i] = (signed char)(slimes[i].active ? corralOnlyAt(slimes[i].x, slimes[i].z) : -1);
         prevX[i] = slimes[i].x;
@@ -4468,7 +5364,7 @@ static void updateSlimes(void)
         if (s->ignoreVac > 0) s->ignoreVac--;
         if (isFrozen(s->x, s->z)) continue;
 
-        if (s->hunger < HUNGER_MAX) s->hunger++;
+        if (s->hunger < HUNGER_MAX && (int)((tick + i) % HUNGER_TICK) == 0) s->hunger++;   /* v60: mas lento */
 
         if (s->sucked) {
             /* en la succion: la aspiradora lo mueve, sin gravedad */
@@ -4505,18 +5401,29 @@ static void updateSlimes(void)
                     if (IS_AMAL(s->type)) s->timer = 18 + rand() % 30;              /* v57: el amalgama no descansa */
                     /* con comida cerca y hambre, salta pronto hacia ella */
                     if (s->digest == 0 && findFood(s, &fx, &fz)) s->timer = 14;
+                    if (amalFlee(s, &fx, &fz)) { s->timer = 4 + rand() % 6;  scaredT[i] = 90; }   /* v58: un amalgama cerca: sigue huyendo */
                 }
             }
         } else {
             /* en el suelo: esperar y saltar */
-            if (--s->timer <= 0) {
+            if (--s->timer <= 0 && slimeAsleep(s)) s->timer = 40;   /* v64: dormido no salta */
+            else if (s->timer <= 0) {
                 f32 fx, fz, d;
                 f32 hs = (s->hunger >= HUNGER_AGIT) ? HOP_SPEED * 13 / 10 : HOP_SPEED;     /* y se mueve mas */
-                if (((IS_AMAL(s->type) && amalTarget(s, &fx, &fz)) || (s->digest == 0 && findFood(s, &fx, &fz))) &&
+                if (amalFlee(s, &fx, &fz) && (d = sqrtf32(mulf32(fx, fx) + mulf32(fz, fz))) > 0) {
+                    if (!scaredT[i] && voiceCool == 0 && sndData[SN_SUSTO]) { sndAt(SN_SUSTO, s->x, s->z, 90, 14);  voiceCool = 30; }   /* v61: "iiih!" */
+                    scaredT[i] = 90;
+                    /* v58: huye del amalgama (un poco chueco, para que no sea en linea recta) */
+                    int a = (angleFromDir(divf32(fx, d), divf32(fz, d)) + (rand() % 4096) - 2048) & 0x7FFF;
+                    s->heading = a;
+                    s->vx = mulf32(sinLerp(a), HOP_SPEED * 14 / 10);
+                    s->vz = mulf32(cosLerp(a), HOP_SPEED * 14 / 10);
+                } else if (((IS_AMAL(s->type) && amalTarget(s, &fx, &fz)) || (s->digest == 0 && findFood(s, &fx, &fz))) &&
                     (d = sqrtf32(mulf32(fx, fx) + mulf32(fz, fz))) > 0) {
                     /* salta hacia la comida */
                     f32 nx = divf32(fx, d);
                     f32 nz = divf32(fz, d);
+                    if (!IS_AMAL(s->type) && hasPart(s->type, 1)) hs = hs * 5 / 4;   /* v64: el Arandano corre por ella */
                     s->heading = angleFromDir(nx, nz);
                     s->vx = mulf32(nx, hs);
                     s->vz = mulf32(nz, hs);
@@ -4537,7 +5444,9 @@ static void updateSlimes(void)
 
     for (i = 0; i < MAX_SLIMES; i++) {
         Slime *s = &slimes[i];
-        if (!s->active || isFrozen(s->x, s->z)) continue;
+        /* v59: se mira donde estaba AL EMPEZAR el cuadro: si salto justo en el borde de la zona activa
+         * (a 64 del jugador) y cayo afuera, igual tiene que chocar con la cerca (antes se escapaban) */
+        if (!s->active || isFrozen(prevX[i], prevZ[i])) continue;
 
         /* limites y obstaculos */
         if (s->x >  I2F(LIMIT) || s->x < -I2F(LIMIT) ||
@@ -4607,7 +5516,9 @@ static void updateEating(void)
                 }
                 if (spawnItem(ITEM_PLORT0 + pt, ox, s->y + floattof32(0.4), oz,
                               vx, floattof32(0.14), vz)) {
-                    sfxAt(s->x, s->z, DutyCycle_25, 700, 1100, 5, 60);            /* pop del plort */
+                    if (!sndAt(SN_PLORT, s->x, s->z, 95, 14))
+                        sfxAt(s->x, s->z, DutyCycle_25, 700, 1100, 5, 60);        /* pop del plort */
+                    plortPop[i] = 12;                                             /* v61: se encoge al soltarlo */
                     s->owed--;
                     if (s->owed > 0) s->digest = PLORT_GAP;
                 } else {
@@ -4695,6 +5606,23 @@ static void harvest(f32 px, f32 pz, f32 fx, f32 fz)
     int i;
 
     if (harvestCd > 0) return;
+
+    for (i = 0; i < NUM_PLOTS; i++) {                         /* v60: gallinas del nido del gallinero */
+        f32 dx, dz, d2, d, ny;
+        if (plotType[i] != PLOT_COOP || coopStock[i] <= 0) continue;
+        dx = NEST_X(i) - px;  dz = NEST_Z(i) - pz;
+        d2 = mulf32(dx, dx) + mulf32(dz, dz);
+        if (d2 > mulf32(HARV_R, HARV_R) || d2 <= 0) continue;
+        d = sqrtf32(d2);
+        if (mulf32(dx, fx) + mulf32(dz, fz) <= mulf32(d, VAC_CONE)) continue;
+        ny = terrainY(NEST_X(i), NEST_Z(i)) + floattof32(0.6);
+        if (spawnItem(ITEM_FOOD0 + F_GALLINA, NEST_X(i), ny, NEST_Z(i), 0, 0, 0)) {
+            coopStock[i]--;
+            harvestCd = HARVEST_CD;
+            hudDirty = 1;
+        }
+        return;
+    }
 
     for (i = 0; i < MAX_PLANTS; i++) {
         Plant *p = &plants[i];
@@ -4888,6 +5816,7 @@ static void vacuum(f32 px, f32 py, f32 pz, int yaw, int pitch, int turn, int on)
                 nozAbsorb = ABSORB_FRAMES;
                 hudDirty = 1;
             } else if (!IS_LARGO(s->type) && !IS_AMAL(s->type) && storeItemH(ITEM_SLIME0 + s->type, s->hunger)) {
+                voiceCool = 0;  slimeSqueak(s, 110);       /* v61: "uii!" al entrar */
                 s->active = 0;           /* cupo: se guarda en la mochila */
                 s->sucked = 0;
                 nozAbsorb = ABSORB_FRAMES;
@@ -5030,6 +5959,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
             s->bumped = 0;
             s->timer = 60;
             s->ignoreVac = BUMP_IGNORE;                   /* que no se vuelva a pegar enseguida */
+            if (IS_AMAL(s->type)) amalBiteCd = AMAL_SHOT_CALM;   /* v58: al dispararlo no te muerde de inmediato */
             addShotFx(1, (int)(s - slimes), nx, ny - SLIME_CY, nz, x, terrainY(x, z) + y, z);
             nozFire = FIRE_FRAMES;
             hudDirty = 1;
@@ -5041,7 +5971,7 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 
     if (IS_SLIME(sl->item)) {
         if (inRanchM(px, pz, 0) && countRanch() >= RANCH_MAX) {   /* el rancho ya esta lleno */
-            noteText = "Rancho lleno: 48 slimes";
+            noteText = "Rancho lleno: 64 slimes";
             noteTimer = 150;
             hudDirty = 1;
             return 0;
@@ -5186,9 +6116,10 @@ static void newMarketDay(void)
     for (t = 0; t < NUM_TYPES; t++) {
         int step = basePrice[t] / 10;
         if (step < 1) step = 1;
-        if (soldToday[t] > 0) price[t] -= ((soldToday[t] + 4) / 5) * step;
+        /* v60: baja 10% por cada 15 vendidos (antes 5) y nunca de 65% (antes 50%): invita a cambiar de plort */
+        if (soldToday[t] > 0) price[t] -= ((soldToday[t] + 14) / 15) * step;
         else                  price[t] += maxi(1, basePrice[t] / 5);
-        price[t] = clampi(price[t], basePrice[t] / 2, basePrice[t]);
+        price[t] = clampi(price[t], basePrice[t] * 65 / 100, basePrice[t]);
         soldToday[t] = 0;
     }
     hudDirty = 1;
@@ -5271,6 +6202,7 @@ static void drawBox(v16 hx, v16 h, v16 hz, int r, int g, int b)
     glEnd();
 }
 static void texBegin(int t, f32 x, f32 z);
+static void texBeginAny(int t);
 static void texEnd(void);
 
 static void drawPyramid(v16 hw, v16 y0, v16 y1, int r, int g, int b)
@@ -5308,32 +6240,34 @@ static void drawTree(const Obj *o)
     glRotateYi((o->var * 53) & 0x7FFF);
     glScalef32(sc, sc, sc);
     if (zn == Z_BEACH) {                                  /* v54: palmera (tronco alto y copa plana) */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.13), floattov16(2.6), floattov16(0.13), 20, 14, 7);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.3), floattov16(2.3), floattov16(2.65), floattov16(2.9), 8 + tint, 22, 6);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.13), floattov16(2.6), floattov16(0.13), 20, 14, 7);  texEnd();
+        texBeginAny(GT_LEAF);  drawBlob(floattov16(1.3), floattov16(2.3), floattov16(2.65), floattov16(2.9), 8 + tint, 22, 6);  texEnd();
         glPopMatrix(1);
         return;
     }
     if (far_) {                                           /* de lejos: tronco y una copa */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
+        texBeginAny(GT_LEAF);                             /* v58: la copa de lejos tambien con textura (Emi) */
         if (type == 2 || type == 3) drawPyramid(floattov16(1.1), floattov16(0.9), floattov16(3.0), 10 + tint, 24, 6);
         else drawPyramid(floattov16(0.95), floattov16(0.9), floattov16(type ? 4.2 : 3.1), 5, 19 + tint, 7);
+        texEnd();
         glPopMatrix(1);
         return;
     }
     if (type == 0) {                                      /* pino de dos pisos */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20 + tint, 6);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24 + tint, 8);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.22), floattov16(1.1), floattov16(0.22), 17, 10, 4);  texEnd();
+        texBeginAny(GT_LEAF);  drawPyramid(floattov16(1.0),  floattov16(0.9), floattov16(2.4), 6, 20 + tint, 6);  texEnd();
+        texBeginAny(GT_LEAF);  drawPyramid(floattov16(0.75), floattov16(1.9), floattov16(3.1), 8, 24 + tint, 8);  texEnd();
     } else if (type == 1) {                               /* pino alto y delgado */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.16), floattov16(1.0), floattov16(0.16), 15, 9, 4);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.7),  floattov16(0.8), floattov16(2.8), 4, 15 + tint, 8);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawPyramid(floattov16(0.5),  floattov16(2.2), floattov16(4.4), 5, 18 + tint, 9);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.16), floattov16(1.0), floattov16(0.16), 15, 9, 4);  texEnd();
+        texBeginAny(GT_LEAF);  drawPyramid(floattov16(0.7),  floattov16(0.8), floattov16(2.8), 4, 15 + tint, 8);  texEnd();
+        texBeginAny(GT_LEAF);  drawPyramid(floattov16(0.5),  floattov16(2.2), floattov16(4.4), 5, 18 + tint, 9);  texEnd();
     } else if (type == 2) {                               /* arbol redondo */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10 + tint, 25, 5);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.26), floattov16(1.5), floattov16(0.26), 19, 12, 5);  texEnd();
+        texBeginAny(GT_LEAF);  drawBlob(floattov16(1.25), floattov16(1.3), floattov16(2.4), floattov16(3.3), 10 + tint, 25, 5);  texEnd();
     } else {                                              /* arbolito chaparro */
-        texBegin(GT_BARK, o->x, o->z);  drawBox(floattov16(0.2), floattov16(0.8), floattov16(0.2), 19, 12, 5);  texEnd();
-        texBegin(GT_LEAF, o->x, o->z);  drawBlob(floattov16(1.1), floattov16(0.6), floattov16(1.3), floattov16(2.0), 14 + tint, 25, 6);  texEnd();
+        texBeginAny(GT_BARK);  drawBox(floattov16(0.2), floattov16(0.8), floattov16(0.2), 19, 12, 5);  texEnd();
+        texBeginAny(GT_LEAF);  drawBlob(floattov16(1.1), floattov16(0.6), floattov16(1.3), floattov16(2.0), 14 + tint, 25, 6);  texEnd();
     }
     glPopMatrix(1);
 }
@@ -5530,6 +6464,84 @@ static void drawShadow(f32 x, f32 z, v16 s)
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1));
 }
 
+/* Detalle de cada slime (v37): 0 completo, 1 lejos (en la niebla: un anillo menos),
+ * 2 minimo (cuerpo, cupula y ojos; sin sombra ni rasgos), 3 no se dibuja.
+ * Lo decide planDetail() para no pasarse de los 2048 poligonos de la DS. */
+#define LOD_FULL 0
+#define LOD_LOW  1
+#define LOD_TINY 2
+#define LOD_SKIP 3
+static int slimeLowDetail = 0;
+
+/* v61: animo de la cara (lo pone drawSlime antes de dibujar el modelo) */
+#define MOOD_HAPPY   0
+#define MOOD_HUNGRY  1
+#define MOOD_EAT     2
+#define MOOD_SCARED  3
+static int slimeMood = MOOD_HAPPY, slimeBlink = 0;
+static void drawPlort(int r, int g, int b);   /* v63: la usa la plataforma */
+
+/* un cuadro de la cara (en el plano z) */
+static void faceQuad(v16 x0, v16 y0, v16 x1, v16 y1, v16 z)
+{
+    glVertex3v16(x0, y0, z); glVertex3v16(x1, y0, z);
+    glVertex3v16(x1, y1, z); glVertex3v16(x0, y1, z);
+}
+/* un trazo inclinado: de (x0, y0) a (x1, y1) con grosor t */
+static void faceStroke(v16 x0, v16 y0, v16 x1, v16 y1, v16 t, v16 z)
+{
+    glVertex3v16(x0, (v16)(y0 - t), z); glVertex3v16(x1, (v16)(y1 - t), z);
+    glVertex3v16(x1, (v16)(y1 + t), z); glVertex3v16(x0, (v16)(y0 + t), z);
+}
+/* v61: ojos y boca segun el animo. Completo: ojos con brillo + boca (hasta 7 cuadros);
+ * de lejos: solo los ojos (2 cuadros, como antes). */
+static void drawFace(void)
+{
+    const v16 z = floattov16(0.84), zb = floattov16(0.86), y = floattov16(0.45);
+    v16 w = floattov16(0.09), h = floattov16(0.15), yc = y;
+    int k;
+    if (slimeMood == MOOD_HUNGRY)      { h = floattov16(0.11);  yc = (v16)(y - floattov16(0.03)); }   /* ojos caidos */
+    else if (slimeMood == MOOD_SCARED) { w = floattov16(0.12);  h = floattov16(0.19); }               /* ojotes */
+    if (slimeMood == MOOD_EAT || slimeBlink) { w = floattov16(0.11);  h = floattov16(0.025); }      /* cerrados de gusto (o parpadeo) */
+    glBegin(GL_QUADS);
+    setColor(2, 2, 3);
+    for (k = -1; k <= 1; k += 2) {
+        v16 cx = (v16)(floattov16(0.28) * k);
+        faceQuad((v16)(cx - w), (v16)(yc - h), (v16)(cx + w), (v16)(yc + h), z);
+    }
+    if (slimeLowDetail == LOD_FULL) {
+        if (!(slimeMood == MOOD_EAT || slimeBlink)) {           /* brillito en cada ojo */
+            setColor(31, 31, 31);
+            for (k = -1; k <= 1; k += 2) {
+                v16 cx = (v16)(floattov16(0.28) * k - floattov16(0.035));
+                faceQuad(cx, (v16)(yc + h / 3), (v16)(cx + floattov16(0.05)), (v16)(yc + h / 3 + floattov16(0.06)), zb);
+            }
+        }
+        setColor(2, 2, 3);
+        switch (slimeMood) {
+        case MOOD_HAPPY:                                        /* sonrisa: U */
+            faceStroke(floattov16(-0.17), floattov16(0.27), floattov16(-0.06), floattov16(0.19), floattov16(0.022), z);
+            faceQuad(floattov16(-0.06), floattov16(0.168), floattov16(0.06), floattov16(0.212), z);
+            faceStroke(floattov16(0.06), floattov16(0.19), floattov16(0.17), floattov16(0.27), floattov16(0.022), z);
+            break;
+        case MOOD_HUNGRY:                                       /* triste: n */
+            faceStroke(floattov16(-0.15), floattov16(0.17), floattov16(-0.05), floattov16(0.23), floattov16(0.02), z);
+            faceQuad(floattov16(-0.05), floattov16(0.21), floattov16(0.05), floattov16(0.25), z);
+            faceStroke(floattov16(0.05), floattov16(0.23), floattov16(0.15), floattov16(0.17), floattov16(0.02), z);
+            break;
+        case MOOD_EAT:                                          /* boca abierta, mascando */
+            faceQuad(floattov16(-0.12), floattov16(0.15), floattov16(0.12), floattov16(0.31), z);
+            setColor(29, 12, 15);
+            faceQuad(floattov16(-0.075), floattov16(0.15), floattov16(0.075), floattov16(0.2), zb);
+            break;
+        default:                                                /* susto: o chiquita */
+            faceQuad(floattov16(-0.055), floattov16(0.13), floattov16(0.055), floattov16(0.25), z);
+            break;
+        }
+    }
+    glEnd();
+}
+
 static void drawEye(v16 cx)
 {
     const v16 w = floattov16(0.09);
@@ -5561,14 +6573,6 @@ static void slimeBand(int k, int k2)
     glEnd();
 }
 
-/* Detalle de cada slime (v37): 0 completo, 1 lejos (en la niebla: un anillo menos),
- * 2 minimo (cuerpo, cupula y ojos; sin sombra ni rasgos), 3 no se dibuja.
- * Lo decide planDetail() para no pasarse de los 2048 poligonos de la DS. */
-#define LOD_FULL 0
-#define LOD_LOW  1
-#define LOD_TINY 2
-#define LOD_SKIP 3
-static int slimeLowDetail = 0;
 
 /* Cuerpo del slime: (r,g,b) abajo y (r2,g2,b2) arriba. Un largo lleva un color en cada mitad. */
 static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
@@ -5604,11 +6608,7 @@ static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
     }
     glEnd();
 
-    glBegin(GL_QUADS);
-    setColor(2, 2, 3);
-    drawEye(floattov16(-0.28));
-    drawEye(floattov16(0.28));
-    glEnd();
+    drawFace();                                          /* v61: ojos y boca con animo */
 }
 
 static void drawSlimeBody(int r, int g, int b)
@@ -5778,17 +6778,56 @@ static void drawSlime(const Slime *s, int lod)
     v16 sh;
     f32 shr;
 
+    int idx = (int)(s - slimes), yaw;
     if (lod >= LOD_SKIP || culled(s->x, s->z, 2)) return;
     fogFor(s->x, s->z);
     slimeLowDetail = lod;
+
+    /* v61: animo de la cara */
+    slimeMood = scaredT[idx] ? MOOD_SCARED : (s->digest > 0) ? MOOD_EAT : (s->hunger >= HUNGER_EAT) ? MOOD_HUNGRY : MOOD_HAPPY;
+    slimeBlink = ((tick + s->wob) % 211) < 6;
+    if (slimeMood != MOOD_SCARED && slimeMood != MOOD_EAT && antiguoNap(s) && s->y == 0 && !s->sucked) slimeBlink = 1;   /* v64: dormido */
+    if (scaredT[idx]) scaredT[idx]--;
+    /* v61: aterriza: se aplasta un momento */
+    if (s->y > 0 && !s->sucked) wasAir[idx] = 1;
+    else if (wasAir[idx]) { wasAir[idx] = 0;  if (!s->sucked) landT[idx] = 10; }
+    /* v61: te voltea a ver si estas cerca (y no anda huyendo) */
+    yaw = s->heading & 0x7FFF;
+    {
+        f32 dx = gpx - s->x, dz = gpz - s->z;
+        int want = yaw, near_ = 0, diff;
+        if (!s->sucked && !s->thrown && s->y == 0 && !scaredT[idx] && !IS_AMAL(s->type) &&
+            abs(dx) < I2F(6) && abs(dz) < I2F(6) && mulf32(dx, dx) + mulf32(dz, dz) < I2F(36) && mulf32(dx, dx) + mulf32(dz, dz) > 0) {
+            f32 d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+            want = angleFromDir(divf32(dx, d), divf32(dz, d)) & 0x7FFF;
+            near_ = 1;
+        }
+        if (near_ && !lookOn[idx] && slimeMood == MOOD_HAPPY && (rand() & 3) == 0) slimeSqueak(s, 70);   /* "hola" */
+        lookOn[idx] = (unsigned char)near_;
+        if (s->y > 0 || s->sucked) faceYaw[idx] = (unsigned short)yaw;         /* saltando: mira a donde va */
+        else {
+            diff = ((want - faceYaw[idx] + 0x4000) & 0x7FFF) - 0x4000;          /* el camino corto */
+            if (diff > 700) diff = 700; else if (diff < -700) diff = -700;
+            faceYaw[idx] = (unsigned short)((faceYaw[idx] + diff) & 0x7FFF);
+        }
+        yaw = faceYaw[idx];
+    }
 
     if (s->sucked) {
         sy = mulf32(base, 5300);
         sx = mulf32(base, 3600);
     } else if (s->y > 0) {
-        f32 a = abs(s->vy);
+        f32 a = abs(s->vy) * 3 / 2;                                            /* v61: se estira mas al volar */
         sy = mulf32(base, 4096 + a);
         sx = mulf32(base, 4096 - (a >> 1));
+    } else if (plortPop[idx] > 0) {                                            /* v61: suelta el plort: se encoge y rebota */
+        int k = plortPop[idx]--;
+        sy = mulf32(base, 4096 - k * 60);
+        sx = mulf32(base, 4096 + k * 40);
+    } else if (landT[idx] > 0) {                                               /* v61: recien caido: aplastado */
+        int k = landT[idx]--;
+        sy = mulf32(base, 4096 - k * 95);
+        sx = mulf32(base, 4096 + k * 70);
     } else if (s->digest > 0) {
         /* digiriendo: se hincha y late mas rapido */
         int w = sinLerp((tick * 1800 + s->wob) & 0x7FFF);
@@ -5815,7 +6854,7 @@ static void drawSlime(const Slime *s, int lod)
         lightK = 32;
         glPushMatrix();
         glTranslatef32(s->x + ox, gy + s->y + SHADOW_LIFT + floattof32(0.45) + bob + oy, s->z + oz);
-        glRotateYi(s->heading & 0x7FFF);
+        glRotateYi(yaw);
         glPushMatrix();
         glScalef32(sx, sy, sx);
         drawSlimeModel(s->type, tick * 400 + s->wob);
@@ -5825,15 +6864,343 @@ static void drawSlime(const Slime *s, int lod)
         if (lod < LOD_TINY) drawHadaWings(sinLerp((tick * 3000) & 0x7FFF) >> 6);
         glPopMatrix(1);
         lightK = savedLight;
+        slimeMood = MOOD_HAPPY;  slimeBlink = 0;
         return;
     }
 
     glPushMatrix();
     glTranslatef32(s->x + ox, gy + s->y + SHADOW_LIFT + oy, s->z + oz);    /* sobre la sombra: no la atraviesa */
-    glRotateYi(s->heading & 0x7FFF);
+    glRotateYi(yaw);
     glScalef32(sx, sy, sx);
     drawSlimeModel(s->type, tick * 400 + s->wob);
     glPopMatrix(1);
+    slimeMood = MOOD_HAPPY;  slimeBlink = 0;                   /* lo demas (menus, boquilla) con cara contenta */
+}
+
+/* ------------------------------------------------------------------ */
+/* v63: GORDOS y TELETRANSPORTADORES                                   */
+/* ------------------------------------------------------------------ */
+static void gordoBurst(int g)
+{
+    const GordoDef *d = &gordoDef[g];
+    f32 x = I2F(d->x), z = I2F(d->z);
+    int k;
+    static char msg[40];
+    gordoDone |= 1 << g;
+    for (k = 0; k < GORDO_PLORTS + GORDO_RES; k++) {           /* todo sale volando en circulo */
+        int a = (k * 0x8000 / (GORDO_PLORTS + GORDO_RES) + (rand() & 0x3FF)) & 0x7FFF;
+        f32 sp = floattof32(0.10) + (rand() & 0x1FF);
+        int kind = k < GORDO_PLORTS ? ITEM_PLORT0 + d->type : ITEM_RES0 + d->res;
+        spawnItem(kind, x + sinLerp(a) * 2, floattof32(1.6), z + cosLerp(a) * 2,
+                  mulf32(sinLerp(a), sp), floattof32(0.16) + (rand() & 0xFF), mulf32(cosLerp(a), sp));
+    }
+    if (!sndAtF(SN_PLORT, x, z, 127, 40, 8200)) sfxAt(x, z, DutyCycle_50, 300, 90, 20, 100);
+    sndAtF(SN_CHILLIDO1, x, z, 120, 40, 10500);                 /* un "uiii" grave de gigante */
+    snprintf(msg, sizeof msg, "El Gordo %s revento!", typeShort(d->type));
+    noteText = msg;  noteTimer = 300;  hudDirty = 1;
+}
+
+/* Come la comida que le llega (disparada o que rueda hasta el) */
+static void updateGordos(void)
+{
+    int g, i;
+    for (g = 0; g < NUM_GORDOS; g++) {
+        const GordoDef *d = &gordoDef[g];
+        f32 gx = I2F(d->x), gz = I2F(d->z), r;
+        if (gordoEatT[g] > 0) gordoEatT[g]--;
+        if ((gordoDone >> g) & 1) continue;
+        if (gordoBurstT[g] > 0) {                                /* temblando antes de reventar */
+            if (--gordoBurstT[g] == 0) gordoBurst(g);
+            continue;
+        }
+        if (abs(gpx - gx) > I2F(40) || abs(gpz - gz) > I2F(40)) continue;
+        r = mulf32(gordoScale(g), floattof32(0.92)) + ITEM_R + floattof32(0.7);   /* lo que lo toca */
+        for (i = 0; i < MAX_ITEMS; i++) {
+            Item *it = &items[i];
+            f32 dx, dz;
+            int food;
+            if (!it->active || it->sucked || !IS_FOOD(it->kind)) continue;
+            dx = it->x - gx;  dz = it->z - gz;
+            if (abs(dx) > r || abs(dz) > r || mulf32(dx, dx) + mulf32(dz, dz) > mulf32(r, r)) continue;
+            if (it->y > mulf32(gordoScale(g), floattof32(1.3))) continue;   /* le paso por encima */
+            food = it->kind - ITEM_FOOD0;
+            if (!dietAllowsPure(d->type, food)) continue;              /* no le gusta: rebota y se queda ahi */
+            it->active = 0;
+            gordoFed[g] += (food == slimeFav[d->type]) ? 2 : 1;
+            gordoEatT[g] = 45;
+            if (!sndAtF(SN_COMER, gx, gz, 120, 30, 11000)) sfxAt(gx, gz, DutyCycle_25, 200, 120, 6, 90);
+            if (gordoFed[g] >= d->need) {
+                gordoFed[g] = d->need;
+                gordoBurstT[g] = 75;                                    /* 1 segundo y cachito temblando */
+                sndAtF(SN_SUSTO, gx, gz, 110, 40, 11500);
+            } else {
+                static char msg[40];
+                snprintf(msg, sizeof msg, "Gordo %s: %d/%d", typeShort(d->type), gordoFed[g], d->need);
+                noteText = msg;  noteTimer = 150;  hudDirty = 1;
+            }
+        }
+    }
+}
+
+/* Una plataforma de teletransporte: piedra hexagonal, centro que brilla y un cristal que gira encima */
+static void drawTpPad(f32 x, f32 z, int type, int on)
+{
+    static const v16 HX[6] = { 0, 3547, 3547, 0, -3547, -3547 }, HZ[6] = { 4096, 2048, -2048, -4096, -2048, 2048 };
+    const int *c = slimeCol[type];
+    const v16 R = floattov16(1.15), Ri = floattov16(0.72), H = floattov16(0.18), B = floattov16(-0.3);
+    int k, savedLight = lightK;
+    f32 gy = terrainY(x, z);
+    if (culled(x, z, 2)) return;
+    fogFor(x, z);
+    glPushMatrix();
+    glTranslatef32(x, gy, z);
+    glBegin(GL_QUADS);
+    for (k = 0; k < 6; k++) {                                    /* el costado */
+        int k2 = (k + 1) % 6;
+        setColor(13 - (k & 1) * 2, 13 - (k & 1) * 2, 15 - (k & 1) * 2);
+        glVertex3v16((v16)((HX[k] * R) >> 12), H, (v16)((HZ[k] * R) >> 12));
+        glVertex3v16((v16)((HX[k2] * R) >> 12), H, (v16)((HZ[k2] * R) >> 12));
+        glVertex3v16((v16)((HX[k2] * R) >> 12), B, (v16)((HZ[k2] * R) >> 12));
+        glVertex3v16((v16)((HX[k] * R) >> 12), B, (v16)((HZ[k] * R) >> 12));
+    }
+    for (k = 0; k < 6; k++) {                                    /* el borde de arriba (anillo) */
+        int k2 = (k + 1) % 6;
+        setColor(18, 18, 20);
+        glVertex3v16((v16)((HX[k] * R) >> 12), H, (v16)((HZ[k] * R) >> 12));
+        glVertex3v16((v16)((HX[k2] * R) >> 12), H, (v16)((HZ[k2] * R) >> 12));
+        glVertex3v16((v16)((HX[k2] * Ri) >> 12), H, (v16)((HZ[k2] * Ri) >> 12));
+        glVertex3v16((v16)((HX[k] * Ri) >> 12), H, (v16)((HZ[k] * Ri) >> 12));
+    }
+    glEnd();
+    if (on) lightK = 32;                                          /* encendida: brilla aunque sea de noche */
+    glBegin(GL_TRIANGLES);
+    for (k = 0; k < 6; k++) {                                    /* el centro: del color del Gordo (o gris si esta apagada) */
+        int k2 = (k + 1) % 6, w = on ? sinLerp((tick * 500 + k * 2000) & 0x7FFF) >> 10 : 0;
+        if (on) setColor(clampi(c[0] + w, 0, 31), clampi(c[1] + w, 0, 31), clampi(c[2] + w, 0, 31));
+        else setColor(8, 8, 9);
+        glVertex3v16(0, H + 40, 0);
+        glVertex3v16((v16)((HX[k] * Ri) >> 12), H + 40, (v16)((HZ[k] * Ri) >> 12));
+        glVertex3v16((v16)((HX[k2] * Ri) >> 12), H + 40, (v16)((HZ[k2] * Ri) >> 12));
+    }
+    glEnd();
+    if (on) {                                                     /* el cristal flotando y girando */
+        glTranslatef32(0, floattof32(1.1) + (sinLerp((tick * 300) & 0x7FFF) >> 3), 0);
+        glRotateYi((tick * 180) & 0x7FFF);
+        glScalef32(floattof32(1.4), floattof32(1.4), floattof32(1.4));
+        drawPlort(c[0], c[1], c[2]);
+    }
+    glPopMatrix(1);
+    lightK = savedLight;
+}
+
+static void drawGordos(void)
+{
+    int g;
+    for (g = 0; g < NUM_GORDOS; g++) {
+        const GordoDef *d = &gordoDef[g];
+        f32 x = I2F(d->x), z = I2F(d->z), sc, sx, sy, dx, dz, dd;
+        int yaw = 0, w;
+        drawTpPad(I2F(d->padX), I2F(d->padZ), d->type, (gordoDone >> g) & 1);   /* la del rancho */
+        if ((gordoDone >> g) & 1) { drawTpPad(x, z, d->type, 1);  continue; }  /* ya revento: su plataforma */
+        if (culled(x, z, 4)) continue;
+        fogFor(x, z);
+        sc = gordoScale(g);
+        w = sinLerp((tick * 260 + g * 5000) & 0x7FFF);                      /* respira despacio */
+        sy = mulf32(sc, 4096 + (w >> 5));  sx = mulf32(sc, 4096 - (w >> 6));
+        if (gordoEatT[g] > 0) { int k = gordoEatT[g]; sy = mulf32(sy, 4096 - (k & 7) * 60); sx = mulf32(sx, 4096 + (k & 7) * 40); }   /* mastica */
+        if (gordoBurstT[g] > 0) {                                           /* tiembla y se hincha */
+            int k = 75 - gordoBurstT[g];
+            sx = mulf32(sx, 4096 + k * 20 + ((tick & 2) ? 150 : -150));  sy = mulf32(sy, 4096 + k * 14);
+        }
+        dx = gpx - x;  dz = gpz - z;  dd = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
+        if (dd > 0) yaw = angleFromDir(divf32(dx, dd), divf32(dz, dd)) & 0x7FFF;   /* siempre te mira */
+        slimeLowDetail = LOD_FULL;
+        slimeMood = gordoBurstT[g] > 0 ? MOOD_SCARED : gordoEatT[g] > 0 ? MOOD_EAT :
+                    gordoFed[g] * 2 < d->need ? MOOD_HUNGRY : MOOD_HAPPY;
+        slimeBlink = ((tick + g * 77) % 233) < 7;
+        drawShadow(x, z, (v16)mulf32(sx, floattof32(1.0)));
+        glPushMatrix();
+        glTranslatef32(x, terrainY(x, z) + SHADOW_LIFT, z);
+        glRotateYi(yaw);
+        glScalef32(sx, sy, sx);
+        drawSlimeModel(d->type, tick * 150 + g * 999);
+        glPopMatrix(1);
+        slimeMood = MOOD_HAPPY;  slimeBlink = 0;
+    }
+}
+
+/* Pisas una plataforma: si esta encendida te lleva a la otra punta. Devuelve 1 si te movio. */
+static int gordoTeleport(f32 *px, f32 *pz, f32 *py, f32 *pvy)
+{
+    int g, end, now = -1;
+    for (g = 0; g < NUM_GORDOS && now < 0; g++)
+        for (end = 0; end < 2; end++) {
+            f32 x = I2F(end ? gordoDef[g].padX : gordoDef[g].x), z = I2F(end ? gordoDef[g].padZ : gordoDef[g].z);
+            f32 dx = *px - x, dz = *pz - z;
+            if (end == 0 && !((gordoDone >> g) & 1)) continue;   /* el Gordo sigue ahi */
+            if (abs(dx) < TP_R && abs(dz) < TP_R && mulf32(dx, dx) + mulf32(dz, dz) < mulf32(TP_R, TP_R)) { now = g * 2 + end;  break; }
+        }
+    if (now == tpNear) return 0;                                  /* sigues parado en la misma: nada */
+    tpNear = now;
+    if (now < 0) return 0;
+    g = now >> 1;  end = now & 1;
+    if (!((gordoDone >> g) & 1)) {                                /* la del rancho, apagada: la pista */
+        static char msg[44];
+        snprintf(msg, sizeof msg, "Apagada. Llena al Gordo %s", typeShort(gordoDef[g].type));
+        noteText = msg;  noteTimer = 240;  hudDirty = 1;
+        SFX_ERROR();
+        return 0;
+    }
+    {
+        int k;
+        sfxPlay(DutyCycle_50, 300, 1800, 22, 90, 0, 64);
+        for (k = 0; k <= 12; k++) { setBrightness(3, k * 16 / 12); swiWaitForVBlank(); }   /* destello blanco */
+        *px = I2F(end ? gordoDef[g].x : gordoDef[g].padX);
+        *pz = I2F(end ? gordoDef[g].z : gordoDef[g].padZ);
+        *py = terrainY(*px, *pz);  *pvy = 0;
+        tpNear = now ^ 1;                                         /* llegas parado en la otra: no te regresa */
+        chunkCX = *px >> CHUNK_SHIFT;  chunkCZ = *pz >> CHUNK_SHIFT;
+        gpx = *px;  gpz = *pz;
+        rebuildChunks(chunkCX, chunkCZ);
+        noteText = end ? zoneName[gordoDef[g].zone] : "Rancho";  noteTimer = 180;  hudDirty = 1;
+        for (k = 12; k >= 0; k--) { setBrightness(3, k * 16 / 12); swiWaitForVBlank(); }
+    }
+    return 1;
+}
+
+/* v64: abrir una capsula al acercarte */
+static int capsCount(void) { int c, n = 0; for (c = 0; c < NUM_CAPS; c++) n += (capsOpen >> c) & 1; return n; }
+static void capsUpdate(f32 px, f32 pz)
+{
+    int c;
+    if (capPopT > 0) capPopT--;
+    for (c = 0; c < NUM_CAPS; c++) {
+        const CapDef *d = &capDef[c];
+        f32 x = I2F(d->x), z = I2F(d->z), dx = px - x, dz = pz - z;
+        if ((capsOpen >> c) & 1) continue;
+        if (abs(dx) > CAP_OPEN_R || abs(dz) > CAP_OPEN_R || mulf32(dx, dx) + mulf32(dz, dz) > mulf32(CAP_OPEN_R, CAP_OPEN_R)) continue;
+        capsOpen |= 1 << c;
+        capPop = c;  capPopT = 40;
+        money += d->money;
+        {
+            int k;
+            for (k = 0; k < d->nres; k++) {                     /* los recursos saltan de adentro */
+                int a = (k * 0x8000 / d->nres + (rand() & 0x7FF)) & 0x7FFF;
+                spawnItem(ITEM_RES0 + d->res, x + sinLerp(a) / 3, floattof32(1.0), z + cosLerp(a) / 3,
+                          mulf32(sinLerp(a), floattof32(0.06)), floattof32(0.14), mulf32(cosLerp(a), floattof32(0.06)));
+            }
+        }
+        {
+            static char msg[40];
+            snprintf(msg, sizeof msg, "Capsula %d/%d: $%d+nota", capsCount(), NUM_CAPS, d->money);
+            pediaUnlock(33 + c, 0);                                 /* v65: la nota de Lupe va a la Slimepedia */
+            noteText = msg;  noteTimer = 240;  hudDirty = 1;
+        }
+        if (!sndPlayF(SN_VENDER2, 120, 64, 15000)) SFX_BUY();
+        sndAtF(SN_PLORT, x, z, 110, 20, 19000);
+    }
+}
+
+/* Capsula: un huevo de metal con franjas doradas; al abrirse la tapa sale volando y queda vacia */
+static void drawCapsule(int c)
+{
+    static const v16 HX[6] = { 0, 3547, 3547, 0, -3547, -3547 }, HZ[6] = { 4096, 2048, -2048, -4096, -2048, 2048 };
+    static const v16 RR[4] = { floattov16(0.30), floattov16(0.42), floattov16(0.42), floattov16(0.34) };
+    static const v16 YY[4] = { floattov16(0.00), floattov16(0.22), floattov16(0.62), floattov16(0.80) };
+    const CapDef *d = &capDef[c];
+    f32 x = I2F(d->x), z = I2F(d->z);
+    int k, b, open = (capsOpen >> c) & 1, savedLight = lightK;
+    if (culled(x, z, 1)) return;
+    fogFor(x, z);
+    glPushMatrix();
+    glTranslatef32(x, terrainY(x, z), z);
+    glRotateYi((c * 3000) & 0x7FFF);
+    glBegin(GL_QUADS);
+    for (b = 0; b < 3; b++)
+        for (k = 0; k < 6; k++) {
+            int k2 = (k + 1) % 6, sh = (k & 1) ? 80 : 100;
+            if (b == 1) setColor(SH(28, sh), SH(22, sh), SH(6, sh));            /* franja dorada */
+            else        setColor(SH(21, sh), SH(24, sh), SH(27, sh));           /* metal claro */
+            glVertex3v16((v16)((HX[k] * RR[b]) >> 12), YY[b], (v16)((HZ[k] * RR[b]) >> 12));
+            glVertex3v16((v16)((HX[k2] * RR[b]) >> 12), YY[b], (v16)((HZ[k2] * RR[b]) >> 12));
+            glVertex3v16((v16)((HX[k2] * RR[b + 1]) >> 12), YY[b + 1], (v16)((HZ[k2] * RR[b + 1]) >> 12));
+            glVertex3v16((v16)((HX[k] * RR[b + 1]) >> 12), YY[b + 1], (v16)((HZ[k] * RR[b + 1]) >> 12));
+        }
+    glEnd();
+    glBegin(GL_TRIANGLES);
+    if (open) {                                                     /* abierta: se ve el hueco oscuro */
+        setColor(4, 4, 6);
+        for (k = 0; k < 6; k++) {
+            int k2 = (k + 1) % 6;
+            glVertex3v16(0, YY[3] - 200, 0);
+            glVertex3v16((v16)((HX[k] * RR[3]) >> 12), YY[3], (v16)((HZ[k] * RR[3]) >> 12));
+            glVertex3v16((v16)((HX[k2] * RR[3]) >> 12), YY[3], (v16)((HZ[k2] * RR[3]) >> 12));
+        }
+    } else {                                                        /* cerrada: tapa en punta que brilla */
+        int w = sinLerp((tick * 400 + c * 3000) & 0x7FFF) >> 9;
+        lightK = 32;
+        for (k = 0; k < 6; k++) {
+            int k2 = (k + 1) % 6;
+            setColor(clampi(26 + w, 0, 31), clampi(20 + w, 0, 31), clampi(4 + w, 0, 31));
+            glVertex3v16(0, floattov16(1.05), 0);
+            glVertex3v16((v16)((HX[k] * RR[3]) >> 12), YY[3], (v16)((HZ[k] * RR[3]) >> 12));
+            glVertex3v16((v16)((HX[k2] * RR[3]) >> 12), YY[3], (v16)((HZ[k2] * RR[3]) >> 12));
+        }
+    }
+    glEnd();
+    lightK = savedLight;
+    if (open && capPop == c && capPopT > 0) {                       /* la tapa sale volando y gira */
+        int t = 40 - capPopT;
+        glTranslatef32(0, floattof32(0.8) + t * 300 - t * t * 9, 0);
+        glRotateZi((t * 900) & 0x7FFF);
+        glBegin(GL_TRIANGLES);
+        setColor(28, 22, 6);
+        for (k = 0; k < 6; k++) {
+            int k2 = (k + 1) % 6;
+            glVertex3v16(0, floattov16(0.25), 0);
+            glVertex3v16((v16)((HX[k] * RR[3]) >> 12), 0, (v16)((HZ[k] * RR[3]) >> 12));
+            glVertex3v16((v16)((HX[k2] * RR[3]) >> 12), 0, (v16)((HZ[k2] * RR[3]) >> 12));
+        }
+        glEnd();
+    }
+    glPopMatrix(1);
+}
+
+/* v64: tocar a un Lava quema un poquito */
+static void lavaTouch(f32 px, f32 py, f32 pz)
+{
+    int i;
+    if (lavaCool > 0) { lavaCool--;  return; }
+    for (i = 0; i < MAX_SLIMES; i++) {
+        const Slime *s = &slimes[i];
+        f32 dx, dz, r;
+        if (!s->active || s->sucked || i == heldLargo || IS_AMAL(s->type) || !hasPart(s->type, 3)) continue;
+        r = slimeRad(s->type) + PLAYER_R + floattof32(0.1);
+        dx = s->x - px;  dz = s->z - pz;
+        if (abs(dx) > r || abs(dz) > r || mulf32(dx, dx) + mulf32(dz, dz) > mulf32(r, r)) continue;
+        if (abs(terrainY(s->x, s->z) + s->y - py) > floattof32(1.3)) continue;
+        playerHurt(4, s->x, s->z, "Auch! El Lava quema");
+        lavaCool = 90;
+        return;
+    }
+}
+
+/* Aviso al acercarte a un Gordo (una vez por visita) */
+static void gordoHint(f32 px, f32 pz)
+{
+    int g, nr = -1;
+    for (g = 0; g < NUM_GORDOS; g++) {
+        f32 dx = px - I2F(gordoDef[g].x), dz = pz - I2F(gordoDef[g].z);
+        if (!((gordoDone >> g) & 1) && abs(dx) < I2F(9) && abs(dz) < I2F(9)) nr = g;
+    }
+    if (nr != gordoNear) {
+        gordoNear = nr;
+        if (nr >= 0) {
+            static char msg[44];
+            snprintf(msg, sizeof msg, "Gordo %s! Dale %s %d/%d", typeShort(gordoDef[nr].type), gordoDef[nr].what, gordoFed[nr], gordoDef[nr].need);
+            noteText = msg;  noteTimer = 240;  hudDirty = 1;
+        }
+    }
 }
 
 /* Plort: cristal de ocho caras en el color de su slime */
@@ -6208,6 +7575,12 @@ static void texBegin(int t, f32 x, f32 z)
     glBindTexture(0, groundTex[t]);
     boxTexOn = 1;
 }
+/* v58: los arboles llevan su textura a cualquier distancia (antes cambiaban al acercarte) */
+static void texBeginAny(int t)
+{
+    glBindTexture(0, groundTex[t]);
+    boxTexOn = 1;
+}
 static void texEnd(void)
 {
     if (boxTexOn) glBindTexture(0, 0);
@@ -6343,7 +7716,8 @@ static void drawTerrain(void)
             d11 = latHv(i + 1, j + 1);
             {                                            /* v54: bajo el agua del todo: no se dibuja (el agua lo tapa) */
                 const f32 wl = WATER_Y - floattof32(0.1);
-                if (d00 < wl && d10 < wl && d01 < wl && d11 < wl) continue;
+                if (d00 < wl && d10 < wl && d01 < wl && d11 < wl &&        /* v58: solo si de veras hay agua encima */
+                    (waterG[j * GRID_N + i] | waterG[j * GRID_N + i + 1] | waterG[(j + 1) * GRID_N + i] | waterG[(j + 1) * GRID_N + i + 1])) continue;
             }
             base = (d00 + d10 + d01 + d11) >> 2;
             d00 -= base;  d10 -= base;  d01 -= base;  d11 -= base;
@@ -7098,6 +8472,24 @@ static void drawCoop(int i)
     glVertex3v16(floattov16(-0.4), floattov16(0.9), floattov16(-1.24));
     glEnd();
     glPopMatrix(1);
+
+    {                                                    /* v60: el nido con las gallinas que esperan */
+        int k, n = (coopStock[i] + 9) / 10;                  /* 1 gallinita por cada 10 (hasta 4) */
+        glPushMatrix();
+        glTranslatef32(NEST_X(i), 0, NEST_Z(i));
+        drawBox(floattov16(2.0), floattov16(0.3), floattov16(0.8), 25, 21, 9);            /* paja */
+        for (k = 0; k < n; k++) {
+            glPushMatrix();
+            glTranslatef32(floattof32(-0.72 + 0.48 * k), floattof32(0.3), 0);
+            drawBox(floattov16(0.4), floattov16(0.3), floattov16(0.46), 30, 29, 26);      /* gallinita echada */
+            glTranslatef32(0, floattof32(0.3), -floattof32(0.14));
+            drawBox(floattov16(0.2), floattov16(0.18), floattov16(0.2), 30, 29, 26);      /* cabeza */
+            glTranslatef32(0, floattof32(0.18), 0);
+            drawBox(floattov16(0.07), floattov16(0.1), floattov16(0.12), 29, 6, 4);       /* cresta */
+            glPopMatrix(1);
+        }
+        glPopMatrix(1);
+    }
 
     glPolyFmt(POLY_ALPHA(14) | POLY_CULL_NONE | POLY_ID(2));
     drawBarrierSide(cx, cz - h, 1, top, 1);
@@ -8054,7 +9446,7 @@ static void gpuCount(int *p, int *v)
 #endif
 
 /* Costo de un slime segun su detalle (poligonos y vertices; medido, ver pruebas) */
-static const unsigned char bodyP[3] = { 27, 21, 14 }, bodyV[3] = { 72, 58, 40 };
+static const unsigned char bodyP[3] = { 32, 21, 14 }, bodyV[3] = { 92, 58, 40 };   /* v61: completo +5 cuadros de la cara */
 static const unsigned char accP[NUM_TYPES] = { 0, 5, 8, 12, 6, 19, 0 },
                            accV[NUM_TYPES] = { 0, 15, 24, 36, 18, 72, 0 };
 static void slimeCost(int type, int lod, int *p, int *v)
@@ -8335,6 +9727,8 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     drawTaller();                                          /* v56 */
     drawGate();
     drawCanadaGate();
+    drawGordos();                                          /* v63: Gordos y teletransportadores */
+    for (i = 0; i < NUM_CAPS; i++) drawCapsule(i);          /* v64 */
 
     drawRemotePlayers();
 
@@ -8474,9 +9868,9 @@ static int tester = 0;
     Slot slots[NUM_SLOTS];
 typedef struct {
     SAVE_COMMON_N(NUM_PLOTS)
-    Slime slimes[MAX_SLIMES];
+    Slime slimes[SAVE_SLIMES1];             /* v60: los primeros 60 (lo demas va en slimes2) */
     Item items[MAX_ITEMS];
-    u8 mapSeen[MAP_BYTES];                  /* v45: lo que ya exploraste */
+    u8 mapSeen[OMAP_BYTES];                 /* v45: lo que ya exploraste (mapa viejo; desde v58 va en mapSeen2) */
     int expOpen;                            /* v49: ampliaciones compradas */
     int soldToday[NUM_TYPES];               /* v50: lo vendido hoy (al final: los de v49 no lo traen) */
     int feedKind[NUM_PLOTS], feedAmt[NUM_PLOTS];          /* v53: alimentadores */
@@ -8486,19 +9880,30 @@ typedef struct {
     int veinKey[VEIN_KEYS], veinTaken[VEIN_KEYS], veinKeys;   /* v56: vetas ya aspiradas hoy */
     int upLevel2[2];                                      /* v57: vida y tanque de agua */
     int hp;                                               /* v57 */
+    u8 mapSeen2[MAP_BYTES];                               /* v58: el mapa mas grande */
+    int coopStock[NUM_PLOTS];                             /* v60: nidos de los gallineros */
+    Slime slimes2[MAX_SLIMES - SAVE_SLIMES1];             /* v60: los slimes que no cabian antes */
+    int gordoFed[NUM_GORDOS], gordoDone;                  /* v63: Gordos */
+    int capsOpen;                                         /* v64: capsulas abiertas */
+    u32 pediaSeen[2], pediaRead[2];                       /* v65: Slimepedia (vista / leida) */
 } SaveBlob;
+#define V5I_SIZE  offsetof(SaveBlob, pediaSeen)   /* version 5 de v64 (sin Slimepedia) */
+#define V5H_SIZE  offsetof(SaveBlob, capsOpen)    /* version 5 de v63 (sin capsulas) */
+#define V5G_SIZE  offsetof(SaveBlob, gordoFed)    /* version 5 de v60-v62 (sin Gordos) */
+#define V5F_SIZE  offsetof(SaveBlob, coopStock)   /* version 5 de v58-v59 (dia de 10 min) */
 #define V5A_SIZE  offsetof(SaveBlob, soldToday)   /* version 5 de v49 */
 #define V5B_SIZE  offsetof(SaveBlob, feedKind)    /* version 5 de v50-v52 (sin maquinas) */
 #define V5C_SIZE  offsetof(SaveBlob, resStore)    /* version 5 de v53-v55 (sin taller) */
 #define V5D_SIZE  offsetof(SaveBlob, upLevel2)    /* version 5 de v56 (sin vida ni tanque) */
+#define V5E_SIZE  offsetof(SaveBlob, mapSeen2)    /* version 5 de v57 (mapa chico) */
 
 /* Guardados viejos (8 parcelas). Se siguen pudiendo cargar. */
 typedef struct { SAVE_COMMON_N(BASE_PLOTS) } SaveCommon8;
 typedef struct {                            /* version 4 (v45-v48) */
     SAVE_COMMON_N(BASE_PLOTS)
-    Slime slimes[MAX_SLIMES];
+    Slime slimes[SAVE_SLIMES1];
     Item items[MAX_ITEMS];
-    u8 mapSeen[MAP_BYTES];
+    u8 mapSeen[OMAP_BYTES];
 } SaveBlobV4;
 #define V3_SIZE  offsetof(SaveBlobV4, mapSeen)   /* version 3 (v37-v44): lo mismo sin el mapa */
 #define V2_SLIMES 24                        /* version 2 (antes de v37): 24 slimes y 40 objetos */
@@ -8645,6 +10050,7 @@ static void audioFrame(void)
 {
     sfxUpdate();
     if (hopCool > 0) hopCool--;
+    if (voiceCool > 0) voiceCool--;                            /* v61 */
     musicUpdate();
 }
 
@@ -8718,7 +10124,8 @@ static void buildSaveBlob(SaveBlob *b)
     memcpy(b->siloAmt, siloAmt, sizeof(siloAmt));
     memcpy(b->gardens, plants, sizeof(b->gardens));
     memcpy(b->slots, slots, sizeof(slots));
-    memcpy(b->mapSeen, mapSeen, sizeof(mapSeen));
+    memcpy(b->mapSeen2, mapSeen, sizeof(mapSeen));
+    mapToOld(b->mapSeen);                                 /* el de antes tambien, por si acaso */
     b->expOpen = expOpen;
     memcpy(b->soldToday, soldToday, sizeof(soldToday));
     memcpy(b->feedKind, feedKind, sizeof(feedKind));  memcpy(b->feedAmt, feedAmt, sizeof(feedAmt));
@@ -8729,16 +10136,21 @@ static void buildSaveBlob(SaveBlob *b)
     b->veinKeys = veinKeys;
     for (i = 0; i < MAX_SLIMES; i++) {                    /* solo lo del rancho, en reposo */
         const Slime *s = &slimes[i];
+        Slime *bs = (i < SAVE_SLIMES1) ? &b->slimes[i] : &b->slimes2[i - SAVE_SLIMES1];   /* v60 */
         if (i == heldLargo && s->active) {               /* el largo de la boquilla se guarda donde estas */
-            b->slimes[i] = *s;
-            b->slimes[i].sucked = 0;
+            *bs = *s;
+            bs->sucked = 0;
         } else if (!s->active || s->sucked || !inRanchM(s->x, s->z, 0)) continue;
-        else b->slimes[i] = *s;
-        b->slimes[i].y = 0;
-        b->slimes[i].vx = b->slimes[i].vy = b->slimes[i].vz = 0;
-        b->slimes[i].thrown = b->slimes[i].bumped = 0;
-        b->slimes[i].ignoreVac = 0;
+        else *bs = *s;
+        bs->y = 0;
+        bs->vx = bs->vy = bs->vz = 0;
+        bs->thrown = bs->bumped = 0;
+        bs->ignoreVac = 0;
     }
+    memcpy(b->coopStock, coopStock, sizeof(coopStock));   /* v60 */
+    memcpy(b->gordoFed, gordoFed, sizeof(gordoFed));  b->gordoDone = gordoDone;   /* v63 */
+    b->capsOpen = capsOpen;                                /* v64 */
+    memcpy(b->pediaSeen, pediaSeen, sizeof(pediaSeen));  memcpy(b->pediaRead, pediaRead, sizeof(pediaRead));   /* v65 */
     for (i = 0; i < MAX_ITEMS; i++) {
         const Item *it = &items[i];
         if (!it->active || it->sucked || !inRanchM(it->x, it->z, 0)) continue;
@@ -8787,8 +10199,14 @@ static void applySaveBlob(const SaveBlob *b)
         slots[i].count = clampi(slots[i].count, 0, capOf(slots[i].item));
         if (slots[i].count == 0) slots[i].hsum = 0;
     }
+    for (i = 0; i < NUM_PLOTS; i++) coopStock[i] = clampi(b->coopStock[i], 0, COOP_STOCK);   /* v60 */
+    for (i = 0; i < NUM_GORDOS; i++) gordoFed[i] = clampi(b->gordoFed[i], 0, gordoDef[i].need);   /* v63 */
+    gordoDone = b->gordoDone & ((1 << NUM_GORDOS) - 1);  gordoNear = -1;  tpNear = -1;
+    capsOpen = b->capsOpen & ((1 << NUM_CAPS) - 1);       /* v64 */
+    memset(gordoEatT, 0, sizeof(gordoEatT));  memset(gordoBurstT, 0, sizeof(gordoBurstT));
+    capPopT = 0;  lavaCool = 0;
     for (i = 0; i < MAX_SLIMES; i++) {
-        slimes[i] = b->slimes[i];
+        slimes[i] = (i < SAVE_SLIMES1) ? b->slimes[i] : b->slimes2[i - SAVE_SLIMES1];
         if (slimes[i].active && (slimes[i].type < 0 || slimes[i].type >= NUM_STYPES)) slimes[i].active = 0;   /* puros, largos y amalgama */
         slimes[i].sucked = 0;
     }
@@ -8799,8 +10217,13 @@ static void applySaveBlob(const SaveBlob *b)
     {
         int any = 0;
         if (!mapReady) mapInit();
-        for (i = 0; i < MAP_BYTES; i++) any |= b->mapSeen[i];
-        if (any) { memcpy(mapSeen, b->mapSeen, sizeof(mapSeen));  mapRecount();  mapCellX = mapCellZ = 9999; }
+        for (i = 0; i < MAP_BYTES; i++) any |= b->mapSeen2[i];
+        if (any) memcpy(mapSeen, b->mapSeen2, sizeof(mapSeen));
+        else {                                            /* v58: guardado de antes: se pasa el mapa chico al grande */
+            for (i = 0; i < OMAP_BYTES; i++) any |= b->mapSeen[i];
+            if (any) mapFromOld(b->mapSeen);
+        }
+        if (any) { mapRecount();  mapCellX = mapCellZ = 9999; }
         else mapReset();                                  /* partida de antes del mapa: empieza con el rancho */
     }
     mapOpen = 0;  marketOpen = 0;  nearMarket = 0;
@@ -8821,6 +10244,13 @@ static void applySaveBlob(const SaveBlob *b)
     noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
+    {                                                     /* v65: Slimepedia (las partidas de antes se llenan con lo que tenias) */
+        u32 hi = (PEDIA_N >= 64) ? 0xFFFFFFFFu : (PEDIA_N > 32 ? (1u << (PEDIA_N - 32)) - 1 : 0);
+        pediaSeen[0] = b->pediaSeen[0];  pediaSeen[1] = b->pediaSeen[1] & hi;
+        pediaRead[0] = b->pediaRead[0] & pediaSeen[0];  pediaRead[1] = b->pediaRead[1] & pediaSeen[1];
+        pediaOpen = 0;  pediaRd = -1;  pediaCat = 0;  memset(pediaSel, 0, sizeof(pediaSel));
+        if (!pediaSeen[0] && !pediaSeen[1]) pediaFromState();
+    }
 }
 
 /* Pasa un guardado de 8 parcelas al formato nuevo (las parcelas de las ampliaciones quedan vacias) */
@@ -8838,7 +10268,7 @@ static void convertOld(SaveBlob *out, const SaveCommon8 *c, const Slime *sl, int
     memcpy(out->slots, c->slots, sizeof(c->slots));
     memcpy(out->slimes, sl, ns * sizeof(Slime));
     memcpy(out->items, it, ni * sizeof(Item));
-    if (map) memcpy(out->mapSeen, map, MAP_BYTES);
+    if (map) memcpy(out->mapSeen, map, OMAP_BYTES);
     out->expOpen = 0;
 }
 
@@ -8855,6 +10285,31 @@ static int readSaveFile(const char *path, SaveBlob *out)
         if (h.version == SAVE_VERSION && h.size == sizeof(SaveBlob) &&
             fread(out, sizeof(SaveBlob), 1, f) == 1 && blobSum(out, sizeof(SaveBlob)) == h.sum)
             ok = 1;
+        else if (h.version == SAVE_VERSION && h.size == V5I_SIZE &&     /* v64: sin Slimepedia */
+                 fread(out, V5I_SIZE, 1, f) == 1 && blobSum(out, V5I_SIZE) == h.sum) {
+            memset((char *)out + V5I_SIZE, 0, sizeof(SaveBlob) - V5I_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5H_SIZE &&     /* v63: sin capsulas */
+                 fread(out, V5H_SIZE, 1, f) == 1 && blobSum(out, V5H_SIZE) == h.sum) {
+            memset((char *)out + V5H_SIZE, 0, sizeof(SaveBlob) - V5H_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5G_SIZE &&     /* v60-v62: sin Gordos */
+                 fread(out, V5G_SIZE, 1, f) == 1 && blobSum(out, V5G_SIZE) == h.sum) {
+            memset((char *)out + V5G_SIZE, 0, sizeof(SaveBlob) - V5G_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5F_SIZE &&     /* v58-v59: dia de 10 minutos */
+                 fread(out, V5F_SIZE, 1, f) == 1 && blobSum(out, V5F_SIZE) == h.sum) {
+            memset((char *)out + V5F_SIZE, 0, sizeof(SaveBlob) - V5F_SIZE);
+            ok = 1;
+        }
+        else if (h.version == SAVE_VERSION && h.size == V5E_SIZE &&     /* v57: mapa chico */
+                 fread(out, V5E_SIZE, 1, f) == 1 && blobSum(out, V5E_SIZE) == h.sum) {
+            memset((char *)out + V5E_SIZE, 0, sizeof(SaveBlob) - V5E_SIZE);
+            ok = 1;
+        }
         else if (h.version == SAVE_VERSION && h.size == V5D_SIZE &&     /* v56: sin vida ni tanque */
                  fread(out, V5D_SIZE, 1, f) == 1 && blobSum(out, V5D_SIZE) == h.sum) {
             memset((char *)out + V5D_SIZE, 0, sizeof(SaveBlob) - V5D_SIZE);
@@ -8877,12 +10332,12 @@ static int readSaveFile(const char *path, SaveBlob *out)
         }
         else if (h.version == 4 && h.size == sizeof(SaveBlobV4) &&
                  fread(&v4, sizeof(SaveBlobV4), 1, f) == 1 && blobSum(&v4, sizeof(SaveBlobV4)) == h.sum) {
-            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, MAX_SLIMES, v4.items, MAX_ITEMS, v4.mapSeen);
+            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, v4.mapSeen);
             ok = 1;
         }
         else if (h.version == 3 && h.size == V3_SIZE &&       /* sin mapa: el mapa queda en 0 */
                  fread(&v4, V3_SIZE, 1, f) == 1 && blobSum(&v4, V3_SIZE) == h.sum) {
-            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, MAX_SLIMES, v4.items, MAX_ITEMS, NULL);
+            convertOld(out, (const SaveCommon8 *)&v4, v4.slimes, SAVE_SLIMES1, v4.items, MAX_ITEMS, NULL);
             ok = 1;
         }
         else if (h.version == 2 && h.size == sizeof(SaveBlobV2) &&
@@ -8892,6 +10347,9 @@ static int readSaveFile(const char *path, SaveBlob *out)
         }
     }
     fclose(f);
+    /* v60: en los guardados de antes el dia duraba 36000 cuadros: la misma hora en el reloj nuevo */
+    if (ok && !(h.version == SAVE_VERSION && (h.size == sizeof(SaveBlob) || h.size == V5G_SIZE || h.size == V5H_SIZE || h.size == V5I_SIZE)))
+        out->dayClock = (int)((long long)clampi(out->dayClock, 0, 35999) * DAY_FRAMES / 36000);
     return ok;
 }
 
@@ -8963,6 +10421,12 @@ static void newGameWorld(void)
     placeStarter();
     mapReset();  mapOpen = 0;  marketOpen = 0;  expOpen = 0;  nearSign = 0;
     memset(upLevel, 0, sizeof(upLevel));  memset(resStore, 0, sizeof(resStore));   /* v56 */
+    capsOpen = 0;                                          /* v64 */
+    memset(pediaSeen, 0, sizeof(pediaSeen));  memset(pediaRead, 0, sizeof(pediaRead));   /* v65 */
+    pediaOpen = 0;  pediaRd = -1;  pediaCat = 0;  memset(pediaSel, 0, sizeof(pediaSel));
+    memset(gordoFed, 0, sizeof(gordoFed));  gordoDone = 0;  gordoNear = -1;  tpNear = -1;   /* v63 */
+    memset(gordoEatT, 0, sizeof(gordoEatT));  memset(gordoBurstT, 0, sizeof(gordoBurstT));
+    capPopT = 0;  lavaCool = 0;
     veinsRefill();  tallerOpen = 0;  nearTaller = 0;  tallerSel = 0;
     energy = ENERGY_MAX;  hp = HP_MAX;  hurtFlash = 0;  hurtCalm = 0;  knockX = knockZ = 0;
     selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
@@ -9278,10 +10742,21 @@ static void sleepThroughNight(void)
 {
     int k, d = (int)((long long)SLEEP_HOUR * 60 * DAY_FRAMES / 1440) - dayClock;
     if (d <= 0) d += DAY_FRAMES;                               /* si ya eran las 6:00, pasa un dia entero */
-    for (k = 0; k < d; k++) updatePlants();
+    /* v60: sin simular cuadro por cuadro (el dia ahora es mas largo): todo lo que crece queda listo */
+    for (k = 0; k < MAX_PLANTS; k++) {
+        Plant *p = &plants[k];
+        if (!p->active || (p->stage != 1 && !(p->plot < 0 && p->stage == 0))) {
+            if (p->active && p->plot < 0 && p->stage == 2 && FOOD_IS_FRUIT(p->food)) p->count = BERRY_MAX;
+            continue;
+        }
+        p->stage = 2;
+        p->count = (p->plot >= 0) ? gardenCap(p->plot) : FOOD_IS_FRUIT(p->food) ? BERRY_MAX : 1;
+        p->timer = (p->plot >= 0) ? GARDEN_REGROW : BERRY_REGROW;
+    }
     for (k = 0; k < MAX_SLIMES; k++)
-        if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / 5);
+        if (slimes[k].active) slimes[k].hunger = mini(HUNGER_MAX, slimes[k].hunger + d / HUNGER_TICK);
     if (dayClock + d >= DAY_FRAMES) newMarketDay();            /* paso la medianoche durmiendo */
+    ranchRefill(0);                                            /* v60: despiertas a las 6:00 con todo lleno */
 }
 
 /* v54: caerse al mar slime: se te va la mochila (y lo pegado a la boquilla), pasa la noche
@@ -9310,7 +10785,7 @@ static void faint(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *yaw, const char *why
 }
 
 /* Pantalla de abajo del cuarto */
-#define ROOM_OPTS 5
+#define ROOM_OPTS 6                                 /* v65: + Slimepedia (v66: Correo) */
 static void roomPrint(const char *const *opt, int sel, const char *msg)
 {
     static const int houseC[4] = { UC_BORDER, UC_PANEL, UC_COIN, UC_COIN };
@@ -9331,26 +10806,72 @@ static void roomPrint(const char *const *opt, int sel, const char *msg)
     uiIcon(8, 24, IC_BOLT, boltC);
     uiBar(18, 24, 162, 32, energy, ENERGY_MAX, UC_BAR);
     uiText(21, 3, TX_DIM, "%d%%", energy * 100 / ENERGY_MAX);
-    uiPanel(3, 53, 253, 143);
+    uiPanel(3, 53, 253, 159);
     uiTab(2, 6, 10);
     uiText(2, 6, TX_ONTAB, "QUE HACES?");
     for (i = 0; i < ROOM_OPTS; i++) {
         int row = 8 + i * 2, s = (i == sel);
         uiCard(row, 9, 247, s);
-        if (i == 2) uiText(3, row, s ? TX_ONSEL : TX_NORMAL, "%s: %s", opt[i], uiThemes[uiTheme].name);
+        if (i == 3) uiText(3, row, s ? TX_ONSEL : TX_NORMAL, "%s: %s", opt[i], uiThemes[uiTheme].name);
         else        uiText(3, row, s ? TX_ONSEL : TX_NORMAL, "%s", opt[i]);
     }
-    uiPanel(3, 147, 253, 189);
-    uiText(2, 19, TX_DIM, "A: elegir   B: salir");
-    uiText(2, 20, TX_DIM, "Dormir salta a las 06:00");
+    uiPanel(3, 163, 253, 189);
     if (!fsReady) uiText(2, 21, TX_WARN, "%s", fsErr == 1 ? "Falta -lfat: no se guarda" : "SD sin responder: no se guarda");
+    else uiText(2, 21, TX_DIM, "A: elegir   B: salir");
     if (msg[0]) uiText(2, 22, TX_ACCENT, "%.28s", msg);
     uiEnd();
 }
 
+/* v66: CORREO de la casa. Aqui llegaran cartas de los rancheros lejanos (historia y la red de intercambio).
+ * Por ahora el buzon esta vacio. Para agregar cartas: una lista como la de la Slimepedia (nombre, texto)
+ * y los bits de "llego" y "leida" en el guardado. */
+static const char *const IC_MAIL[8] = { "11111111", "13222231", "12322321", "12233221", "12222221", "12222221", "11111111", "........" };
+static void mailMenuDef(ListMenu *m)
+{
+    memset(m, 0, sizeof *m);
+    m->id = 11;
+    m->title = "CORREO";
+    m->hint = "B: volver";
+    m->tab = "BUZON";
+    m->count = 1;
+    m->sel = 0;
+    m->name[0] = "Sin cartas";  m->state[0] = LM_EMPTY;  m->icon[0] = IC_MAIL;
+    m->button = "VOLVER";
+    m->desc = "Aqui llegaran cartas de";
+    m->desc2 = "rancheros lejanos. Pronto!";
+}
+static void mailRoom(int *f)
+{
+    int tf = 0, dirty = 1, done = 0;
+    SFX_BLIP();
+    while (!done) {
+        u32 held, down;
+        scanKeys();
+        held = keysHeld();
+        down = keysDown();
+        (*f)++;
+        if (down & (KEY_B | KEY_SELECT | KEY_A)) done = 1;
+        if (held & KEY_TOUCH) tf++; else tf = 0;
+        if (tf == 2) {
+            touchPosition t;
+            ListMenu m;
+            touchRead(&t);
+            mailMenuDef(&m);
+            if (lmHit(&m, t.py) == LM_BUTTON) done = 1;
+        }
+        drawRoomScene(*f);
+        audioFrame();
+        if (dirty) { ListMenu m;  mailMenuDef(&m);  lmDraw(&m);  uiEnd();  dirty = 0; }
+        glFlush(2);
+        swiWaitForVBlank();
+        uiPresent();
+    }
+    SFX_BLIP();
+}
+
 static int roomMenu(void)
 {
-    static const char *opt[ROOM_OPTS] = { "Dormir (hasta las 06:00)", "Guardar partida", "Estilo", "Volver al menu principal", "Salir de la casa" };
+    static const char *opt[ROOM_OPTS] = { "Dormir (hasta las 06:00)", "Guardar partida", "Correo", "Estilo", "Volver al menu principal", "Salir de la casa" };
     int sel = 0, f = 0, dirty = 1, touchFrames = 0, msgT = 0, confirm = 0;
     int phase = 0, fade = 0;                  /* phase: 0 normal, 1 oscureciendo, 2 aclarando */
     const char *msg = "";
@@ -9369,7 +10890,7 @@ static int roomMenu(void)
             if (down & KEY_DOWN) { sel = (sel + 1) % ROOM_OPTS; dirty = 1; confirm = 0; SFX_BLIP(); }
             if (down & KEY_UP)   { sel = (sel + ROOM_OPTS - 1) % ROOM_OPTS; dirty = 1; confirm = 0; SFX_BLIP(); }
             if (down & KEY_A) act = sel;
-            if (down & (KEY_B | KEY_SELECT)) act = 4;
+            if (down & (KEY_B | KEY_SELECT)) act = 5;
             if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
             if (touchFrames == 2) {
                 touchPosition t;
@@ -9387,15 +10908,18 @@ static int roomMenu(void)
                 else if (saveGame()) msg = "Partida guardada";
                 else                msg = "Error al guardar";
                 msgT = 150;  dirty = 1;  confirm = 0;
-            } else if (act == 2) {                  /* cambia el estilo de los menus (y lo recuerda) */
+            } else if (act == 2) {                  /* v66: el correo (el cuarto sigue de fondo) */
+                mailRoom(&f);
+                uiForget();  dirty = 1;  confirm = 0;
+            } else if (act == 3) {                  /* cambia el estilo de los menus (y lo recuerda) */
                 uiSetTheme((uiTheme + 1) % UI_THEMES);
                 uiSaveTheme();
                 msg = "Estilo cambiado";  msgT = 90;  dirty = 1;  confirm = 0;
-            } else if (act == 3) {
+            } else if (act == 4) {
                 if (confirm) { setBrightness(3, 0); return ROOM_TITLE; }
                 confirm = 1;  msg = "Se pierde lo no guardado. Otra vez: sale";
                 msgT = 200;  dirty = 1;
-            } else if (act == 4) {
+            } else if (act == 5) {
                 setBrightness(3, 0);
                 return ROOM_CLOSE;
             }
@@ -9437,6 +10961,7 @@ static void initEngine(void)
     lcdMainOnTop();
     videoSetMode(MODE_0_3D);
     uiInit();                          /* pantalla inferior: texto y decorado */
+    topInit();                         /* v67: texto de la pantalla de arriba (pausa) */
 
     glInit();
     initSky();
@@ -9469,7 +10994,7 @@ static int runGame(f32 px, f32 pz, int yaw)
     int pitch = ANG(10);                   /* pitch positivo = mirar hacia abajo */
     int spawnTimer = 120;
     int fireTimer = 0;
-    int touchFrames = 0;
+    int touchFrames = 0, touchFire = 0;
     int region = 1, lastRegion = -1;
 
     gpx = px;
@@ -9491,6 +11016,10 @@ static int runGame(f32 px, f32 pz, int yaw)
         held = keysHeld();
         down = keysDown();
         tick++;
+        if (pediaOpen) {                                         /* v65: leyendo la Slimepedia te quedas quieto */
+            pediaKeys(down & ~KEY_SELECT);
+            held &= ~(KEY_Y | KEY_A | KEY_X | KEY_B | KEY_L | KEY_R | KEY_START | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+        }
 
         /* ---- camara ---- */
         turn = 0;
@@ -9512,6 +11041,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (tester && money < TESTER_MONEY) { money = TESTER_MONEY;  hudDirty = 1; }   /* v51: modo tester */
         if (tester) {                                                         /* v56: y recursos para probar las mejoras */
             int k;
+            pediaSeen[0] = 0xFFFFFFFFu;  pediaSeen[1] = (1u << (PEDIA_N - 32)) - 1;   /* v66: la Slimepedia completa */
             for (k = 0; k < NUM_RES; k++) if (resStore[k] < 99) { resStore[k] = 99;  hudDirty = 1; }
         }
         updateEnergy((menuPlot < 0 && !tallerOpen) && (held & KEY_START) != 0, (u != 0 || r != 0));
@@ -9538,6 +11068,11 @@ static int runGame(f32 px, f32 pz, int yaw)
         if (hurtFlash > 0) hurtFlash--;
         if (hurtCalm > 0) hurtCalm--;
         else if (hp < HP_MAX && (tick & 15) == 0) { hp++;  if ((hp & 3) == 0) hudDirty = 1; }   /* se recupera sola, despacio */
+        if (gordoTeleport(&px, &pz, &py, &pvy)) { grounded = 1;  lastRegion = -1; }   /* v63 */
+        gordoHint(px, pz);
+        capsUpdate(px, pz);                                       /* v64 */
+        if ((tick & 15) == 7) pediaScan(px, pz);                  /* v65 */
+        lavaTouch(px, py, pz);
         gpx = px;
         gpz = pz;
         players[localPlayer].active = 1;  players[localPlayer].x = px;  players[localPlayer].y = py;
@@ -9608,7 +11143,9 @@ static int runGame(f32 px, f32 pz, int yaw)
                 int ns = (menuPlot < 0 && !(expOpen & EXP_CANADA) && abs(sdx) < floattof32(3.5) && abs(sdz) < floattof32(3.5));
                 if (ns != nearSign) { nearSign = ns; signConfirm = 0; hudDirty = 1; }
             }
-            if ((down & KEY_SELECT) && tallerOpen) {                  /* v56: cerrar el taller */
+            if ((down & KEY_SELECT) && pediaOpen) {                   /* v65: cerrar la Slimepedia */
+                pediaClose();
+            } else if ((down & KEY_SELECT) && tallerOpen) {           /* v56: cerrar el taller */
                 tallerOpen = 0;
                 hudDirty = 1;
             } else if ((down & KEY_SELECT) && menuPlot < 0 && nearSilo >= 0) {
@@ -9666,19 +11203,28 @@ static int runGame(f32 px, f32 pz, int yaw)
                     hudDirty = 1;
                     lastRegion = -1;
                     touchFrames = 0;
-                }
+                } else pediaOpenNow();                            /* v65: lejos de todo: la Slimepedia */
             }
         }
 
         /* ---- pantalla tactil: menu, elegir slot o disparar ---- */
         if (fireTimer > 0) fireTimer--;
         if (held & KEY_TOUCH) touchFrames++; else touchFrames = 0;
+        if (touchFrames <= 1) touchFire = 0;              /* v58: un toque nuevo todavia no dispara */
 
         /* se ignora el primer cuadro del toque: suele traer una lectura imprecisa */
         if (touchFrames >= 2) {
             touchRead(&touch);
             if (touch.px != 0 || touch.py != 0) {
-                if (tallerOpen) {                                     /* v56: el menu del taller */
+                if (pediaOpen) {                                      /* v65 */
+                    pediaTouch(touch.px, touch.py, touchFrames == 2);
+                } else if (!mapOpen && menuPlot < 0 && !tallerOpen && nearSilo < 0 && !marketOpen &&
+                           touch.px >= PAUSE_X0 - 2 && touch.px < PAUSE_X1 + 2 && touch.py >= PAUSE_Y0 - 3 && touch.py < PAUSE_Y1 + 3) {   /* v67: pausa */
+                    if (touchFrames == 2) {
+                        if (pauseMenu(px, py, pz, yaw, pitch, region)) { setBrightness(3, 0);  return 0; }
+                        touchFrames = 3;  lastRegion = -1;                 /* si sigues tocando, no se vuelve a abrir */
+                    }
+                } else if (tallerOpen) {                              /* v56: el menu del taller */
                     ListMenu lm;
                     int idx;
                     tallerMenuDef(&lm);
@@ -9734,6 +11280,9 @@ static int runGame(f32 px, f32 pz, int yaw)
                     if (touchFrames == 2 && touch.px >= MAPCLOSE_X0 && touch.px < MAPCLOSE_X1 &&
                         touch.py >= MAPCLOSE_Y0 && touch.py < MAPCLOSE_Y1) {
                         mapOpen = 0;  hudDirty = 1;  SFX_BLIP();
+                    } else if (touchFrames == 2 && touch.px >= MAPCLOSE_X0 && touch.px < MAPCLOSE_X1 &&
+                               touch.py >= MAPPEDIA_Y0 && touch.py < MAPPEDIA_Y1) {
+                        pediaOpenNow();                               /* v65: al cerrarla vuelves al mapa */
                     }
                 } else if (nearSilo < 0 && !marketOpen && touch.px >= MAPBTN_X0 && touch.px < MAPBTN_X1 &&
                            touch.py >= MAPBTN_Y0 && touch.py < MAPBTN_Y1) {
@@ -9742,8 +11291,9 @@ static int runGame(f32 px, f32 pz, int yaw)
                     int idx = slotAtY(touch.py);
                     if (idx >= 0) {
                         if (idx != selSlot) { selSlot = idx; hudDirty = 1; SFX_BLIP(); }
-                    } else if (fireTimer == 0) {
-                        if (fireItem(px, py, pz, yaw, pitch)) { fireTimer = FIRE_COOLDOWN; SFX_FIRE(); }
+                    } else {
+                        if (touchFrames == 2) touchFire = 1;          /* v58: solo dispara un toque que EMPEZO fuera de botones y menus */
+                        if (touchFire && fireTimer == 0 && fireItem(px, py, pz, yaw, pitch)) { fireTimer = FIRE_COOLDOWN; SFX_FIRE(); }
                     }
                 }
             }
@@ -9763,6 +11313,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         updateAmalgams();                                        /* v57 */
         updateDayNight();
         updateItems();
+        updateGordos();                                          /* v63 */
         updateWaterShots();                                      /* v57 */
         updateSilos();
         updateCorralUpgrades();
