@@ -4416,6 +4416,14 @@ static int countRanch(void);
 unsigned stubTiming;
 #endif
 static int showFps = 0, fpsShown = 0, fpsMs = 0, fpsFrames = 0;
+/* v80: se escribe en la pantalla de ARRIBA (esquina de arriba a la derecha), encima del 3D */
+static void fpsTop(void)
+{
+    char b[16];
+    if (showFps) snprintf(b, sizeof b, "%2dfps %2dms", fpsShown, fpsMs > 99 ? 99 : fpsMs);
+    else         snprintf(b, sizeof b, "          ");
+    topText(21, 0, 1, b);
+}
 static u32 fpsT0 = 0, fpsWorst = 0;
 static void fpsFrame(u32 work)
 {
@@ -4426,7 +4434,7 @@ static void fpsFrame(u32 work)
         fpsShown = (int)((unsigned long long)fpsFrames * BUS_CLOCK / (now - fpsT0));
         fpsMs = (int)(fpsWorst / (BUS_CLOCK / 1000));
         fpsFrames = 0;  fpsWorst = 0;  fpsT0 = now;
-        if (showFps) hudDirty = 1;
+        if (showFps) fpsTop();
     }
 }
 
@@ -4482,7 +4490,6 @@ static void drawHud(int region)
     uiIcon(8, 8, IC_CLOCK, clockC);
     uiText(2, 1, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
     uiText(9, 1, TX_ACCENT, "%s", caveIn ? "Cueva A\xA4il" : zoneName[zone]);   /* v57 */
-    if (showFps) uiText(21, 2, TX_ACCENT, "%2dfps %2dms", fpsShown, fpsMs > 99 ? 99 : fpsMs);   /* v80 */
     uiIcon(72, 16, IC_BOLT, boltC);
     uiBar(82, 16, 120, 24, energy, ENERGY_MAX, tired ? UC_BTN : UC_BAR);
     {                                                     /* v57: la vida */
@@ -12536,7 +12543,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         down = keysDown();
         tick++;
         if ((held & KEY_L) && (down & KEY_SELECT)) {             /* v80: L + SELECT: medidor de fps */
-            showFps ^= 1;  hudDirty = 1;  down &= ~KEY_SELECT;
+            showFps ^= 1;  fpsTop();  down &= ~KEY_SELECT;
         }
         if (pediaOpen) {                                         /* v65: leyendo la Slimepedia te quedas quieto */
             pediaKeys(down & ~KEY_SELECT);
@@ -12876,6 +12883,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         glFlush(2);                        /* 2 = buffer W: mejor precision con distancias largas */
         swiWaitForVBlank();
         uiPresent();
+        topPresent();                      /* v80: el medidor de fps (si no cambio, no copia nada) */
     }
 
     return 0;
