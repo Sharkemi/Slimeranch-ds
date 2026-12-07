@@ -1563,6 +1563,38 @@ static f32 gordoScale(int g)                           /* v63: crece al comer */
 {
     return GORDO_SCALE + GORDO_SCALE * clampi(gordoFed[g], 0, gordoDef[g].need) / (gordoDef[g].need * 4);
 }
+/* v80: los arboles y rocas cargados, ordenados por x (se rehace al cambiar los trozos).
+ * Antes cada slime revisaba los ~340 en cada cuadro: con 40-80 slimes era lo que mas tardaba. */
+static u16 objOrd[MAX_OBJS];
+static int objOrdN = -1;
+static f32 objRMax = 0;
+static void buildObjOrd(void)
+{
+    int i, j;
+    objRMax = 0;
+    for (i = 0; i < numObjs; i++) {                       /* insercion: pocas veces, y casi en orden */
+        u16 k = (u16)i;  f32 kx = objs[i].x;
+        if (objs[i].r > objRMax) objRMax = objs[i].r;
+        for (j = i; j > 0 && objs[objOrd[j - 1]].x > kx; j--) objOrd[j] = objOrd[j - 1];
+        objOrd[j] = k;
+    }
+    objOrdN = numObjs;
+}
+static void pushOutObjs(f32 *x, f32 *z, f32 radius)
+{
+    int lo = 0, hi, i;
+    f32 x0, x1;
+    if (objOrdN != numObjs) buildObjOrd();
+    x0 = *x - objRMax - radius;  x1 = *x + objRMax + radius;
+    hi = objOrdN;
+    while (lo < hi) { int m = (lo + hi) >> 1; if (objs[objOrd[m]].x < x0) lo = m + 1; else hi = m; }
+    for (i = lo; i < objOrdN; i++) {
+        const Obj *o = &objs[objOrd[i]];
+        if (o->x > x1) break;
+        pushOutCircle(x, z, o->x, o->z, o->r, radius);
+    }
+}
+
 static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
 {
     int i;
@@ -1572,8 +1604,7 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
     const f32 z1 = I2F(RANCH_Z1 + WALL_M);
     const f32 gap = I2F(GATE_HALF);
 
-    for (i = 0; i < numObjs; i++)
-        pushOutCircle(x, z, objs[i].x, objs[i].z, objs[i].r, radius);
+    pushOutObjs(x, z, radius);                          /* v80: solo los cercanos en x */
 
     for (i = FIRST_WILD; i < MAX_PLANTS; i++)
         if (plants[i].active && FOOD_IS_FRUIT(plants[i].food) && plants[i].plot != PLANT_TREE)
@@ -2206,7 +2237,7 @@ static void rebuildChunks(int cx, int cz)
 {
     int a, b, k, i;
 
-    numObjs = 0;
+    numObjs = 0;  objOrdN = -1;                          /* v80: el orden se rehace */
     veinPullObj = -1;  veinPull = 0;
     for (i = FIRST_WILD; i < MAX_PLANTS; i++) plants[i].active = 0;
 
@@ -4378,6 +4409,27 @@ static int pauseMenu(f32 px, f32 py, f32 pz, int yaw, int pitch, int region)
 /* Lo de siempre: hora, dinero, energia, mochila y ayuda */
 static int countRanch(void);
 
+/* v80: medidor de cuadros por segundo (L + SELECT en el juego lo prende y apaga).
+ * fps = cuadros dibujados en el ultimo segundo; ms = lo que tardo el cuadro mas lento en
+ * calcular y mandar el dibujo (si pasa de 16 ms, ya no da para 60 fps). */
+#ifdef MUS_CLOCK_STUB
+unsigned stubTiming;
+#endif
+static int showFps = 0, fpsShown = 0, fpsMs = 0, fpsFrames = 0;
+static u32 fpsT0 = 0, fpsWorst = 0;
+static void fpsFrame(u32 work)
+{
+    u32 now = cpuGetTiming();
+    fpsFrames++;
+    if (work > fpsWorst) fpsWorst = work;
+    if (now - fpsT0 >= (u32)BUS_CLOCK) {
+        fpsShown = (int)((unsigned long long)fpsFrames * BUS_CLOCK / (now - fpsT0));
+        fpsMs = (int)(fpsWorst / (BUS_CLOCK / 1000));
+        fpsFrames = 0;  fpsWorst = 0;  fpsT0 = now;
+        if (showFps) hudDirty = 1;
+    }
+}
+
 static void drawHud(int region)
 {
     int i;
@@ -4430,6 +4482,7 @@ static void drawHud(int region)
     uiIcon(8, 8, IC_CLOCK, clockC);
     uiText(2, 1, TX_NORMAL, "%02d:%02d", clockMinutes() / 60, clockMinutes() % 60);
     uiText(9, 1, TX_ACCENT, "%s", caveIn ? "Cueva A\xA4il" : zoneName[zone]);   /* v57 */
+    if (showFps) uiText(21, 2, TX_ACCENT, "%2dfps %2dms", fpsShown, fpsMs > 99 ? 99 : fpsMs);   /* v80 */
     uiIcon(72, 16, IC_BOLT, boltC);
     uiBar(82, 16, 120, 24, energy, ENERGY_MAX, tired ? UC_BTN : UC_BAR);
     {                                                     /* v57: la vida */
@@ -5766,6 +5819,8 @@ static int amalFlee(const Slime *s, f32 *dx, f32 *dz)
     return found;
 }
 
+static u8 liveItems[MAX_ITEMS];             /* v80: lista de los objetos sueltos (para no revisar los 64 por slime) */
+static int nLiveItems = 0;
 static void updateSlimes(void)
 {
     int i;
@@ -5773,6 +5828,8 @@ static void updateSlimes(void)
     static f32 prevX[MAX_SLIMES], prevZ[MAX_SLIMES];   /* y su posicion (para rebotar en las montanas) */
 
     amalAlive = 0;
+    nLiveItems = 0;                                     /* v80: los objetos sueltos, una sola vez por cuadro */
+    for (i = 0; i < MAX_ITEMS; i++) if (items[i].active && !items[i].sucked) liveItems[nLiveItems++] = (u8)i;
     for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && IS_AMAL(slimes[i].type) && i != heldLargo) amalAlive++;
     for (i = 0; i < MAX_SLIMES; i++) {
         prevCorral[i] = (signed char)(slimes[i].active ? corralOnlyAt(slimes[i].x, slimes[i].z) : -1);
@@ -5967,8 +6024,8 @@ static void updateEating(void)
         hungry = s->hunger >= HUNGER_EAT;
         eatR = IS_LARGO(s->type) ? EAT_R + floattof32(0.35) : EAT_R;   /* el largo es mas ancho */
 
-        for (j = 0; j < MAX_ITEMS; j++) {
-            Item *it = &items[j];
+        for (j = 0; j < nLiveItems; j++) {
+            Item *it = &items[liveItems[j]];
             f32 dx, dz, dy, d2;
             int food;
 
@@ -6674,6 +6731,7 @@ static int culled(f32 x, f32 z, int margin)
 static int boxTexOn = 0, boxTexSwap = 0;
 #define TC(a, b)  do { if (boxTexOn) { if (boxTexSwap) glTexCoord2t16((t16)((b) >> 3), (t16)((a) >> 3)); \
                                         else glTexCoord2t16((t16)((a) >> 3), (t16)((b) >> 3)); } } while (0)
+static int boxBottom = 0;                  /* v80: 1 = drawBox/drawPyramid tambien ponen la tapa de abajo (objetos en el aire) */
 static void drawBox(v16 hx, v16 h, v16 hz, int r, int g, int b)
 {
     glBegin(GL_QUADS);
@@ -6692,6 +6750,11 @@ static void drawBox(v16 hx, v16 h, v16 hz, int r, int g, int b)
     TC(hz, h);  glVertex3v16(hx, h, hz);   TC(hz, 0); glVertex3v16(hx, 0, hz);
     TC(-hz, 0); glVertex3v16(-hx, 0, -hz); TC(hz, 0); glVertex3v16(-hx, 0, hz);
     TC(hz, h);  glVertex3v16(-hx, h, hz);  TC(-hz, h); glVertex3v16(-hx, h, -hz);
+    if (boxBottom) {                                      /* v80: abajo */
+        setColor(SH(r, 50), SH(g, 50), SH(b, 50));
+        TC(-hx, -hz); glVertex3v16(-hx, 0, -hz); TC(hx, -hz); glVertex3v16(hx, 0, -hz);
+        TC(hx, hz);   glVertex3v16(hx, 0, hz);   TC(-hx, hz); glVertex3v16(-hx, 0, hz);
+    }
     glEnd();
 }
 static void texBegin(int t, f32 x, f32 z);
@@ -6709,6 +6772,12 @@ static void drawPyramid(v16 hw, v16 y0, v16 y1, int r, int g, int b)
     TC(-hw, -y0); glVertex3v16(hw, y0, s);    TC(hw, -y0); glVertex3v16(hw, y0, -s);   TC(0, -y1); glVertex3v16(0, y1, 0);
     TC(-hw, -y0); glVertex3v16(-hw, y0, -s);  TC(hw, -y0); glVertex3v16(-hw, y0, s);   TC(0, -y1); glVertex3v16(0, y1, 0);
     glEnd();
+    if (boxBottom) {                                      /* v80: la base (mira al lado contrario de la punta) */
+        glBegin(GL_QUADS);
+        setColor(SH(r, 50), SH(g, 50), SH(b, 50));
+        glVertex3v16(-hw, y0, -s); glVertex3v16(hw, y0, -s); glVertex3v16(hw, y0, s); glVertex3v16(-hw, y0, s);
+        glEnd();
+    }
 }
 
 /* Copa de dos conos (arriba y abajo), como un diamante */
@@ -7070,6 +7139,17 @@ static void slimeBand(int k, int k2)
     glEnd();
 }
 
+/* v80: tapa de abajo de un cuerpo de 6 lados (2 cuadros mirando hacia abajo) */
+static void slimeBottom(v16 rr, v16 y, int r, int g, int b)
+{
+    static const u8 ORD[8] = { 0, 1, 2, 3, 3, 4, 5, 0 };
+    int i;
+    glBegin(GL_QUADS);
+    setColor(r, g, b);
+    for (i = 0; i < 8; i++) { int m = ORD[i];
+        glVertex3v16((v16)((HX[m] * rr) >> 12), y, (v16)((HZ[m] * rr) >> 12)); }
+    glEnd();
+}
 
 /* Cuerpo del slime: (r,g,b) abajo y (r2,g2,b2) arriba. Un largo lleva un color en cada mitad. */
 static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
@@ -7094,6 +7174,7 @@ static void drawSlimeBody2(int r, int g, int b, int r2, int g2, int b2)
         setColor(SH(r2, 93), SH(g2, 93), SH(b2, 93));
         slimeBand(2, 3);
     }
+    slimeBottom(SB_R[0], 0, SH(r, 45), SH(g, 45), SH(b, 45));   /* v80: tapa de abajo (con el culling se veia hueco desde abajo) */
 
     glBegin(GL_TRIANGLES);                               /* cupula de arriba */
     setColor(r2, g2, b2);
@@ -7191,17 +7272,20 @@ static void drawHadaWings(int flap)
 static void drawSlimeAccent(int type, int phase)
 {
     int i, savedLight = lightK;
+    boxBottom = 1;                                       /* v80: las piedras del Antiguo flotan */
     switch (type) {
     case 1: {                                            /* Arandano: corona de hojas oscuras como el caliz de un arandano */
+        twoSidedDepth++;  glPolyFmt(POLY_2CARAS);         /* v80: hojas planas */
         glBegin(GL_TRIANGLES);
         for (i = 0; i < 5; i++) {
             int a = i * 6554, a0 = a - 1500, a1 = a + 1500;
             setColor(i & 1 ? 4 : 6, i & 1 ? 9 : 12, i & 1 ? 20 : 24);
+            glVertex3v16((v16)mulf32(sinLerp(a1), 410), floattov16(0.92), (v16)mulf32(cosLerp(a1), 410));   /* v80: hacia arriba */
             glVertex3v16((v16)mulf32(sinLerp(a0), 410), floattov16(0.92), (v16)mulf32(cosLerp(a0), 410));
-            glVertex3v16((v16)mulf32(sinLerp(a1), 410), floattov16(0.92), (v16)mulf32(cosLerp(a1), 410));
             glVertex3v16((v16)mulf32(sinLerp(a), 1300), floattov16(1.12), (v16)mulf32(cosLerp(a), 1300));
         }
         glEnd();
+        twoSidedDepth--;  glPolyFmt(POLY_OPACO);
         break;
     }
     case 2:                                              /* Ambar: cristal de resina en la cabeza */
@@ -7250,6 +7334,7 @@ static void drawSlimeAccent(int type, int phase)
     default:
         break;
     }
+    boxBottom = 0;
 }
 
 /* v70: los tentaculos del amalgama: una cinta en cruz (se ve desde cualquier lado) y la punta */
@@ -7302,6 +7387,7 @@ static void drawAmalModel(int phase)
     drawSlimeBody2(9, 2, 13, 13, 4, 18);                  /* todo morado: abajo oscuro, arriba un poco mas claro */
     if (slimeLowDetail == LOD_TINY) return;
     lightK = 32;                                          /* la boca y los ojos brillan hasta de noche */
+    twoSidedDepth++;  glPolyFmt(POLY_2CARAS);             /* v80: la bocota sale del cuerpo: se ve de los 2 lados */
     glBegin(GL_QUADS);
     setColor(9, 0, 4);                                    /* la bocota: tapa los ojitos del cuerpo */
     glVertex3v16(-mx, mb, zb);  glVertex3v16(mx, mb, zb);  glVertex3v16(mx, mt, zt);  glVertex3v16(-mx, mt, zt);
@@ -7316,13 +7402,14 @@ static void drawAmalModel(int phase)
     setColor(29, 27, 22);
     for (i = 0; i < 5; i++) {
         v16 x0 = (v16)(-mx + i * (2 * mx) / 5), x1 = (v16)(x0 + (2 * mx) / 5), xc = (v16)((x0 + x1) / 2);
-        glVertex3v16(x0, mt, zt + 40);  glVertex3v16(x1, mt, zt + 40);  glVertex3v16(xc, (v16)(mt - floattov16(0.17)), zt + 20);
+        glVertex3v16(x1, mt, zt + 40);  glVertex3v16(x0, mt, zt + 40);  glVertex3v16(xc, (v16)(mt - floattov16(0.17)), zt + 20);   /* v80: hacia afuera */
     }
     for (i = 0; i < 4; i++) {
         v16 x0 = (v16)(-mx + floattov16(0.06) + i * (2 * mx - floattov16(0.12)) / 4), x1 = (v16)(x0 + (2 * mx - floattov16(0.12)) / 4), xc = (v16)((x0 + x1) / 2);
         glVertex3v16(x0, mb, zb + 40);  glVertex3v16(x1, mb, zb + 40);  glVertex3v16(xc, (v16)(mb + floattov16(0.14)), zb + 30);
     }
     glEnd();
+    twoSidedDepth--;  glPolyFmt(POLY_OPACO);
     for (i = 0; i < 5; i++) {                             /* puas chuecas */
         int a = i * 6554 + 1200, w = sinLerp((phase * 2 + i * 9000) & 0x7FFF) >> 8;
         glPushMatrix();
@@ -7351,6 +7438,7 @@ static void drawSlimeModel(int type, int phase)
         return;
     }
     /* largo: los rasgos de los dos tipos, uno a cada lado */
+    twoSidedDepth++;  glPolyFmt(POLY_2CARAS);             /* v80: van de lado y salen del cuerpo: de los 2 lados */
     glPushMatrix();
     glTranslatef32(-floattof32(0.24), ACCENT_DY, 0);
     drawSlimeAccent(ta, phase);
@@ -7359,6 +7447,7 @@ static void drawSlimeModel(int type, int phase)
     glTranslatef32(floattof32(0.24), ACCENT_DY, 0);
     drawSlimeAccent(tb, phase + 5000);
     glPopMatrix(1);
+    twoSidedDepth--;  glPolyFmt(POLY_OPACO);
 }
 
 /* v68: el animo de la cara. Afuera (los silvestres) siempre contentos aunque tengan hambre (Emi) */
@@ -7812,17 +7901,17 @@ static void drawPlort(int r, int g, int b)
 
     glBegin(GL_TRIANGLES);
     setColor(r, g, b);
-    glVertex3v16(w, ym, 0);   glVertex3v16(0, ym, w);   glVertex3v16(0, yt, 0);
-    glVertex3v16(0, ym, w);   glVertex3v16(-w, ym, 0);  glVertex3v16(0, yt, 0);
+    glVertex3v16(0, ym, w);   glVertex3v16(w, ym, 0);   glVertex3v16(0, yt, 0);    /* v80: hacia afuera */
+    glVertex3v16(-w, ym, 0);  glVertex3v16(0, ym, w);   glVertex3v16(0, yt, 0);
     setColor(SH(r, 80), SH(g, 80), SH(b, 80));
-    glVertex3v16(-w, ym, 0);  glVertex3v16(0, ym, -w);  glVertex3v16(0, yt, 0);
-    glVertex3v16(0, ym, -w);  glVertex3v16(w, ym, 0);   glVertex3v16(0, yt, 0);
+    glVertex3v16(0, ym, -w);  glVertex3v16(-w, ym, 0);  glVertex3v16(0, yt, 0);
+    glVertex3v16(w, ym, 0);   glVertex3v16(0, ym, -w);  glVertex3v16(0, yt, 0);
     setColor(SH(r, 65), SH(g, 65), SH(b, 65));
-    glVertex3v16(w, ym, 0);   glVertex3v16(0, yb, 0);   glVertex3v16(0, ym, w);
-    glVertex3v16(0, ym, w);   glVertex3v16(0, yb, 0);   glVertex3v16(-w, ym, 0);
+    glVertex3v16(0, yb, 0);   glVertex3v16(w, ym, 0);   glVertex3v16(0, ym, w);
+    glVertex3v16(0, yb, 0);   glVertex3v16(0, ym, w);   glVertex3v16(-w, ym, 0);
     setColor(SH(r, 50), SH(g, 50), SH(b, 50));
-    glVertex3v16(-w, ym, 0);  glVertex3v16(0, yb, 0);   glVertex3v16(0, ym, -w);
-    glVertex3v16(0, ym, -w);  glVertex3v16(0, yb, 0);   glVertex3v16(w, ym, 0);
+    glVertex3v16(0, yb, 0);   glVertex3v16(-w, ym, 0);  glVertex3v16(0, ym, -w);
+    glVertex3v16(0, yb, 0);   glVertex3v16(0, ym, -w);  glVertex3v16(w, ym, 0);
     glEnd();
 }
 
@@ -7967,8 +8056,10 @@ static void drawMesh(const v16 (*V)[3], const u8 (*Q)[4], const u8 (*QC)[3], int
 static void drawHenShape(int heading, int food)
 {
     glRotateYi(heading & 0x7FFF);
+    twoSidedDepth++;  glPolyFmt(POLY_2CARAS);           /* v80: alas, cola y cresta son planas: de los 2 lados */
     if (food == F_PAVO) DRAW_MESH(gallo, GALLO, NULL);
     else                DRAW_MESH(gallina, GALLINA, NULL);
+    twoSidedDepth--;  glPolyFmt(POLY_OPACO);
 }
 
 /* v56: un recurso suelto (o en la veta). var cambia el color de las piedras de colores */
@@ -8015,6 +8106,7 @@ static void drawItem(const Item *it, int lod)
 
     glPushMatrix();
     glTranslatef32(it->x + ox, terrainY(it->x, it->z) + it->y + SHADOW_LIFT + oy, it->z + oz);
+    boxBottom = 1;                                       /* v80: vuelan, asi que llevan tapa abajo */
 
     if (IS_PLORT(it->kind)) {
         int t = it->kind - ITEM_PLORT0;
@@ -8035,6 +8127,7 @@ static void drawItem(const Item *it, int lod)
     } else {
         drawVegShape(it->kind - ITEM_FOOD0);
     }
+    boxBottom = 0;
 
     glPopMatrix(1);
 }
@@ -10483,7 +10576,7 @@ static void gpuCount(int *p, int *v)
 #endif
 
 /* Costo de un slime segun su detalle (poligonos y vertices; medido, ver pruebas) */
-static const unsigned char bodyP[3] = { 32, 21, 14 }, bodyV[3] = { 92, 58, 40 };   /* v61: completo +5 cuadros de la cara */
+static const unsigned char bodyP[3] = { 32, 21, 14 }, bodyV[3] = { 92, 58, 40 };   /* v61: completo +5 cuadros de la cara. v80: la tapa de abajo no cuenta (de arriba la descarta el culling) */
 static const unsigned char accP[NUM_TYPES] = { 0, 5, 8, 12, 6, 19, 0, 0 },
                            accV[NUM_TYPES] = { 0, 15, 24, 36, 18, 72, 0, 0 };   /* v77: el Agua ya no lleva gota */
 static void slimeCost(int type, int lod, int *p, int *v)
@@ -11087,10 +11180,39 @@ static FILE *sndOpen(const char *name)
     return fopen(path, "rb");
 }
 
-/* Muestras que ya toco el chip. Un VBlank dura exactamente 560190/2048 muestras a 16384 Hz. */
+/* Muestras que ya toco el chip. Un VBlank dura exactamente 560190/2048 muestras a 16384 Hz.
+ * v80: se cuenta con un reloj de la DS (timers 0 y 1) que corre al mismo paso que el chip de sonido
+ * (33513982 / 2048 = 16364.25 por segundo), aunque el juego vaya lento o la SD tape interrupciones.
+ * Antes se contaban los VBlank: si se perdia alguno, la musica se iba atrasando hasta fallar. */
+#ifndef MUS_CLOCK_STUB
+static u32  musClk = 0, musClkVbl = 0;
+static u16  musClkLast = 0;
+static void musClockInit(void)
+{
+    TIMER_CR(0) = 0;  TIMER_CR(1) = 0;
+    TIMER_DATA(0) = (u16)(65536 - 2048);
+    TIMER_DATA(1) = 0;
+    TIMER_CR(1) = TIMER_ENABLE | TIMER_CASCADE;
+    TIMER_CR(0) = TIMER_ENABLE | TIMER_DIV_1;
+    musClkLast = TIMER_DATA(1);  musClkVbl = musVbl;
+}
+static u32 musClock(void)
+{
+    u16 c = TIMER_DATA(1);
+    u32 dv = musVbl - musClkVbl;
+    if (dv > 180) musClk += (u32)((unsigned long long)dv * 560190u / 2048u);   /* trabado mas de 3 s: el reloj dio la vuelta */
+    else          musClk += (u16)(c - musClkLast);
+    musClkLast = c;  musClkVbl = musVbl;
+    return musClk;
+}
+#else
+static void musClockInit(void) {}
+static u32 musClock(void) { return (u32)((unsigned long long)musVbl * 560190u / 2048u); }
+#endif
+static u32  musClk0 = 0;
 static u32 musPlayed(void)
 {
-    return (u32)((unsigned long long)(musVbl - musVbl0) * 560190u / 2048u);
+    return musClock() - musClk0;
 }
 
 /* Escribe al anillo las siguientes n muestras de la cancion (al acabar, vuelve al principio) */
@@ -11134,6 +11256,7 @@ static void musStart(int t)
     musCh = soundPlaySample(musBuf, SoundFormat_16Bit, MUS_N * 2, SND_RATE, 0, 64, true, 0);
     musSetVol = 0;
     musVbl0 = musVbl;
+    musClk0 = musClock();
     if (musCh < 0) musStop();
 }
 
@@ -11185,6 +11308,51 @@ static int  ambCand = -1, ambCandT = 0;
 static FILE *ambF = NULL;                   /* abierto mientras se lee */
 static u32  ambLen = 0, ambGot = 0;
 
+/* v80: SONIDOS SUELTOS del ambiente (Emi: los grillos y pajaros se repetian mucho).
+ * El fondo (amb_*) ya no trae pajaros ni grillos: solo viento, hojas, olas... Encima, el juego toca
+ * de vez en cuando un ev_*.pcm al azar de la zona, con tono, volumen y lado distintos cada vez.
+ * Pesan poquito (3-15 KB cada uno) y se cargan a la memoria al empezar, como los efectos. */
+enum { EV_PAJARO1, EV_PAJARO2, EV_PAJARO3, EV_PALOMA, EV_GRILLO1, EV_GRILLO2, EV_BUHO,
+       EV_PIEDRAS, EV_CAMPANA, EV_GOTA, EV_GAVIOTA, EV_OLA, EV_COUNT };
+static const char *const evFile[EV_COUNT] = { "ev_pajaro1", "ev_pajaro2", "ev_pajaro3", "ev_paloma", "ev_grillo1", "ev_grillo2",
+                                              "ev_buho", "ev_piedras", "ev_campana", "ev_gota", "ev_gaviota", "ev_ola" };
+#define EV_MAXBYTES (16 * 1024)
+#define EV_GAIN     120                     /* volumen de los sueltos comparado con el fondo (%) */
+typedef struct { unsigned char ev[4], n; short minF, maxF; } AmbEv;   /* sueltos de cada ambiente y espera (cuadros) */
+static const AmbEv ambEv[AMB_COUNT] = {
+    { { EV_GAVIOTA, EV_OLA }, 2, 240, 720 },                              /* playa: 4 a 12 s */
+    { { EV_PAJARO1, EV_PAJARO2, EV_PAJARO3 }, 3, 180, 540 },              /* llanuras: 3 a 9 s */
+    { { EV_PAJARO1, EV_PAJARO2, EV_PAJARO3, EV_PALOMA }, 4, 120, 360 },   /* bosque: 2 a 6 s */
+    { { EV_PIEDRAS }, 1, 300, 960 },                                      /* cantera: 5 a 16 s */
+    { { EV_CAMPANA }, 1, 720, 1800 },                                     /* ruinas: 12 a 30 s */
+    { { EV_GRILLO1, EV_GRILLO2, EV_BUHO }, 3, 90, 360 },                  /* noche: 1.5 a 6 s (el buho casi nunca) */
+    { { EV_GOTA }, 1, 90, 300 },                                          /* cueva: 1.5 a 5 s */
+};
+static signed char *evData[EV_COUNT];
+static u32  evBytes[EV_COUNT];
+static int  evT = 120, evLast = -1, evPlays = 0;
+
+/* Cada cuadro (desde ambUpdate): cuenta hacia atras y toca un suelto de la zona */
+static void ambEvents(void)
+{
+    const AmbEv *z;
+    int e, rate, vol;
+    if (ambCur < 0 || ambCur != ambWant || ambCh < 0 || ambF || ambVol < 4) { if (evT < 60) evT = 60;  return; }
+    if (--evT > 0) return;
+    z = &ambEv[ambCur];
+    e = z->ev[rand() % z->n];
+    if (e == evLast && z->n > 1) e = z->ev[rand() % z->n];               /* casi nunca el mismo dos veces */
+    if (e == EV_BUHO && rand() % 8) e = (evLast == EV_GRILLO1) ? EV_GRILLO2 : EV_GRILLO1;
+    evT = z->minF + rand() % (z->maxF - z->minF + 1);
+    if (!evData[e]) return;
+    evLast = e;
+    rate = AMB_RATE * (88 + rand() % 27) / 100;                          /* tono: 88% a 114% */
+    vol = ambVol * (50 + rand() % 51) / 100 * EV_GAIN / 100;
+    evT += (int)(evBytes[e] * 60 / (u32)rate);                           /* que no se encimen */
+    if (soundPlaySample(evData[e], SoundFormat_8Bit, evBytes[e], (u16)rate, (u8)clampi(vol, 1, 127), (u8)(20 + rand() % 88), false, 0) >= 0)
+        evPlays++;
+}
+
 static void ambStop(void)
 {
     if (ambCh >= 0) { soundKill(ambCh); ambCh = -1; }
@@ -11233,6 +11401,7 @@ static void ambUpdate(void)
         }
     } else if (ambVol != ambTarget) ambVol += (ambVol < ambTarget) ? 1 : -1;
     if (ambCh >= 0 && ambVol != ambSetVol) { soundSetVolume(ambCh, (u8)clampi(ambVol, 0, 127)); ambSetVol = ambVol; }
+    ambEvents();                                              /* v80 */
 }
 
 /* Que ambiente toca donde estas: cueva, mar cerca (olas mas fuertes mientras mas cerca), noche o la zona */
@@ -11279,6 +11448,7 @@ static void audioInit(void)
     sndLoaded = 0;
     for (i = 0; i < MUS_COUNT; i++) musHave[i] = 0;
     for (i = 0; i < AMB_COUNT; i++) ambHave[i] = 0;
+    for (i = 0; i < EV_COUNT; i++) { if (evData[i]) free(evData[i]);  evData[i] = NULL;  evBytes[i] = 0; }   /* v80 */
     sndDir[0] = 0;
     if (!fsReady) return;
     for (d = 0; d < 3 && !sndDir[0]; d++) {
@@ -11316,6 +11486,19 @@ static void audioInit(void)
         musHave[i] = (ftell(f) >= 8192);
         fclose(f);
     }
+    for (i = 0; i < EV_COUNT; i++) {                          /* v80: los sueltos, a la memoria */
+        FILE *f = sndOpen(evFile[i]);
+        long n;
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);  n = ftell(f);  fseek(f, 0, SEEK_SET);
+        if (n > EV_MAXBYTES) n = EV_MAXBYTES;
+        n &= ~3L;
+        if (n >= 64 && (evData[i] = (signed char *)memalign(32, (size_t)n)) != NULL) {
+            if (fread(evData[i], 1, (size_t)n, f) == (size_t)n) { DC_FlushRange(evData[i], (u32)n);  evBytes[i] = (u32)n; }
+            else { free(evData[i]);  evData[i] = NULL; }
+        }
+        fclose(f);
+    }
     for (i = 0; i < AMB_COUNT; i++) {                         /* v78: ambientes (se leen al usarlos) */
         FILE *f = sndOpen(ambFile[i]);
         if (!f) continue;
@@ -11325,6 +11508,7 @@ static void audioInit(void)
     }
     irqSet(IRQ_VBLANK, musVblank);
     irqEnable(IRQ_VBLANK);
+    musClockInit();                                       /* v80 */
 }
 
 static int musCount(void) { return musHave[0] + musHave[1] + musHave[2]; }
@@ -12338,16 +12522,22 @@ static int runGame(f32 px, f32 pz, int yaw)
 
     gpx = px;
     gpz = pz;
+    cpuStartTiming(2);                     /* v80: reloj para el medidor de fps (timers 2 y 3) */
+    fpsT0 = cpuGetTiming();
 
     while (1) {
         u32 held, down;
         int u, r, vac, turn;
         touchPosition touch;
+        u32 frameT0 = cpuGetTiming();
 
         scanKeys();
         held = keysHeld();
         down = keysDown();
         tick++;
+        if ((held & KEY_L) && (down & KEY_SELECT)) {             /* v80: L + SELECT: medidor de fps */
+            showFps ^= 1;  hudDirty = 1;  down &= ~KEY_SELECT;
+        }
         if (pediaOpen) {                                         /* v65: leyendo la Slimepedia te quedas quieto */
             pediaKeys(down & ~KEY_SELECT);
             held &= ~(KEY_Y | KEY_A | KEY_X | KEY_B | KEY_L | KEY_R | KEY_START | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
@@ -12677,6 +12867,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         renderScene(px, py, pz, yaw, pitch, vac);
 
         /* pantalla inferior: se prepara en la memoria ahora y se copia al empezar el VBlank (sin parpadeo) */
+        fpsFrame(cpuGetTiming() - frameT0);                      /* v80 */
         if (hudDirty) {
             drawHud(region);
             hudDirty = 0;
