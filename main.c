@@ -4416,6 +4416,7 @@ static int countRanch(void);
 unsigned stubTiming;
 #endif
 static int showFps = 0, fpsShown = 0, fpsMs = 0, fpsFrames = 0;
+static int fpsMsL = 0, fpsMsD = 0;          /* del cuadro mas lento: juego (J) y dibujo (D) */
 /* v80: se escribe en la pantalla de ARRIBA (esquina de arriba a la derecha), encima del 3D */
 static void fpsTop(void)
 {
@@ -4423,16 +4424,21 @@ static void fpsTop(void)
     if (showFps) snprintf(b, sizeof b, "%2dfps %2dms", fpsShown, fpsMs > 99 ? 99 : fpsMs);
     else         snprintf(b, sizeof b, "          ");
     topText(21, 0, 1, b);
+    if (showFps) snprintf(b, sizeof b, "J%2d D%2d", mini(fpsMsL, 99), mini(fpsMsD, 99));   /* juego / dibujo */
+    else         snprintf(b, sizeof b, "       ");
+    topText(24, 1, 1, b);
 }
-static u32 fpsT0 = 0, fpsWorst = 0;
-static void fpsFrame(u32 work)
+static u32 fpsT0 = 0, fpsWorst = 0, fpsDraw = 0;
+
+static void fpsFrame(u32 work, u32 draw)
 {
     u32 now = cpuGetTiming();
     fpsFrames++;
-    if (work > fpsWorst) fpsWorst = work;
+    if (work > fpsWorst) { fpsWorst = work;  fpsDraw = draw; }
     if (now - fpsT0 >= (u32)BUS_CLOCK) {
         fpsShown = (int)((unsigned long long)fpsFrames * BUS_CLOCK / (now - fpsT0));
         fpsMs = (int)(fpsWorst / (BUS_CLOCK / 1000));
+        fpsMsD = (int)(fpsDraw / (BUS_CLOCK / 1000));  fpsMsL = fpsMs - fpsMsD;
         fpsFrames = 0;  fpsWorst = 0;  fpsT0 = now;
         if (showFps) fpsTop();
     }
@@ -12536,7 +12542,7 @@ static int runGame(f32 px, f32 pz, int yaw)
         u32 held, down;
         int u, r, vac, turn;
         touchPosition touch;
-        u32 frameT0 = cpuGetTiming();
+        u32 frameT0 = cpuGetTiming(), drawT0, drawT1;
 
         scanKeys();
         held = keysHeld();
@@ -12871,10 +12877,12 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (nr != lastRanch) { lastRanch = nr; hudDirty = 1; }
         }
 
+        drawT0 = cpuGetTiming();                                 /* v80: medidor */
         renderScene(px, py, pz, yaw, pitch, vac);
+        drawT1 = cpuGetTiming();
 
         /* pantalla inferior: se prepara en la memoria ahora y se copia al empezar el VBlank (sin parpadeo) */
-        fpsFrame(cpuGetTiming() - frameT0);                      /* v80 */
+        fpsFrame(cpuGetTiming() - frameT0, drawT1 - drawT0);     /* v80 */
         if (hudDirty) {
             drawHud(region);
             hudDirty = 0;
