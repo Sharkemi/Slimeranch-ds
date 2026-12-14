@@ -274,18 +274,21 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define FENCE_H       floattof32(1.15)      /* lo bajo que vuela algo para chocar con ella */
 
 /* Rancho: mercado, casa y parcelas */
-#define MKT_X         I2F(28)                /* v73: junto a la casa (a su derecha), mirando hacia la subida */
+/* v82: DISPOSICION COMO EL ORIGINAL (dibujo de Emi 2026-12-13): la casa en medio de la terraza del sur
+ * con una escalera enfrente; el mercado a un lado de la casa (oeste); las mejoras al pie de la escalera;
+ * arriba (norte) 2 parcelas al oeste y 4 al este; 2 parcelas en la terraza al este de la casa. */
+#define MKT_X         I2F(-20)               /* v82: al oeste de la casa, en la terraza */
 #define MKT_Z         I2F(103)
 #define MKT_R         floattof32(0.8)               /* v43b: el mercado es mas chico (a la altura de la boquilla) */
-#define HOUSE_X       I2F(15)
+#define HOUSE_X       I2F(2)                 /* v82: en medio (antes 15) */
 #define HOUSE_Z       I2F(106)               /* v48: mas atras, lejos del borde de la subida */
 #define HOUSE_R       floattof32(5.1)
 #define HOUSE_HX      floattof32(5.8)       /* v47: caja que cubre la cupula (para no poner pasto adentro) */
 #define HOUSE_HZ      floattof32(5.8)
 /* v56: el taller (mejoras del jugador). v57: a la derecha de la casa (del lado contrario al mercado),
  * como una consola de alta tecnologia con los colores del mercado. Mira al sur (-z). */
-#define TALLER_X      I2F(2)
-#define TALLER_Z      I2F(106)
+#define TALLER_X      floattof32(12.5)       /* v82: al pie de la escalera, a su lado (antes junto a la casa) */
+#define TALLER_Z      I2F(80)
 #define TPOD_X        (TALLER_X + floattof32(1.55))    /* la boquilla del deposito de recursos */
 #define TPOD_Z        TALLER_Z
 #define RES_MAX       999
@@ -297,18 +300,21 @@ static unsigned char machState[MF_IDS];                   /* v79: 0 = no esta ce
 #define SELL_Z        (MKT_Z - floattof32(0.6))
 #define MKT_ROT       ANG(270)                    /* v73: el modelo mira hacia -x; se gira para que mire hacia -z */
 /* v73: la subida a la casa: camino de piedra, pasto con flores y un pozo */
-#define PATH_X        0                           /* el camino de tierra que sube a la casa (x = 0) */
-#define WELL_X        I2F(38)                     /* v75: arriba, entre las cajas y el arbol (Emi: en la rampa se veia raro) */
+#define PATH_X        0                           /* el camino de tierra que sube a la casa (x = 0, dentro de la escalera) */
+#define STAIR_X0      (-4)                        /* v82: la escalera a la casa: solo de x -4 a 8 (el resto es escalon) */
+#define STAIR_X1      8
+#define IN_STAIR(x)   ((x) >= STAIR_X0 && (x) <= STAIR_X1)
+#define WELL_X        I2F(-38)                    /* v82: al oeste, junto al mercado (antes 38) */
 #define WELL_Z        I2F(112)
 #define WELL_R        floattof32(1.25)
 /* v74: decoracion de la parte alta, a la derecha del mercado. Es provisional: ese lado se guarda
  * para el lugar de intercambios (con los rancheros), y entonces se acomoda o se quita. */
-#define DECO_TREE_X   46                          /* arbol de sombra */
+#define DECO_TREE_X   (-46)                       /* arbol de sombra (v82: al oeste) */
 #define DECO_TREE_Z   114
-#define BENCH_X       I2F(45)                     /* banca bajo el arbol, mirando hacia la subida */
+#define BENCH_X       I2F(-45)                     /* banca bajo el arbol, mirando hacia la subida */
 #define BENCH_Z       I2F(110)
-#define CRATE_X       I2F(32)                     /* cajas y barril junto al mercado */
-#define CRATE_Z       I2F(105)
+#define CRATE_X       I2F(-28)                     /* cajas y barril junto al mercado */
+#define CRATE_Z       I2F(104)
 #define SELL_R        floattof32(0.95)
 #define SELL_Y0       floattof32(0.35)
 #define SELL_Y1       floattof32(1.9)
@@ -418,7 +424,7 @@ static unsigned char machState[MF_IDS];                   /* v79: 0 = no esta ce
 #define ACTIVE_R      64                    /* mas lejos, lo del rancho se congela */
 #define DESPAWN_R     46                    /* mas lejos, lo de afuera desaparece */
 #define DRAW_R        32                    /* distancia maxima de dibujo */
-#define FOG_D0SQ      324                   /* la niebla empieza a 18 unidades (v38; antes 14) */
+#define FOG_D0SQ      441                   /* v82: la niebla empieza a 21 unidades (antes 18): menos deslavado */
 #define FOG_D1SQ      1156                  /* y es total a 34 */
 
 #define CAM_TURN      260
@@ -664,6 +670,7 @@ static const char *resShort[NUM_RES] = { "Piedra", "Resina", "Crist.", "Concha",
 static const char *plortShort[NUM_TYPES] = { "Fresa", "Arand", "Ambar", "Lava", "Limon", "Antig", "Hada", "Agua" };
 static const char *foodShort[NUM_FOODS] = { "Baya", "Raiz", "Gall", "Mora", "Nara", "Luna", "Cala", "Pepi", "Gallo" };
 
+static const u8 slimeEdgeG[8] = { 1, 2, 3, 4, 5, 6, 6, 2 };   /* v82: grupo de contorno de cada tipo (Antiguo y Hada comparten morado; Agua con el azul). El 7 es para lo lejano */
 static const int slimeCol[NUM_TYPES][3] = {
     { 31, 12, 20 },   /* Fresa (rosa) */
     {  9, 17, 31 },   /* Arandano */
@@ -741,6 +748,11 @@ static int slimeJumpOf(int t)
     if (slimeJump[partB(t)] > j) j = slimeJump[partB(t)];
     return (j < LARGO_JUMP) ? LARGO_JUMP : j;
 }
+static int slimePid(int t, int i)                         /* v82: ID de contorno: grupo del color + algo distinto por slime */
+{
+    int g = IS_AMAL(t) ? 6 : slimeEdgeG[partA(t)];
+    return g * 8 + (i & 7);
+}
 static f32 slimeRad(int t) { return (IS_LARGO(t) || IS_AMAL(t)) ? LARGO_R : SLIME_R; }
 static f32 slimeHgt(int t) { return (IS_LARGO(t) || IS_AMAL(t)) ? LARGO_H : SLIME_H; }
 
@@ -750,8 +762,8 @@ static const char *typeShort(int t) { return itemName[ITEM_SLIME0 + t] + 6; }
 /* Parcelas: centros (2 filas de 3) y lo que hay en cada una */
 /* Parcelas como en el mapa del rancho: 2 a la derecha y 4 (2x2) a la izquierda en el pasto, y 2 en la terraza del fondo junto a la casa */
 /* (centros = 2 mod 4 para que cada parcela cubra celdas completas del terreno y no se pelee con el suelo) */
-static const int plotCX[NUM_PLOTS] = { 34, 34, -14, -30, -14, -30, -14, -30, 82, 82, 98, -90, -76, -90, -76 };   /* 8..10: La Canada, 11..14: El Mirador */
-static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 98, 98, 58, 78, 70, 57, 57, 79, 79 };
+static const int plotCX[NUM_PLOTS] = { -34, -34, 18, 34, 18, 34, 18, 34, 82, 82, 98, -90, -76, -90, -76 };   /* v82: como el original (antes 34,34,-14,-30,...) */   /* 8..10: La Canada, 11..14: El Mirador */
+static const int plotCZ[NUM_PLOTS] = { 46, 62, 46, 46, 62, 62, 102, 102, 58, 78, 70, 57, 57, 79, 79 };
 #define MIR_PLOT0       11
 #define PLOT_EXP(i)     ((i) < BASE_PLOTS ? 0 : (i) < MIR_PLOT0 ? EXP_CANADA : EXP_MIRADOR)   /* que ampliacion la trae */
 #define PLOT_LOCKED(i)  (PLOT_EXP(i) && !(expOpen & PLOT_EXP(i)))
@@ -938,8 +950,38 @@ static u8 zoneG[GRID_N * GRID_N];           /* zona de cada punto de la reja */
 static u8 mountG[GRID_N * GRID_N];          /* que tan dentro de la montana (0 = libre) */
 /* v78: backface culling. Lo solido solo dibuja la cara que te mira (la DS no guarda los poligonos
    de espaldas, asi que no gastan memoria de poligonos). Lo plano que se ve de los 2 lados usa POLY_2CARAS. */
-#define POLY_SOLID  (POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(1))
-#define POLY_2CARAS (POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(1))
+/* v82: CONTORNOS (edge marking de la DS). La DS pinta una orilla de 1 pixel donde cambia el
+ * "ID" del poligono y lo de al lado esta mas lejos. El color sale de una tabla de 8: ID / 8.
+ * ID 1 = suelo, cielo y lo que no lleva contorno (igual que el fondo). Los slimes llevan el grupo
+ * de su color (contorno del mismo color, mas oscuro); los objetos el grupo 0 (cafe oscuro).
+ * curPid es el ID con el que se dibuja ahora (POLY_SOLID / POLY_2CARAS lo usan). */
+static int curPid = 1;
+#define PID_NONE    1
+#define PID_OBJ     2                       /* arboles, rocas, pilares (grupo 0) */
+#define PID_BUILD   3                       /* casa, mercado, taller, pozo, adornos */
+#define PID_PLOT    4                       /* cercas, maquinas y matas de las parcelas */
+#define PID_GORDO   5
+#define PID_FOOD    6                       /* comida y recursos: 6 y 7 (que se distingan entre si) */
+#define OUTLINE_ON  1                       /* 0 = sin contornos */
+#define POLY_SOLID  (POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(curPid))
+#define POLY_2CARAS (POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(curPid))
+/* v82: el contorno no lleva niebla: lo que ya esta metido en la niebla va sin contorno (si no, se ven rayas sueltas) */
+#define EDGE_D2A     450                                /* hasta ~21 unidades: contorno normal */
+#define EDGE_D2      720                                /* hasta ~27: contorno "en la niebla" (grupo 7, mezclado con la niebla) */
+#define PID_FAR      56
+#define pidNear(x, z, id)  pidDist(edgeD2((x), (z)), (id))
+#define setPid(id)  do { curPid = (id);  glPolyFmt(twoSidedDepth ? POLY_2CARAS : POLY_SOLID); } while (0)
+static int edgeD2(f32 x, f32 z)
+{
+    f32 dx = x - gpx, dz = z - gpz;
+    if (abs(dx) > I2F(40) || abs(dz) > I2F(40)) return 1 << 20;
+    return (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
+}
+static int pidDist(int d2, int id) { return d2 < EDGE_D2A ? id : d2 < EDGE_D2 ? PID_FAR + (id & 7) : PID_NONE; }
+static void edgeFogColor(void)                            /* v82: el grupo 7 = contorno oscuro medio metido en la niebla (cada cuadro) */
+{
+    glSetOutlineColor(7, RGB15((6 + skyR * 2) / 3, (4 + skyG * 2) / 3, (3 + skyB * 2) / 3));
+}
 static int twoSidedDepth = 0;                    /* > 0: dentro de un TWO_SIDED(...) */
 #define POLY_OPACO  (twoSidedDepth ? POLY_2CARAS : POLY_SOLID)   /* para volver a lo opaco despues de algo transparente */
 #define TWO_SIDED(call) do { twoSidedDepth++;  glPolyFmt(POLY_2CARAS);  call;  twoSidedDepth--;  glPolyFmt(POLY_OPACO); } while (0)
@@ -1123,7 +1165,7 @@ static int inPassage(f32 x, f32 z)
 static f32 ranchH(int x, int z)
 {
     int fr;
-    if (x <= -4) fr = clampi((z - 84) * 32 / 4, 0, 32);       /* escalon de una celda: no se sube */
+    if (!IN_STAIR(x)) fr = clampi((z - 84) * 32 / 4, 0, 32);  /* escalon de una celda: no se sube (v82: todo menos la escalera) */
     else         fr = clampi((z - 84) * 32 / 12, 0, 32);      /* escalera: 12 unidades de largo */
     return TERRACE_H * fr / 32;
 }
@@ -1399,8 +1441,8 @@ static void initTerrain(void)
                 int tf = clampi((int)((h * 32) / TERRACE_H), 0, 32);                       /* 0 pasto .. 32 terraza */
                 if (x < RANCH_X0 - 3) tf = (x > MIR_TOP_X1 && z >= MIR_HILL_Z0 && z <= MIR_HILL_Z1 && h > 0) ? 14 : 0;   /* v72: El Mirador: pasto (la rampa, camino de tierra) */
                 r = 6 + (hv & 3);   g = 20 + ((hv >> 2) & 3);  b = 6 + ((hv >> 5) & 3);   /* pasto del rancho */
-                if (x > -4 && z >= 84 && z <= 92) tf = 0;                                  /* v73: la subida con pasto */
-                r += ((19 + (hv & 1) - r) * tf) >> 5;  g += ((17 - g) * tf) >> 5;  b += ((12 - b) * tf) >> 5;   /* terraza de tierra */
+                if (IN_STAIR(x) && z >= 84 && z <= 92) tf = 0;                                  /* v73: la subida con pasto */
+                r += ((21 + (hv & 1) - r) * tf) >> 5;  g += ((16 - g) * tf) >> 5;  b += ((9 - b) * tf) >> 5;   /* v82: tierra mas calida */   /* terraza de tierra */
             } else if (zn == Z_BEACH) {                                                   /* v54: arena clara de playa */
                 r = 28 + (hv & 3);  g = 25 + ((hv >> 2) & 3);  b = 16 + ((hv >> 4) & 3);
             } else if (zn == Z_REEF) {
@@ -1423,7 +1465,7 @@ static void initTerrain(void)
                     int d = (pn - 128) / 21;                               /* -6..5: pasto mas oscuro o mas claro */
                     int dry = clampi((pd - 140) / 12, 0, 9);               /* manchas de pasto seco, amarillento */
                     if (zn == Z_RANCH) dry = dry * (32 - clampi((int)((h * 32) / TERRACE_H), 0, 32)) >> 5;
-                    if (zn == Z_RANCH && x > -4 && z >= 84 && z <= 92) { dry = 0;  if (d < 0) d = 0; }   /* v73: el jardin de la subida, verde parejo */
+                    if (zn == Z_RANCH && IN_STAIR(x) && z >= 84 && z <= 92) { dry = 0;  if (d < 0) d = 0; }   /* v73: el jardin de la subida, verde parejo */
                     g += d;  r += d / 2 + dry;  b += d / 3 - dry / 2;
                 }
             }
@@ -1452,7 +1494,7 @@ static void initTerrain(void)
             /* roca en lo empinado y en lo alto */
             t = clampi(((dh - floattof32(0.8)) * 32) / floattof32(1.2), 0, 32);
             if (h > I2F(5)) t = maxi(t, clampi(((h - I2F(5)) * 32) / I2F(5), 0, 32));
-            if (zn == Z_RANCH && x > -4 && z >= 84 && z <= 92) t = 0;                 /* v73: la subida es jardin, no roca */
+            if (zn == Z_RANCH && IN_STAIR(x) && z >= 84 && z <= 92) t = 0;                 /* v73: la subida es jardin, no roca */
             rr = 13 + (hv & 3);
             if (zn == Z_REEF)        { r += ((rr + 10 - r) * t) >> 5; g += ((rr + 2 - g) * t) >> 5; b += ((rr - 4 - b) * t) >> 5; }
             else if (zn == Z_QUARRY) { r += ((rr - 3 - r) * t) >> 5;  g += ((rr - 1 - g) * t) >> 5; b += ((rr + 6 - b) * t) >> 5; }
@@ -1472,11 +1514,12 @@ static void initTerrain(void)
             {                                                   /* camino de tierra, con orillas suaves: por el paso, a la casa y al pasto */
                 int wp = 0;
                 if (abs(x) <= 4 && z >= 2 && z <= 100) wp = (x == 0) ? 28 : 12;
-                if (z >= 96 && z <= 104 && x >= 0 && x <= 16) wp = (z == 100) ? 28 : ((z == 96 || z == 104) ? 10 : 0);
-                /* v40: ramales hacia las parcelas (entre las filas de parcelas, y a las del fondo) */
-                if (z >= 52 && z <= 56 && x >= -40 && x <= 28) wp = maxi(wp, 24);
-                if (z >= 48 && z <= 60 && x >= -40 && x <= 28 && (z == 48 || z == 60)) wp = maxi(wp, 8);
-                if (z >= 96 && z <= 104 && x >= -8 && x <= 0) wp = maxi(wp, (z == 100) ? 28 : ((z == 96 || z == 104) ? 10 : 0));
+                /* v40: ramales hacia las parcelas (entre las filas de parcelas). v82: con la disposicion nueva */
+                if (z >= 52 && z <= 56 && x >= -40 && x <= 40) wp = maxi(wp, 24);
+                if (z >= 48 && z <= 60 && x >= -40 && x <= 40 && (z == 48 || z == 60)) wp = maxi(wp, 8);
+                /* v82: arriba, en la terraza: de la escalera al mercado (oeste) y a las 2 parcelas del este */
+                if (z >= 88 && z <= 96 && x >= -24 && x <= 40 && !(x >= -4 && x <= 8))
+                    wp = maxi(wp, (z == 92) ? 28 : ((z == 88 || z == 96) ? 10 : 0));
                 if (wp) { r += ((21 - r) * wp) >> 5;  g += ((16 - g) * wp) >> 5;  b += ((9 - b) * wp) >> 5; }
             }
             latC[j * GRID_N + i] = (unsigned short)RGB15(clampi(r, 0, 31), clampi(g, 0, 31), clampi(b, 0, 31));
@@ -2745,7 +2788,7 @@ enum {
     UC_WHITE, UC_BLACK, UC_COIN, UC_COINL, UC_COIND, UC_BOLT, UC_DECO, UC_DECO2, UC_MOUTH, UC_OFF,
     UC_FOOD0 = 50, UC_FOODD0 = 59,             /* v76: los slimes se pasaron al final (ya son 8) */
     UC_MAP0 = 68,                             /* mapa (v45): 8 tipos de suelo x 2 tonos */
-    UC_FOG0 = 90, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_RES0, UC_RESD0 = UC_RES0 + NUM_RES, UC_SLIME0 = UC_RESD0 + NUM_RES, UC_SLIMED0 = UC_SLIME0 + NUM_TYPES, UC_N = UC_SLIMED0 + NUM_TYPES      /* v54: 11 tipos de suelo (68..89) */
+    UC_FOG0 = 90, UC_FOG1, UC_HOUSE, UC_MKT, UC_PLOT, UC_RES0, UC_RESD0 = UC_RES0 + NUM_RES, UC_SLIME0 = UC_RESD0 + NUM_RES, UC_SLIMED0 = UC_SLIME0 + NUM_TYPES, UC_TALLER = UC_SLIMED0 + NUM_TYPES, UC_N      /* v54: 11 tipos de suelo (68..89) */
 };
 #define TX_NORMAL  0                        /* colores del texto = paletas 0..7 de la consola */
 #define TX_ACCENT  1
@@ -2826,7 +2869,7 @@ static void uiSetTheme(int t)
     for (i = 0; i < 22; i++)                                  /* colores del mapa (no cambian con el estilo) */
         uiPal(UC_MAP0 + i, mapCol[i][0], mapCol[i][1], mapCol[i][2]);
     uiPal(UC_FOG0, 3, 4, 6);       uiPal(UC_FOG1, 5, 6, 9);
-    uiPal(UC_HOUSE, 28, 8, 6);     uiPal(UC_MKT, 10, 31, 14);      uiPal(UC_PLOT, 22, 18, 11);
+    uiPal(UC_HOUSE, 28, 8, 6);     uiPal(UC_MKT, 10, 31, 14);      uiPal(UC_PLOT, 22, 18, 11);  uiPal(UC_TALLER, 8, 18, 31);   /* v81: el taller (Mejoras) en el mapa */
     for (i = 0; i < NUM_RES; i++) {                           /* v56: recursos */
         uiPal(UC_RES0 + i, resCol[i][0], resCol[i][1], resCol[i][2]);
         uiPal(UC_RESD0 + i, resCol[i][0] / 2, resCol[i][1] / 2, resCol[i][2] / 2);
@@ -3713,12 +3756,25 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
     /* el rancho: parcelas construidas, la casa y el mercado */
     for (i = 0; i < NUM_PLOTS; i++) {
         int x0, y0;
-        if (plotType[i] == PLOT_EMPTY) continue;
         x0 = MAP_SX(I2F(plotCX[i] - PAD_HALF));  y0 = MAP_SY(I2F(plotCZ[i] - PAD_HALF));
+        if (plotType[i] == PLOT_EMPTY) {                  /* v81: las vacias, solo la orilla (para saber donde construir) */
+            if ((i >= 8 && i <= 10 && !(expOpen & EXP_CANADA)) || (i >= 11 && !(expOpen & EXP_MIRADOR))) continue;
+            uiFill(x0, y0, x0 + PAD_HALF + 1, y0 + 1, UC_PLOT);
+            uiFill(x0, y0 + PAD_HALF, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, UC_PLOT);
+            uiFill(x0, y0, x0 + 1, y0 + PAD_HALF + 1, UC_PLOT);
+            uiFill(x0 + PAD_HALF, y0, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, UC_PLOT);
+            continue;
+        }
         uiRRect(x0, y0, x0 + PAD_HALF + 1, y0 + PAD_HALF + 1, plotType[i] == PLOT_GARDEN ? UC_MAP0 + 10 : plotType[i] == PLOT_POND ? UC_MAP0 + 18 : UC_PLOT, UC_PLOT, 0, 1, -1);
     }
-    uiFill(MAP_SX(HOUSE_X) - 2, MAP_SY(HOUSE_Z) - 2, MAP_SX(HOUSE_X) + 3, MAP_SY(HOUSE_Z) + 3, UC_HOUSE);
-    uiFill(MAP_SX(MKT_X) - 1, MAP_SY(MKT_Z) - 2, MAP_SX(MKT_X) + 2, MAP_SY(MKT_Z) + 3, UC_MKT);
+    {                                                      /* v81: casa, mercado y taller con orilla negra (que se vean) */
+        static const int bx[3] = { HOUSE_X, MKT_X, TALLER_X }, bz[3] = { HOUSE_Z, MKT_Z, TALLER_Z }, bc[3] = { UC_HOUSE, UC_MKT, UC_TALLER };
+        for (i = 0; i < 3; i++) {
+            int x = MAP_SX(bx[i]), y = MAP_SY(bz[i]);
+            uiFill(x - 3, y - 3, x + 3, y + 3, UC_BLACK);
+            uiFill(x - 2, y - 2, x + 2, y + 2, bc[i]);
+        }
+    }
     for (i = 0; i < NUM_GORDOS; i++) {                     /* v63: Gordo (dorado) o su teletransportador (blanco) */
         f32 gx = I2F(gordoDef[i].x), gz = I2F(gordoDef[i].z);
         int mi = (gordoDef[i].x - MAP_X0) / 4, mj = (gordoDef[i].z - MAP_Z0) / 4;
@@ -3746,9 +3802,14 @@ static void drawMapScreen(f32 px, f32 pz, int yaw)
         else uiText(20, row, TX_DIM, "???");
     }
     uiText(19, 11, TX_DIM, "Capsulas %d/%d", capsCount(), NUM_CAPS);   /* v64 */
-    uiFill(152, 12 * 8 + 1, 157, 12 * 8 + 6, UC_HOUSE);   uiText(20, 12, TX_DIM, "Casa");
-    uiFill(153, 13 * 8 + 1, 156, 13 * 8 + 7, UC_MKT);     uiText(20, 13, TX_DIM, "Mercado");
-    uiText(20, 14, TX_ACCENT, "%d%% visto", mapPercent());
+    for (i = 0; i < 3; i++) {                              /* v81: + Mejoras (el taller) */
+        static const int lc[3] = { UC_HOUSE, UC_MKT, UC_TALLER };
+        static const char *const ln[3] = { "Casa", "Mercado", "Mejoras" };
+        uiFill(151, (12 + i) * 8 + 1, 158, (12 + i) * 8 + 8, UC_BLACK);
+        uiFill(152, (12 + i) * 8 + 2, 157, (12 + i) * 8 + 7, lc[i]);
+        uiText(20, 12 + i, TX_NORMAL, "%s", ln[i]);
+    }
+    uiText(20, 15, TX_ACCENT, "%d%% visto", mapPercent());
     uiButton(17, MAPCLOSE_X0, MAPCLOSE_X1);                /* v65 */
     uiText(20, 17, TX_WHITE, "SLIMEPEDIA");
     uiButton(21, MAPCLOSE_X0, MAPCLOSE_X1);
@@ -4301,6 +4362,75 @@ static void topPresent(void)                                 /* justo despues de
     if (topConMap) dmaCopy(topMap, topConMap, sizeof topMap);
 }
 
+/* ================================================================== */
+/* v81: TUTORIAL (como el del original: un cuadrito con lo que toca    */
+/* hacer; al hacerlo sale palomita y pasa al siguiente).               */
+/* Se apaga y prende en el menu de inicio (boton X) y en la pausa.     */
+/* Si esta apagado no se ve nada, pero el paso en que vas se guarda.   */
+/* Los TEXTOS estan en tutText (2 renglones de hasta 30 letras).       */
+/* ================================================================== */
+enum { TUT_MOVE, TUT_VAC, TUT_PUT, TUT_FEED, TUT_PLORT, TUT_MAP, TUT_SELL, TUT_TALLER, TUT_N };
+static const char *const tutText[TUT_N + 1][2] = {
+    { "Camina con la cruceta.",          "Gira la camara con Y y A." },
+    { "Aspira un slime: manten R",       "apuntandole con la mira." },
+    { "Dispara el slime en el corral:",  "toca la pantalla de abajo." },   /* v82: ya hay un corral desde el principio */
+    { "Dale de comer: aspira fruta o",   "verdura y disparala adentro." },
+    { "Comio! Aspira el plort",          "que solto." },
+    { "Toca MAPA (abajo) para ver",      "donde esta el Mercado." },
+    { "Vende el plort: disparalo en",    "el Mercado, junto a la casa." },
+    { "Las Mejoras: en la maquina al",   "pie de la escalera. (SELECT)" },
+    { "Listo! Junta mas slimes,",        "explora y gana dinero." },
+};
+static int tutOn = 1;                       /* la opcion (se guarda en slimeranch.cfg) */
+static int tutStep = 0;                     /* el paso en que vas (se guarda en la partida); TUT_N = terminado */
+static int tutOkT = 0;                      /* > 0: el paso ya se hizo, se ve la palomita */
+static int tutEndT = 0;                     /* > 0: el mensaje final */
+static int tutDirty = 1, tutShown = 0;
+static f32 tutX0 = 0, tutZ0 = 0;            /* donde empezaste (para "camina") */
+static int tutSold = 0;                     /* se vendio un plort */
+#define TUT_OK_FRAMES   80
+#define TUT_END_FRAMES  420
+#define TUT_ROW         2                   /* renglones 2..4 de arriba (el medidor de fps usa el 0 y el 1) */
+static int tutVisible(void) { return tutOn && (tutStep < TUT_N || tutEndT > 0); }
+static int popT = 0, popRow = -1;
+static void tutClear(void)
+{
+    int r;
+    for (r = TUT_ROW; r < TUT_ROW + 3; r++) topText(0, r, 0, "                                ");
+    tutShown = 0;
+}
+static void tutHide(void)                   /* al entrar a la casa o salir al menu: tambien se va el "+$" (v82) */
+{
+    if (popRow >= 0) { topText(13, popRow, 0, "      ");  popRow = -1; }
+    popT = 0;
+    tutClear();
+}
+static void tutText2(void)
+{
+    char b[34];
+    int s = tutEndT > 0 ? TUT_N : tutStep;
+    tutClear();
+    if (!tutVisible()) { tutDirty = 0;  return; }
+    if (tutEndT > 0) snprintf(b, sizeof b, "TUTORIAL TERMINADO");
+    else snprintf(b, sizeof b, "%s TUTORIAL %d/%d", tutOkT > 0 ? "[v]" : "[ ]", tutStep + 1, TUT_N);
+    topText(2, TUT_ROW, tutOkT > 0 || tutEndT > 0 ? 1 : 2, b);
+    if (tutOkT > 0) topText(2, TUT_ROW + 1, 1, "Bien hecho!");
+    else { topText(2, TUT_ROW + 1, 0, tutText[s][0]);  topText(2, TUT_ROW + 2, 0, tutText[s][1]); }
+    tutShown = 1;  tutDirty = 0;
+}
+/* El cuadrito: un panel oscuro transparente (verde cuando sale la palomita) */
+static void pauseQuad(int x0, int y0, int x1, int y1, double z, int alpha, int id, int col);
+static void uiSaveTheme(void);
+static void tutOverlay(void)
+{
+    if (!tutVisible()) return;
+    glLoadIdentity();
+    pauseQuad(8, TUT_ROW * 8 - 4, 248, TUT_ROW * 8 + 22, 0.43, 18, 10,
+              (tutOkT > 0 || tutEndT > 0) ? RGB15(2, 12, 4) : RGB15(1, 3, 6));
+    pauseQuad(8, TUT_ROW * 8 - 4, 12, TUT_ROW * 8 + 22, 0.42, 28, 11, RGB15(31, 26, 12));   /* la rayita de color */
+    glPolyFmt(POLY_OPACO);
+}
+
 /* ---- v67: PAUSA ---- */
 #define PAUSE_X0  210                       /* el boton: debajo del boton MAPA */
 #define PAUSE_X1  248
@@ -4337,7 +4467,7 @@ static void pauseOverlay(void)
     int row = 10 + pauseSel * 3;
     glLoadIdentity();
     pauseQuad(-8, -8, 264, 200, 0.44, 14, 7, RGB15(0, 0, 2));               /* todo mas oscuro */
-    pauseQuad(16, 44, 240, 164, 0.43, 25, 8, RGB15(9, 6, 3));               /* el panel (madera) */
+    pauseQuad(16, 44, 240, 188, 0.43, 25, 8, RGB15(9, 6, 3));               /* el panel (madera) */
     pauseQuad(24, row * 8 - 4, 232, row * 8 + 12, 0.42, 31, 9, RGB15(29, 23, 8));   /* la opcion elegida */
     glPolyFmt(POLY_OPACO);
 }
@@ -4347,12 +4477,13 @@ static void pauseText(void)
     topTextC(7, 1, "- PAUSA -");
     topTextC(10, pauseSel == 0 ? 3 : 0, "Seguir jugando");
     topTextC(13, pauseSel == 1 ? 3 : 0, "Volver al menu principal");
+    topTextC(16, pauseSel == 2 ? 3 : 0, tutOn ? "Tutorial: SI" : "Tutorial: NO");   /* v81 */
     if (pauseConfirm) {
-        topTextC(16, 5, "A otra vez: salir");
-        topTextC(18, 5, "Se pierde lo no guardado");
+        topTextC(19, 5, "A otra vez: salir");
+        topTextC(21, 5, "Se pierde lo no guardado");
     } else {
-        topTextC(16, 2, "A: elegir   B: seguir");
-        topTextC(18, 2, "Todo esta detenido");
+        topTextC(19, 2, "A: elegir   B: seguir");
+        topTextC(21, 2, "Todo esta detenido");
     }
 }
 /* La pausa: el juego no avanza; arriba se ve el mundo quieto y oscuro con el menu. 1 = volver al menu principal */
@@ -4374,7 +4505,8 @@ static int pauseMenu(f32 px, f32 py, f32 pz, int yaw, int pitch, int region)
         scanKeys();
         held = keysHeld();
         down = keysDown();
-        if (down & (KEY_UP | KEY_DOWN)) { pauseSel ^= 1;  pauseConfirm = 0;  dirty = 1;  SFX_BLIP(); }
+        if (down & KEY_DOWN) { pauseSel = (pauseSel + 1) % 3;  pauseConfirm = 0;  dirty = 1;  SFX_BLIP(); }
+        if (down & KEY_UP)   { pauseSel = (pauseSel + 2) % 3;  pauseConfirm = 0;  dirty = 1;  SFX_BLIP(); }
         if (down & KEY_A) act = pauseSel;
         if (down & (KEY_B | KEY_START)) act = 0;
         if (held & KEY_TOUCH) tf++; else tf = 0;
@@ -4384,7 +4516,9 @@ static int pauseMenu(f32 px, f32 py, f32 pz, int yaw, int pitch, int region)
             if (t.px >= PAUSE_X0 - 4 && t.px < PAUSE_X1 + 4 && t.py >= PAUSE_Y0 - 4 && t.py < PAUSE_Y1 + 4) act = 0;
         }
         if (act == 0) ret = 0;
-        else if (act == 1) {
+        else if (act == 2) {                                 /* v81: prender o apagar el tutorial */
+            tutOn ^= 1;  uiSaveTheme();  dirty = 1;  SFX_BLIP();
+        } else if (act == 1) {
             if (pauseConfirm) ret = 1;
             else { pauseConfirm = 1;  dirty = 1;  SFX_BLIP(); }
         }
@@ -4402,6 +4536,7 @@ static int pauseMenu(f32 px, f32 py, f32 pz, int yaw, int pitch, int region)
     topPresent();
     pausedNow = 0;
     hudDirty = 1;
+    tutDirty = 1;                                            /* v81: la pausa borro el cuadrito de texto */
     SFX_BLIP();
     return ret;
 }
@@ -4416,7 +4551,10 @@ static int countRanch(void);
 unsigned stubTiming;
 #endif
 static int showFps = 0, fpsShown = 0, fpsMs = 0, fpsFrames = 0;
-static int fpsMsL = 0, fpsMsD = 0;          /* del cuadro mas lento: juego (J) y dibujo (D) */
+static int fpsMsL = 0, fpsMsD = 0;
+#define VBL_TICKS 560190u                   /* una pasada de la pantalla en ciclos del reloj (263 lineas x 2130) */
+static u32 lastFrameT = 0;                  /* v80: velocidad fija */
+static int fpsStepsSeen = 0, fpsStepsShown = 0;          /* del cuadro mas lento: juego (J) y dibujo (D) */
 /* v80: se escribe en la pantalla de ARRIBA (esquina de arriba a la derecha), encima del 3D */
 static void fpsTop(void)
 {
@@ -4424,9 +4562,9 @@ static void fpsTop(void)
     if (showFps) snprintf(b, sizeof b, "%2dfps %2dms", fpsShown, fpsMs > 99 ? 99 : fpsMs);
     else         snprintf(b, sizeof b, "          ");
     topText(21, 0, 1, b);
-    if (showFps) snprintf(b, sizeof b, "J%2d D%2d", mini(fpsMsL, 99), mini(fpsMsD, 99));   /* juego / dibujo */
-    else         snprintf(b, sizeof b, "       ");
-    topText(24, 1, 1, b);
+    if (showFps) snprintf(b, sizeof b, "%sJ%2d D%2d", (fpsStepsShown & 2) ? "x2 " : "   ", mini(fpsMsL, 99), mini(fpsMsD, 99));   /* juego / dibujo; x2 = dio 2 pasos */
+    else         snprintf(b, sizeof b, "          ");
+    topText(21, 1, 1, b);
 }
 static u32 fpsT0 = 0, fpsWorst = 0, fpsDraw = 0;
 
@@ -4439,6 +4577,7 @@ static void fpsFrame(u32 work, u32 draw)
         fpsShown = (int)((unsigned long long)fpsFrames * BUS_CLOCK / (now - fpsT0));
         fpsMs = (int)(fpsWorst / (BUS_CLOCK / 1000));
         fpsMsD = (int)(fpsDraw / (BUS_CLOCK / 1000));  fpsMsL = fpsMs - fpsMsD;
+        fpsStepsShown = fpsStepsSeen;  fpsStepsSeen = 0;
         fpsFrames = 0;  fpsWorst = 0;  fpsT0 = now;
         if (showFps) fpsTop();
     }
@@ -5834,6 +5973,7 @@ static int amalFlee(const Slime *s, f32 *dx, f32 *dz)
 
 static u8 liveItems[MAX_ITEMS];             /* v80: lista de los objetos sueltos (para no revisar los 64 por slime) */
 static int nLiveItems = 0;
+static void fxBurst(f32 x, f32 y, f32 z, int n, int r, int g, int b, int big, f32 spd);   /* v82 */
 static void updateSlimes(void)
 {
     int i;
@@ -6019,6 +6159,8 @@ static void updateEating(void)
                     if (!sndAt(SN_PLORT, s->x, s->z, 95, 14))
                         sfxAt(s->x, s->z, DutyCycle_25, 700, 1100, 5, 60);        /* pop del plort */
                     plortPop[i] = 12;                                             /* v61: se encoge al soltarlo */
+                    fxBurst(ox, terrainY(ox, oz) + s->y + floattof32(0.5), oz, 5,      /* v82: chispitas del color del plort */
+                            slimeCol[pt][0], slimeCol[pt][1], slimeCol[pt][2], 0, floattof32(0.045));
                     s->owed--;
                     if (s->owed > 0) s->digest = PLORT_GAP;
                 } else {
@@ -6582,6 +6724,107 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 /* Mercado                                                             */
 /* ------------------------------------------------------------------ */
 
+/* ================================================================== */
+/* v82: EFECTOS (chispitas). Pocas a la vez (FX_MAX), cada una es un   */
+/* rombo que mira a la camara, brilla aunque sea de noche y se encoge. */
+/*  - estrellitas amarillas al meter un slime en un corral             */
+/*  - monedas doradas al vender en el mercado                          */
+/*  - chispitas del color del plort cuando un slime suelta uno         */
+/* ================================================================== */
+#define FX_MAX   28
+static void fogFor(f32 x, f32 z);
+static void setColor(int r, int g, int b);
+#define FX_NEAR  I2F(26)                    /* mas lejos no se ven (ni se gastan) */
+typedef struct { f32 x, y, z, vx, vy, vz; short life, life0; u8 r, g, b, big; } Fx;
+static Fx fxs[FX_MAX];
+static int fxN = 0;                         /* cuantas vivas (para no recorrer de mas) */
+static void fxBurst(f32 x, f32 y, f32 z, int n, int r, int g, int b, int big, f32 spd)
+{
+    int i, k = 0;
+    if (abs(x - gpx) > FX_NEAR || abs(z - gpz) > FX_NEAR) return;
+    for (i = 0; i < FX_MAX && k < n; i++) {
+        Fx *f = &fxs[i];
+        int a;
+        if (f->life > 0) continue;
+        a = (k * 32768 / n + (rand() & 2047)) & 0x7FFF;
+        f->x = x;  f->y = y;  f->z = z;
+        f->vx = mulf32(sinLerp(a), spd);  f->vz = mulf32(cosLerp(a), spd);
+        f->vy = spd + (rand() % 400);
+        f->life = f->life0 = 34 + (rand() & 7);
+        f->r = r;  f->g = g;  f->b = b;  f->big = big;
+        k++;
+        if (i >= fxN) fxN = i + 1;
+    }
+}
+static void fxUpdate(void)
+{
+    int i, last = 0;
+    for (i = 0; i < fxN; i++) {
+        Fx *f = &fxs[i];
+        if (f->life <= 0) continue;
+        f->life--;
+        f->x += f->vx;  f->y += f->vy;  f->z += f->vz;
+        f->vy -= floattof32(0.006);                       /* caen despacito */
+        f->vx = f->vx * 15 / 16;  f->vz = f->vz * 15 / 16;
+        if (f->life > 0) last = i + 1;
+    }
+    fxN = last;
+}
+static void fxDraw(void)
+{
+    int i, saved = lightK;
+    v16 rx = (v16)(-camFZ), rz = (v16)camFX;               /* a la derecha de la camara */
+    if (fxN == 0) return;
+    lightK = 32;                                           /* brillan aunque sea de noche */
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(PID_NONE));
+    for (i = 0; i < fxN; i++) {
+        Fx *f = &fxs[i];
+        int s;
+        v16 ex, ez, ey;
+        if (f->life <= 0) continue;
+        s = (f->big ? 1300 : 650) * mini(f->life, 12) / 12;  /* al final se encoge */
+        ex = (v16)((rx * s) >> 12);  ez = (v16)((rz * s) >> 12);  ey = (v16)s;
+        fogFor(f->x, f->z);
+        glPushMatrix();
+        glTranslatef32(f->x, f->y, f->z);
+        glBegin(GL_QUADS);
+        setColor(f->r, f->g, f->b);
+        glVertex3v16(0, -ey, 0);  glVertex3v16(ex, 0, ez);  glVertex3v16(0, ey, 0);  glVertex3v16(-ex, 0, -ez);
+        if (f->big) {                                      /* la estrella: un rombo blanco chico encima */
+            setColor(31, 31, 28);
+            glVertex3v16(0, -ey / 3, 0);  glVertex3v16(ex / 3, 0, ez / 3);  glVertex3v16(0, ey / 3, 0);  glVertex3v16(-ex / 3, 0, -ez / 3);
+        }
+        glEnd();
+        glPopMatrix(1);
+    }
+    lightK = saved;
+    fogK = 0;
+    glPolyFmt(POLY_OPACO);
+}
+/* "+$14" que sube en la pantalla de arriba al vender (renglones 16 a 11) */
+static char popTxt[12];
+static void popUpdate(void)
+{
+    int row;
+    if (popT <= 0) return;
+    popT--;
+    row = popT > 0 ? 11 + popT / 12 : -1;
+    if (row != popRow) {
+        if (popRow >= 0) topText(13, popRow, 0, "      ");
+        if (row >= 0) topText(16 - (int)strlen(popTxt) / 2, row, 1, popTxt);
+        popRow = row;
+    }
+}
+static void popSale(int amount)
+{
+    int n = 0;
+    if (popT > 0 && popRow >= 0) sscanf(popTxt, "+$%d", &n);      /* varias ventas seguidas: se suman */
+    snprintf(popTxt, sizeof popTxt, "+$%d", n + amount);
+    if (popRow >= 0) topText(13, popRow, 0, "      ");
+    popRow = -1;
+    popT = 60;
+}
+
 /* Vende los plorts que llegan volando al panel del mercado */
 static void updateMarket(void)
 {
@@ -6607,6 +6850,9 @@ static void updateMarket(void)
         lastSaleType = t;
         saleMsgTimer = 180;
         saleFlash = 20;
+        tutSold = 1;                                     /* v81: para el tutorial */
+        fxBurst(SELL_X, terrainY(SELL_X, SELL_Z) + it->y, SELL_Z, 8, 31, 25, 4, 0, floattof32(0.07));   /* v82: monedas */
+        popSale(lastSale);                               /* v82: "+$14" arriba */
         soldToday[t]++;                                  /* v50: el precio baja hasta el dia siguiente */
 
         it->active = 0;
@@ -6692,9 +6938,22 @@ static void newMarketDay(void)
 /* Dibujo                                                              */
 /* ------------------------------------------------------------------ */
 
+/* v82: COLORES MAS VIVOS. Separa cada color de su gris (saturacion) por SAT_K/16 antes de la luz y
+ * la niebla. 16 = como antes. Toca todo lo que pasa por setColor y el suelo (no el cielo ni el GUI). */
+#ifndef SAT_K
+#define SAT_K  22
+#endif
+static inline void satBoost(int *r, int *g, int *b)
+{
+    int l = (*r * 5 + *g * 9 + *b * 2) >> 4;
+    *r = clampi(l + (((*r - l) * SAT_K) >> 4), 0, 31);
+    *g = clampi(l + (((*g - l) * SAT_K) >> 4), 0, 31);
+    *b = clampi(l + (((*b - l) * SAT_K) >> 4), 0, 31);
+}
 /* Color con niebla: mezcla con el color del cielo segun fogK (0..32) */
 static void setColor(int r, int g, int b)
 {
+    satBoost(&r, &g, &b);
     if (lightK < 32) {
         r = (r * lightK) >> 5;
         g = (g * lightK) >> 5;
@@ -8343,7 +8602,7 @@ static void drawGrass(void)
             if (sc < 400) continue;
             fogFor(x, z);
             flower = ((hv >> 30) == 0);                        /* 1 de cada 4 matas lleva flor */
-            if (z > I2F(83) && z < I2F(95) && x > -I2F(4) && x < I2F(32) && abs(x - I2F(PATH_X)) > I2F(3)) flower = ((hv >> 30) != 3);   /* v73: jardin junto al camino */
+            if (z > I2F(83) && z < I2F(95) && x > I2F(STAIR_X0 - 6) && x < I2F(STAIR_X1 + 6) && abs(x - I2F(PATH_X)) > I2F(3)) flower = ((hv >> 30) != 3);   /* v73: jardin junto al camino */
             glPushMatrix();
             glTranslatef32(x, gy, z);
             glRotateYi((hv >> 7) & 0x7FFF);
@@ -8393,6 +8652,7 @@ static void drawTerrain(void)
                 int k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
                 unsigned c = (!caveIn && caveCode(i, j) == CV_ROOM) ? caveTopC[j - CB_J0][i - CB_I0] : latC[j * GRID_N + i];   /* v57 */
                 int r = c & 31, g = (c >> 5) & 31, bl = (c >> 10) & 31;
+                satBoost(&r, &g, &bl);                   /* v82 */
                 if (lightK < 32) {
                     r  = (r  * lightK) >> 5;
                     g  = (g  * lightK) >> 5;
@@ -8447,6 +8707,7 @@ static void drawTerrain(void)
                 int pr, pg, pb;
                 if (padCellColor((i - GRID_OFF) * CELL, (j - GRID_OFF) * CELL, &pr, &pg, &pb) >= 0) {
                     isPad = 1;
+                    satBoost(&pr, &pg, &pb);             /* v82 */
                     f32 dx = wx + I2F(2) - gpx, dz = wz + I2F(2) - gpz;
                     int d2 = (mulf32(dx, dx) + mulf32(dz, dz)) >> 12;
                     int k = clampi(((d2 - FOG_D0SQ) * 32) / (FOG_D1SQ - FOG_D0SQ), 0, 32);
@@ -8790,8 +9051,8 @@ static void drawTerraceDeco(void)
 {
     f32 y;
     int k;
-    TWO_SIDED(drawPlanter(I2F(41), floattof32(99.5), 1, 0));                        /* al frente, viendo a la subida */
-    TWO_SIDED(drawPlanter(I2F(51), I2F(106), 0, 1));                                /* junto al muro del este */
+    TWO_SIDED(drawPlanter(I2F(-10), floattof32(98.5), 1, 0));                       /* v82: arriba de la escalera, a un lado */
+    TWO_SIDED(drawPlanter(I2F(-49), I2F(104), 0, 1));                               /* v82: junto al muro del oeste */
     if (!culled(BENCH_X, BENCH_Z, 2)) {                                   /* la banca */
         y = terrainY(BENCH_X, BENCH_Z);
         fogFor(BENCH_X, BENCH_Z);
@@ -9169,7 +9430,9 @@ static void drawBarrierPost(int x, int z, int tall)
     glTranslatef32(I2F(x), 0, I2F(z));
     drawBox(floattov16(0.2), tall ? floattov16(6.2) : floattov16(2.5), floattov16(0.2), 9, 11, 12);
     glTranslatef32(0, floattof32(0.3), 0);
-    drawBox(floattov16(0.23), floattov16(1.9), floattov16(0.07), 22, 31, 8);   /* franja de neon */
+    { int sl = lightK;  lightK = 32;                    /* v82: el neon brilla tambien de noche */
+      drawBox(floattov16(0.23), floattov16(1.9), floattov16(0.07), 22, 31, 8);   /* franja de neon */
+      lightK = sl; }
     glPopMatrix(1);
 }
 
@@ -9521,7 +9784,8 @@ static void drawCorral(int i)
 
     {                                                    /* v40: bordes de neon arriba y abajo (se ven de lejos) */
         const v16 e = (v16)I2F(h), t = floattov16(0.12), lo = floattov16(0.05);
-        int k;
+        int k, sl = lightK;
+        lightK = 32;                                     /* v82: brillan de noche */
         glPushMatrix();
         glTranslatef32(I2F(cx), 0, I2F(cz));
         glBegin(GL_QUADS);
@@ -9536,6 +9800,7 @@ static void drawCorral(int i)
         }
         glEnd();
         glPopMatrix(1);
+        lightK = sl;
     }
     glPolyFmt(POLY_ALPHA(14) | POLY_CULL_NONE | POLY_ID(2));
     drawBarrierSide(cx, cz - h, 1, top, 0);
@@ -10516,11 +10781,11 @@ static void drawSky(int yaw, int pitch)
     f32 vx, vy, vz;
 
     /* cilindro: la noche siempre abajo y encima el dia, mas o menos transparente */
-    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(4));
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(PID_NONE));     /* v82: el mismo ID que el suelo: el horizonte sin contorno */
     drawDomeLayer(skyTex[1], I2F(DOME_SC), yaw, pitch, ps, 31, 31, 31);
     if (skyT > 0) {
         int al = (skyT >= 32) ? 31 : skyT;
-        glPolyFmt(POLY_ALPHA(al) | POLY_CULL_NONE | POLY_ID(5));
+        glPolyFmt(POLY_ALPHA(al) | POLY_CULL_NONE | POLY_ID(al == 31 ? PID_NONE : 5));   /* v82: opaco (de dia): sin contorno en el horizonte */
         drawDomeLayer(skyTex[0], floattof32(15.8), yaw, pitch, ps, 31, skyTintG, skyTintB);
     }
     glBindTexture(0, 0);                                     /* lo demas va sin textura */
@@ -10674,6 +10939,7 @@ static void planDetail(int vac)
     if (machN > 0) {                                       /* v79: las boquillas cercanas, al menos simples */
         bp -= machNearPods();  bv -= machNearPods() * 4;
     }
+    bp -= fxN * 2;  bv -= fxN * 8;                         /* v82: las chispitas (se dibujan despues) */
 
     /* 1) todos los que quepan, al minimo (de cerca a lejos) */
     for (i = 0; i < n; i++) {
@@ -10857,8 +11123,11 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     TWO_SIDED(drawGrass());
     TWO_SIDED(drawCave());                                            /* v57: techo, boca y cristales */
 
+    edgeFogColor();
+    setPid(PID_OBJ);                                      /* v82: contornos */
     for (i = 0; i < numObjs; i++) {
         if (culled(objs[i].x, objs[i].z, 2)) continue;
+        { int id = pidNear(objs[i].x, objs[i].z, PID_OBJ);  if (id != curPid) setPid(id); }
         fogFor(objs[i].x, objs[i].z);
         if (objs[i].kind == OBJ_TREE)        drawTree(&objs[i]);
         else if (objs[i].kind == OBJ_PILLAR) drawPillar(&objs[i]);
@@ -10867,31 +11136,47 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
     }
 
     machPickFull();                                      /* v53: que maquina va con el modelo completo */
-    for (i = 0; i < NUM_PLOTS; i++) drawPlotStructure(i);
+    for (i = 0; i < NUM_PLOTS; i++) { setPid(pidNear(I2F(plotCX[i]), I2F(plotCZ[i]), PID_PLOT));  drawPlotStructure(i); }
 
     for (i = 0; i < MAX_PLANTS; i++) {
         if (!plants[i].active) continue;
+        if (pidNear(plants[i].x, plants[i].z, PID_PLOT) != curPid) setPid(pidNear(plants[i].x, plants[i].z, PID_PLOT));
         if (plants[i].plot >= 0) drawPlot(&plants[i]);
         drawPlant(&plants[i]);
     }
 
+    setPid(pidNear(MKT_X, MKT_Z, PID_BUILD));
     drawMarket();
+    setPid(pidNear(HOUSE_X, HOUSE_Z, PID_BUILD));
     drawHouse();
+    setPid(pidNear(TALLER_X, TALLER_Z, PID_BUILD));
     TWO_SIDED(drawTaller());                                          /* v56 */
+    setPid(PID_NONE);
     TWO_SIDED(drawWell());                                            /* v73 */
     drawTerraceDeco();                                     /* v74 */
     TWO_SIDED(drawGate());
     drawCanadaGate();
-    TWO_SIDED(drawGordos());                                          /* v63: Gordos y teletransportadores */
+    TWO_SIDED(drawGordos());                                          /* v63: Gordos y teletransportadores (sin contorno) */
     for (i = 0; i < NUM_CAPS; i++) drawCapsule(i);          /* v64 */
+    setPid(PID_NONE);
 
     drawRemotePlayers();
 
     drawTongues();                                         /* v70: (antes de repartir lo que sobra para los slimes) */
     planDetail(vac);                                       /* cuanto detalle cabe para slimes y objetos */
-    for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active)  drawItem(&items[i], itemLod[i]);
-    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) drawSlime(&slimes[i], slimeLod[i]);   /* el pegado va en la boquilla */
+    for (i = 0; i < MAX_ITEMS; i++)  if (items[i].active) {
+        int k = items[i].kind;                             /* v82: plorts con el contorno de su slime */
+        setPid(pidNear(items[i].x, items[i].z, IS_PLORT(k) ? slimeEdgeG[k - ITEM_PLORT0] * 8 + (i & 7) : PID_FOOD + (i & 1)));
+        drawItem(&items[i], itemLod[i]);
+    }
+    for (i = 0; i < MAX_SLIMES; i++) if (slimes[i].active && i != heldLargo) {
+        setPid(pidNear(slimes[i].x, slimes[i].z, slimePid(slimes[i].type, i)));              /* v82: el contorno del color del slime */
+        drawSlime(&slimes[i], slimeLod[i]);                /* el pegado va en la boquilla */
+    }
+    setPid(PID_NONE);
     drawMachineFull();                                     /* v53: la maquina cercana (planDetail ya decidio cuanto detalle) */
+    setPid(PID_NONE);
+    fxDraw();                                              /* v82: chispitas */
 
     /* aspiradora y mira: se dibujan pegadas a la camara, sin niebla (vac = -1: sin ellas, en el menu de inicio) */
     fogK = 0;
@@ -10916,14 +11201,20 @@ static void renderScene(f32 px, f32 py, f32 pz, int yaw, int pitch, int vac)
 /* ------------------------------------------------------------------ */
 
 /* Dos slimes y algo de semillas en el rancho para empezar */
+#define START_CORRAL  4                     /* v82 */
+#define START_X       I2F(2)                /* v82: apareces en el patio, al pie de la escalera, viendo hacia el corral */
+#define START_Z       I2F(76)
 static void placeStarter(void)
 {
     int i;
-    initSlime(&slimes[0], 0, I2F(-5), I2F(53));
-    initSlime(&slimes[1], 2, I2F(6), I2F(54));
+    /* v82: como el original: empiezas con un corral ya hecho (parcela 4, la de enfrente de la escalera)
+     * y 2 slimes y comida en el patio, entre donde apareces y el corral */
+    plotType[START_CORRAL] = PLOT_CORRAL;  plotUp[START_CORRAL] = 0;
+    initSlime(&slimes[0], 0, I2F(-6), I2F(66));
+    initSlime(&slimes[1], 2, I2F(4), I2F(62));
     for (i = 0; i < 3; i++) {
-        spawnItem(ITEM_FOOD0,     I2F(-2 + i * 2), 0, I2F(40), 0, 0, 0);
-        spawnItem(ITEM_FOOD0 + 1, I2F(-1 + i * 2), 0, I2F(42), 0, 0, 0);
+        spawnItem(ITEM_FOOD0,     I2F(-8 + i * 2), 0, I2F(72), 0, 0, 0);
+        spawnItem(ITEM_FOOD0 + 1, I2F(-7 + i * 2), 0, I2F(74), 0, 0, 0);
     }
 }
 
@@ -11552,7 +11843,7 @@ static void buildSaveBlob(SaveBlob *b)
     }
     memcpy(b->gardens, plants, sizeof(b->gardens));
     memcpy(b->mir.gardens, plants + SAVE_PLOTS1 * SPOTS_PER, sizeof(b->mir.gardens));
-    b->pediaVer = 2;
+    b->pediaVer = 2 | ((tutStep + 1) << 8) | (1 << 16);   /* v82: bit 16 = parcelas ya en su lugar nuevo */               /* v81: el paso del tutorial va en los bits de arriba (0 = partida de antes) */
     memcpy(b->slots, slots, sizeof(slots));
     memcpy(b->mapSeen2, mapSeen, sizeof(mapSeen));
     mapToOld(b->mapSeen);                                 /* el de antes tambien, por si acaso */
@@ -11589,6 +11880,37 @@ static void buildSaveBlob(SaveBlob *b)
     }
 }
 
+/* v82: las parcelas 0..7 cambiaron de lugar. En una partida de antes, los slimes, objetos y matas
+ * que estaban dentro de una parcela se mueven con ella (asi no quedan fuera del corral). */
+static const short oldPlotX82[8] = { 34, 34, -14, -30, -14, -30, -14, -30 };
+static const short oldPlotZ82[8] = { 46, 62, 46, 46, 62, 62, 98, 98 };
+static int oldPlotAt82(f32 x, f32 z)
+{
+    int p;
+    for (p = 0; p < 8; p++)
+        if (abs(x - I2F(oldPlotX82[p])) <= I2F(PAD_HALF) && abs(z - I2F(oldPlotZ82[p])) <= I2F(PAD_HALF)) return p;
+    return -1;
+}
+static void layoutMove82(void)
+{
+    int i, p;
+    for (i = 0; i < MAX_SLIMES; i++) {
+        Slime *s = &slimes[i];
+        if (!s->active || (p = oldPlotAt82(s->x, s->z)) < 0) continue;
+        s->x += I2F(plotCX[p] - oldPlotX82[p]);  s->z += I2F(plotCZ[p] - oldPlotZ82[p]);
+    }
+    for (i = 0; i < MAX_ITEMS; i++) {
+        Item *it = &items[i];
+        if (!it->active || (p = oldPlotAt82(it->x, it->z)) < 0) continue;
+        it->x += I2F(plotCX[p] - oldPlotX82[p]);  it->z += I2F(plotCZ[p] - oldPlotZ82[p]);
+    }
+    for (i = 0; i < 8 * SPOTS_PER; i++) {
+        Plant *pl = &plants[i];
+        if (!pl->active || pl->plot >= 8) continue;
+        pl->x += I2F(plotCX[pl->plot] - oldPlotX82[pl->plot]);  pl->z += I2F(plotCZ[pl->plot] - oldPlotZ82[pl->plot]);
+        pl->gy = terrainY(pl->x, pl->z);
+    }
+}
 static void applySaveBlob(const SaveBlob *b)
 {
     int i, j;
@@ -11681,13 +12003,19 @@ static void applySaveBlob(const SaveBlob *b)
         u32 hi = (PEDIA_N >= 64) ? 0xFFFFFFFFu : (PEDIA_N > 32 ? (1u << (PEDIA_N - 32)) - 1 : 0);
         pediaSeen[0] = b->pediaSeen[0];  pediaSeen[1] = b->pediaSeen[1];
         pediaRead[0] = b->pediaRead[0];  pediaRead[1] = b->pediaRead[1];
-        if (b->pediaVer < 1) { pediaShift(pediaSeen, PE_MIRADOR - 1);  pediaShift(pediaRead, PE_MIRADOR - 1); }   /* v72: El Mirador entro en medio (antes del Agua: 27) */
-        if (b->pediaVer < 2) { pediaShift(pediaSeen, PE_AGUA);  pediaShift(pediaRead, PE_AGUA); }                 /* v76: y el Slime de Agua (7) */
+        if ((b->pediaVer & 255) < 1) { pediaShift(pediaSeen, PE_MIRADOR - 1);  pediaShift(pediaRead, PE_MIRADOR - 1); }   /* v72: El Mirador entro en medio (antes del Agua: 27) */
+        if ((b->pediaVer & 255) < 2) { pediaShift(pediaSeen, PE_AGUA);  pediaShift(pediaRead, PE_AGUA); }                 /* v76: y el Slime de Agua (7) */
         pediaSeen[1] &= hi;
         pediaRead[0] &= pediaSeen[0];  pediaRead[1] &= pediaSeen[1];
         pediaOpen = 0;  pediaRd = -1;  pediaCat = 0;  memset(pediaSel, 0, sizeof(pediaSel));
         if (!pediaSeen[0] && !pediaSeen[1]) pediaFromState();
     }
+    {                                                     /* v81: tutorial (las partidas de antes ya lo pasaron) */
+        int ts = (b->pediaVer >> 8) & 255;
+        tutStep = (ts == 0 || ts - 1 > TUT_N) ? TUT_N : ts - 1;
+        tutOkT = 0;  tutEndT = 0;  tutDirty = 1;  tutSold = 0;
+    }
+    if (!((b->pediaVer >> 16) & 1)) layoutMove82();      /* v82: partida de antes: lo de cada parcela se muda con ella */
 }
 
 /* Pasa un guardado de 8 parcelas al formato nuevo (las parcelas de las ampliaciones quedan vacias) */
@@ -11855,6 +12183,8 @@ static void uiLoadTheme(void)
     if (fsReady && (f = fopen(CFG_PATH, "rb")) != NULL) {
         int c = fgetc(f);
         if (c >= 'A' && c < 'A' + UI_THEMES) t = c - 'A';
+        c = fgetc(f);                                     /* v81: 2a letra: T = tutorial prendido, N = apagado */
+        tutOn = (c != 'N');
         fclose(f);
     }
     uiSetTheme(t);
@@ -11864,6 +12194,7 @@ static void uiSaveTheme(void)
     FILE *f;
     if (!fsReady || (f = fopen(CFG_PATH, "wb")) == NULL) return;
     fputc('A' + uiTheme, f);
+    fputc(tutOn ? 'T' : 'N', f);                          /* v81 */
     fclose(f);
 }
 
@@ -11893,6 +12224,7 @@ static void newGameWorld(void)
     selSlot = 0;  noteTimer = 0;  saleMsgTimer = 0;  harvestCd = 0;  siloTimer = 0;
     chunkCX = 9999;  chunkCZ = 9999;
     lastClockTen = -1;  hudDirty = 1;
+    tutStep = 0;  tutOkT = 0;  tutEndT = 0;  tutDirty = 1;  tutSold = 0;   /* v81: el tutorial empieza de cero */
 }
 
 /* ------------------------------------------------------------------ */
@@ -11903,11 +12235,16 @@ static void newGameWorld(void)
 #define TITLE_CONT    1
 #define TITLE_MULTI   2
 
+#define TUTBTN_X0  10                     /* v81: el boton del tutorial en el menu de inicio */
+#define TUTBTN_X1  124
+#define TUTBTN_Y0  141
+#define TUTBTN_Y1  157
 static void titlePrint(int sel, const char *msg)
 {
     static const char *const opt[3] = { "Nueva partida", "Continuar", "Multijugador (pronto)" };
     int i;
     uiDyn(0, sel, 57 + sel * 24, 57 + sel * 24 + 22);
+    uiDyn(1, tutOn, TUTBTN_Y0, TUTBTN_Y1 + 1);             /* v81 */
     uiBegin(2, 4, hasSave);
     uiBackground();
     uiLogo(29, 5, "SLIME RANCH", 3, UC_SEL, UC_BORDER, UC_PANEL);
@@ -11923,7 +12260,9 @@ static void titlePrint(int sel, const char *msg)
                opt[i], (i == 1 && !hasSave) ? " (sin partida)" : "");
     }
     uiPanel(3, 139, 253, 189);
-    uiText(4, 18, TX_DIM, "Arriba/Abajo + A, o toca");
+    uiRRect(TUTBTN_X0, TUTBTN_Y0, TUTBTN_X1, TUTBTN_Y1, tutOn ? UC_SEL : UC_CARD, tutOn ? UC_SEL : UC_BORDER, 4, 1, -1);   /* v81 */
+    uiText(3, 18, tutOn ? TX_ONSEL : TX_NORMAL, "Tutorial: %s", tutOn ? "SI" : "NO");
+    uiText(17, 18, TX_DIM, "X o toca");
     if (!fsReady) uiText(2, 20, TX_WARN, "%s", fsErr == 1 ? "Falta -lfat: no se guarda" : "La SD no responde: sin guardar");
     else if (!sndDir[0]) uiText(2, 20, TX_DIM, "Sin carpeta slimeranch_audio");
     else uiText(2, 20, TX_DIM, "Audio: %d/%d sfx, %d/%d musica", sndLoaded, SN_COUNT, musCount(), MUS_COUNT);
@@ -12034,7 +12373,14 @@ static int titleMenu(void)
                 sel = idx;
                 down |= KEY_A;
                 dirty = 1;
+            } else if (t.px >= TUTBTN_X0 - 2 && t.px < 200 && t.py >= TUTBTN_Y0 - 3 && t.py < TUTBTN_Y1 + 3) {
+                down |= KEY_X;                            /* v81: tocar el boton del tutorial */
             }
+        }
+        if (down & KEY_X) {                               /* v81: prender o apagar el tutorial */
+            tutOn ^= 1;  uiSaveTheme();
+            msg = tutOn ? "Tutorial prendido" : "Tutorial apagado";  msgT = 120;  dirty = 1;
+            SFX_BLIP();
         }
 #if MODO_TESTER
         if ((down & KEY_SELECT) && (held & KEY_L) && (held & KEY_R)) {   /* combinacion secreta */
@@ -12433,9 +12779,14 @@ static void initEngine(void)
     initGroundTex();
     initPairs();                       /* tabla de los 21 largos */
     sfxInit();
-    glEnable(GL_ANTIALIAS | GL_TEXTURE_2D);
+    glEnable(GL_ANTIALIAS | GL_TEXTURE_2D | (OUTLINE_ON ? GL_OUTLINE : 0));
     glClearColor(14, 24, 31, 31);
-    glClearPolyID(63);
+    glClearPolyID(PID_NONE);                                /* v82: el fondo no hace contorno con el suelo */
+    {                                                        /* v82: colores de los contornos (grupo = ID / 8) */
+        static const u8 ec[8][3] = { { 6, 4, 3 }, { 18, 4, 10 }, { 3, 7, 18 }, { 17, 9, 1 }, { 13, 1, 1 }, { 11, 15, 1 }, { 10, 5, 15 }, { 12, 18, 16 } };
+        int i;
+        for (i = 0; i < 8; i++) glSetOutlineColor(i, RGB15(ec[i][0], ec[i][1], ec[i][2]));
+    }
     glClearDepth(0x7FFF);
     glViewport(0, 0, 255, 191);
 
@@ -12516,6 +12867,81 @@ static int buyMenuKeys(u32 down)
 }
 
 /* Una partida. Devuelve cuando pides "Volver al menu principal" en la casa. */
+/* v81: revisa si ya hiciste lo que pide el paso del tutorial (se mira como esta el juego, no los botones) */
+static int tutCheck(f32 px, f32 pz)
+{
+    int i;
+    switch (tutStep) {
+    case TUT_MOVE: {
+        f32 dx = px - tutX0, dz = pz - tutZ0;
+        return mulf32(dx, dx) + mulf32(dz, dz) > I2F(16);
+    }
+    case TUT_VAC:
+        for (i = 0; i < NUM_SLOTS; i++) if (slots[i].count > 0 && IS_SLIME(slots[i].item)) return 1;
+        return heldLargo >= 0;
+    case TUT_PUT: case TUT_FEED:
+        for (i = 0; i < MAX_SLIMES; i++) {
+            Slime *s = &slimes[i];
+            if (!s->active || corralOnlyAt(s->x, s->z) < 0) continue;
+            if (tutStep == TUT_PUT || s->digest > 0 || s->owed > 0) return 1;
+        }
+        if (tutStep == TUT_FEED)                          /* ya solto el plort (o lo aspiraste antes de tiempo) */
+            for (i = 0; i < NUM_SLOTS; i++) if (slots[i].count > 0 && IS_PLORT(slots[i].item)) return 1;
+        return 0;
+    case TUT_PLORT:
+        for (i = 0; i < NUM_SLOTS; i++) if (slots[i].count > 0 && IS_PLORT(slots[i].item)) return 1;
+        return tutSold;
+    case TUT_MAP:
+        return mapOpen || tutSold;
+    case TUT_SELL:
+        return tutSold;
+    case TUT_TALLER:
+        return tallerOpen;
+    }
+    return 0;
+}
+static void tutUpdate(f32 px, f32 pz)
+{
+    if (tutStep >= TUT_N && tutEndT == 0) {               /* terminado */
+        if (tutShown) tutClear();
+        return;
+    }
+    if (tutEndT > 0) {
+        if (--tutEndT == 0) tutDirty = 1;
+    } else if (tutOkT > 0) {
+        if (--tutOkT == 0) {                              /* siguiente paso */
+            tutStep++;
+            tutX0 = px;  tutZ0 = pz;
+            if (tutStep >= TUT_N) { tutEndT = TUT_END_FRAMES;  if (tutOn) SFX_BUY(); }
+            tutDirty = 1;
+        }
+    } else if (tutStep == TUT_SELL && tutSold) {          /* vender: lo cuenta aunque no se vea */
+        tutOkT = TUT_OK_FRAMES;  tutDirty = 1;  if (tutOn) SFX_BUY();
+    } else if (tutStep != TUT_SELL && ((tick & 7) == 3 || tutStep == TUT_MAP || tutStep == TUT_TALLER) && tutCheck(px, pz)) {
+        tutOkT = TUT_OK_FRAMES;  tutDirty = 1;  if (tutOn) SFX_BUY();
+    }
+    if (tutDirty) tutText2();
+}
+
+/* v82: estrellitas cuando un slime entra a un corral (la primera pasada solo aprende donde esta cada uno) */
+static u8 corralWasIn[MAX_SLIMES];
+static int corralFxPrimed = 0;
+static void corralFx(void)
+{
+    int i;
+    for (i = 0; i < MAX_SLIMES; i++) {
+        Slime *s = &slimes[i];
+        int in = s->active && i != heldLargo && corralOnlyAt(s->x, s->z) >= 0;
+        if (in && !corralWasIn[i] && corralFxPrimed) {
+            fxBurst(s->x, terrainY(s->x, s->z) + s->y + floattof32(0.6), s->z, 7, 31, 27, 6, 1, floattof32(0.075));
+            if (abs(s->x - gpx) < I2F(20) && abs(s->z - gpz) < I2F(20))
+                sfxAt(s->x, s->z, DutyCycle_25, 1200, 1800, 6, 50);
+        }
+        corralWasIn[i] = (u8)in;
+    }
+    corralFxPrimed = 1;
+}
+
 static int runGame(f32 px, f32 pz, int yaw)
 {
     f32 py = terrainY(px, pz), pvy = 0;    /* altura absoluta de los pies y velocidad vertical */
@@ -12537,13 +12963,29 @@ static int runGame(f32 px, f32 pz, int yaw)
     gpz = pz;
     cpuStartTiming(2);                     /* v80: reloj para el medidor de fps (timers 2 y 3) */
     fpsT0 = cpuGetTiming();
+    lastFrameT = 0;                        /* v80: el primer cuadro da 1 paso */
+    tutX0 = px;  tutZ0 = pz;  tutDirty = 1;  /* v81 */
+    memset(fxs, 0, sizeof fxs);  fxN = 0;  popT = 0;  popRow = -1;   /* v82 */
+    corralFxPrimed = 0;
 
     while (1) {
         u32 held, down;
         int u, r, vac, turn;
         touchPosition touch;
         u32 frameT0 = cpuGetTiming(), drawT0, drawT1;
+        int step, nSteps;
 
+        /* v80: VELOCIDAD FIJA (pedido de Emi). Si el cuadro anterior tardo 2 pasadas de la pantalla
+         * (30 fps), el juego da 2 pasos antes de dibujar: todo se mueve a su velocidad normal aunque
+         * se vea a 30 fps, en vez de ir en camara lenta. Como mucho 2 pasos (con 3 o mas, si el paso
+         * es lo que tarda, se haria cada vez mas lento). */
+        nSteps = (int)((frameT0 - lastFrameT + VBL_TICKS / 2) / VBL_TICKS);
+        if (nSteps < 1 || lastFrameT == 0) nSteps = 1;
+        if (nSteps > 2) nSteps = 2;
+        lastFrameT = frameT0;
+        fpsStepsSeen |= nSteps;
+
+      for (step = 0; step < nSteps; step++) {
         scanKeys();
         held = keysHeld();
         down = keysDown();
@@ -12628,6 +13070,10 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (mapOpen && key != lastMapKey) hudDirty = 1;
             lastMapKey = key;
         }
+
+        tutUpdate(px, pz);                                       /* v81: tutorial */
+        fxUpdate();  popUpdate();                                /* v82: chispitas y "+$" */
+        if ((tick & 3) == 1) corralFx();                         /* v82: estrellitas al meter un slime al corral */
 
         /* ---- cargar y descargar el mundo alrededor ---- */
         {
@@ -12754,7 +13200,9 @@ static int runGame(f32 px, f32 pz, int yaw)
                 } else if (nearHouse) {
                     mapOpen = 0;
                     sndStopAll();
+                    tutHide();  topPresent();                     /* v81: el cuadrito no se ve en el cuarto */
                     if (roomMenu() == ROOM_TITLE) return 0;      /* el cuarto: dormir, guardar o volver al menu */
+                    tutDirty = 1;
                     hudDirty = 1;
                     lastRegion = -1;
                     touchFrames = 0;
@@ -12776,7 +13224,7 @@ static int runGame(f32 px, f32 pz, int yaw)
                 } else if (!mapOpen && menuPlot < 0 && !tallerOpen && nearSilo < 0 && !marketOpen &&
                            touch.px >= PAUSE_X0 - 2 && touch.px < PAUSE_X1 + 2 && touch.py >= PAUSE_Y0 - 3 && touch.py < PAUSE_Y1 + 3) {   /* v67: pausa */
                     if (touchFrames == 2) {
-                        if (pauseMenu(px, py, pz, yaw, pitch, region)) { setBrightness(3, 0);  return 0; }
+                        if (pauseMenu(px, py, pz, yaw, pitch, region)) { setBrightness(3, 0);  tutHide();  topPresent();  return 0; }
                         touchFrames = 3;  lastRegion = -1;                 /* si sigues tocando, no se vuelve a abrir */
                     }
                 } else if (tallerOpen) {                              /* v56: el menu del taller */
@@ -12876,9 +13324,11 @@ static int runGame(f32 px, f32 pz, int yaw)
             if (hc != lastHungry) { lastHungry = hc; hudDirty = 1; }
             if (nr != lastRanch) { lastRanch = nr; hudDirty = 1; }
         }
+      }                                                          /* v80: fin de los pasos */
 
         drawT0 = cpuGetTiming();                                 /* v80: medidor */
         renderScene(px, py, pz, yaw, pitch, vac);
+        tutOverlay();                      /* v81 */
         drawT1 = cpuGetTiming();
 
         /* pantalla inferior: se prepara en la memoria ahora y se copia al empezar el VBlank (sin parpadeo) */
@@ -12907,7 +13357,7 @@ int main(void)
             runGame(HOUSE_X, HOUSE_Z - I2F(9), 0);          /* empiezas frente a la casa, mirando al rancho */
         } else {
             newGameWorld();
-            runGame(0, I2F(38), ANG(180));
+            runGame(START_X, START_Z, 0);                   /* v82: en el patio, viendo hacia el rancho */
         }
         newGameWorld();                                    /* el fondo del menu: un rancho nuevo */
         refreshSaveInfo();
