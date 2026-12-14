@@ -278,7 +278,7 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 /* v82: DISPOSICION COMO EL ORIGINAL (dibujo de Emi 2026-12-13): la casa en medio de la terraza del sur
  * con una escalera enfrente; el mercado a un lado de la casa (oeste); las mejoras al pie de la escalera;
  * arriba (norte) 2 parcelas al oeste y 4 al este; 2 parcelas en la terraza al este de la casa. */
-#define MKT_X         I2F(-44)               /* v83: al oeste de la casa, pegadito a la pared (v82: -20) */
+#define MKT_X         I2F(-38)               /* v85: un poco mas cerca de la casa (v83: -44 pegadito a la pared) */
 #define MKT_Z         I2F(103)
 #define MKT_R         floattof32(0.8)               /* v43b: el mercado es mas chico (a la altura de la boquilla) */
 #define HOUSE_X       I2F(-10)               /* v83: mas a la izquierda, como el dibujo de Emi (v82: 2; antes 15) */
@@ -297,9 +297,12 @@ static int expOpen = 0;                     /* ampliaciones compradas (se guarda
 #define MF_GARDEN0  (TALLER_MID + 1)                       /* depositador del huerto de la parcela i: MF_GARDEN0 + i */
 #define MF_IDS      (MF_GARDEN0 + NUM_PLOTS)
 static unsigned char machState[MF_IDS];                   /* v79: 0 = no esta cerca; cerca: 2 = completa, si no 1 = simple (a menos de MACH_SIMPLE) o 3 = de lejos */
-#define SELL_X        MKT_X                       /* anillo verde de venta: v73 en la cara de enfrente (hacia la subida) */
-#define SELL_Z        (MKT_Z - floattof32(0.6))
-#define MKT_ROT       ANG(270)                    /* v73: el modelo mira hacia -x; se gira para que mire hacia -z */
+/* v85: el mercado gira 55 grados hacia +x: mira a la escalera, por donde llegas a vender (Emi) */
+#define MKT_SIN       floattof32(0.819)           /* sin 55 */
+#define MKT_COS       floattof32(0.574)           /* cos 55 */
+#define SELL_X        (MKT_X + mulf32(MKT_SIN, floattof32(0.6)))   /* anillo verde de venta: en la cara de enfrente */
+#define SELL_Z        (MKT_Z - mulf32(MKT_COS, floattof32(0.6)))
+#define MKT_ROT       ((ANG(270) - ANG(55)) & 0x7FFF)   /* v73: el modelo mira hacia -x; 270 = hacia -z; v85: -55 = hacia la escalera */
 /* v73: la subida a la casa: camino de piedra, pasto con flores y un pozo */
 #define PATH_X        EXIT_X                      /* el camino de tierra de la salida a la escalera */
 #define STAIR_X0      (-16)                       /* v82: la escalera a la casa: solo de x -16 a -4 (v83; el resto es escalon) */
@@ -323,7 +326,11 @@ static unsigned char machState[MF_IDS];                   /* v79: 0 = no esta ce
 #define SELL_Y1       floattof32(1.9)
 #define SPOT_HALF     floattof32(2.0)       /* medio ancho del cuadro de siembra */
 #define PAD_HALF      6                     /* la parcela mide 12 x 12 (3 x 3 celdas del terreno) */
-#define BTN_DZ        floattof32(5.8)       /* el boton esta al norte de la parcela */
+#define BTN_DZ        floattof32(5.8)       /* el boton esta al norte de la parcela (v85: o al sur, ver plotFl) */
+/* v85: hacia donde mira cada parcela (boton, alimentador y recolector). Las 6 del pasto miran al sur,
+ * hacia la casa y donde empiezas (pedido de Emi); las demas al norte como antes. 1 = norte, -1 = sur.
+ * Lo que este del lado del frente se calcula como cz - plotFl(p) * distancia (girado 180 grados). */
+static int plotFl(int p) { return p <= 5 ? -1 : 1; }
 #define BTN_R         floattof32(3.5)       /* distancia para poder activarlo */
 
 /* Parcelas: que hay construido */
@@ -1678,7 +1685,14 @@ static void pushOutObstacles(f32 *x, f32 *z, f32 radius, f32 yrel, int flags)
                 pushOutCircle(x, z, I2F(gordoDef[g].x), I2F(gordoDef[g].z), mulf32(gordoScale(g), floattof32(0.92)), radius);
     }
     pushOutCircle(x, z, MKT_X, MKT_Z, MKT_R, radius);
-    pushOutRect(x, z, radius, MKT_X - floattof32(1.66), MKT_X + floattof32(1.66), MKT_Z + floattof32(0.32), MKT_Z + floattof32(0.68));   /* la pantalla de atras */
+    {                                                   /* la pantalla de atras (v85: girada; 3 circulos en vez del rectangulo) */
+        int l;
+        for (l = -1; l <= 1; l++) {
+            f32 cx = MKT_X - mulf32(MKT_SIN, floattof32(0.5)) + l * mulf32(MKT_COS, floattof32(1.2));
+            f32 cz = MKT_Z + mulf32(MKT_COS, floattof32(0.5)) + l * mulf32(MKT_SIN, floattof32(1.2));
+            pushOutCircle(x, z, cx, cz, floattof32(0.5), radius);
+        }
+    }
 #if TERRACE_DECO
     pushOutCircle(x, z, WELL_X, WELL_Z, WELL_R, radius);                                          /* v73: el pozo */
     pushOutRect(x, z, radius, BENCH_X - floattof32(1.3), BENCH_X + floattof32(1.3), BENCH_Z - floattof32(0.35), BENCH_Z + floattof32(0.35));   /* v74: banca */
@@ -2123,6 +2137,21 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
     }
     clampWorld(px, pz);
     pushOutObstacles(px, pz, PLAYER_R, 0, OB_PLAYER);
+    {                                                   /* v85: el porton de la entrada ya no se atraviesa */
+        const f32 gx = I2F(EXIT_X), gz = I2F(RANCH_Z0 - 1);
+        if (abs(*px - gx) < I2F(10) && abs(*pz - gz) < I2F(3)) {
+            f32 rel = *py - terrainY(gx, gz), top = rel + floattof32(1.5);   /* pies y cabeza sobre el suelo del porton */
+            int k;
+            for (k = -1; k <= 1; k += 2) {              /* las bases de piedra y los postes */
+                f32 cx = gx + k * (I2F(GATE_HALF) + floattof32(0.3));
+                pushOutRect(px, pz, PLAYER_R, cx - floattof32(0.85), cx + floattof32(0.85), gz - floattof32(0.85), gz + floattof32(0.85));
+            }
+            if (top > floattof32(2.65) && rel < floattof32(3.75))           /* el letrero colgando */
+                pushOutRect(px, pz, PLAYER_R, gx - floattof32(1.8), gx + floattof32(1.8), gz - floattof32(0.15), gz + floattof32(0.15));
+            if (top > floattof32(3.77) && rel < floattof32(5.4))            /* los travesanos */
+                pushOutRect(px, pz, PLAYER_R, gx - floattof32(8.2), gx + floattof32(8.2), gz - floattof32(0.32), gz + floattof32(0.32));
+        }
+    }
     gy = terrainY(*px, *pz);
 
     if (jump && *grounded) { *pvy = JUMP_VY; *grounded = 0; }
@@ -2547,7 +2576,7 @@ static int plotButtonNear(f32 px, f32 pz)
     f32 bd = mulf32(BTN_R, BTN_R);
     for (i = 0; i < NUM_PLOTS; i++) {
         f32 dx = px - I2F(plotCX[i]);
-        f32 dz = pz - (I2F(plotCZ[i]) - BTN_DZ);
+        f32 dz = pz - (I2F(plotCZ[i]) - plotFl(i) * BTN_DZ);
         if (PLOT_LOCKED(i)) continue;
         f32 d2 = mulf32(dx, dx) + mulf32(dz, dz);
         if (d2 < bd) { bd = d2; best = i; }
@@ -4426,7 +4455,7 @@ static void tutText2(void)
     if (!tutVisible()) { tutDirty = 0;  return; }
     if (tutEndT > 0) snprintf(b, sizeof b, "TUTORIAL TERMINADO");
     else snprintf(b, sizeof b, "%s TUTORIAL %d/%d", tutOkT > 0 ? "[v]" : "[ ]", tutStep + 1, TUT_N);
-    topText(1, TUT_ROW, tutOkT > 0 || tutEndT > 0 ? 1 : 2, b);                 /* v84: desde la columna 1 (caben 30 letras) */
+    topText(1, TUT_ROW, 1, b);                 /* v84: desde la columna 1 (caben 30 letras) */
     if (tutOkT > 0) topText(1, TUT_ROW + 1, 1, "Bien hecho!");
     else { topText(1, TUT_ROW + 1, 0, tutText[s][0]);  topText(1, TUT_ROW + 2, 0, tutText[s][1]); }
     tutShown = 1;  tutDirty = 0;
@@ -4438,11 +4467,20 @@ static void tutOverlay(void)
 {
     if (!tutVisible()) return;
     glLoadIdentity();
-    /* v84: el cuadro rodea las 3 lineas con margen (antes el texto se salia por abajo y por la derecha) */
-    pauseQuad(1, TUT_ROW * 8 - 5, 255, TUT_ROW * 8 + 28, 0.44, 26, 12, RGB15(29, 23, 8));    /* orilla dorada */
-    pauseQuad(2, TUT_ROW * 8 - 4, 254, TUT_ROW * 8 + 27, 0.43, 26, 10,
-              (tutOkT > 0 || tutEndT > 0) ? RGB15(2, 11, 4) : RGB15(2, 3, 7));
-    pauseQuad(2, TUT_ROW * 8 - 4, 5, TUT_ROW * 8 + 27, 0.42, 30, 11, RGB15(31, 26, 12));    /* la rayita de color */
+    /* v85: cuadro azul oscuro casi opaco, franja del titulo un poco mas clara, orilla fina azul claro y
+     * rayita verde a la izquierda (v84 tenia una capa dorada detras que lo dejaba amarillo y feo).
+     * Cada capa con su ID: en la DS lo translucido con el mismo ID no se dibuja encima de si mismo. */
+    {
+        const int ok = (tutOkT > 0 || tutEndT > 0);
+        const int x0 = 3, x1 = 253, y0 = TUT_ROW * 8 - 4, y1 = TUT_ROW * 8 + 27;
+        const int edge = ok ? RGB15(12, 26, 14) : RGB15(13, 19, 27);
+        pauseQuad(x0, y0, x1, y1, 0.44, 27, 10, ok ? RGB15(2, 9, 4) : RGB15(2, 3, 8));                 /* el cuadro */
+        pauseQuad(x0, y0, x1, TUT_ROW * 8 + 9, 0.43, 29, 12, ok ? RGB15(4, 14, 6) : RGB15(5, 8, 16));    /* franja del titulo */
+        pauseQuad(x0, y0 - 1, x1, y0, 0.42, 30, 13, edge);                                              /* orilla fina */
+        pauseQuad(x0, y1, x1, y1 + 1, 0.42, 30, 13, edge);
+        pauseQuad(x1, y0 - 1, x1 + 1, y1 + 1, 0.42, 30, 13, edge);
+        pauseQuad(x0, y0, x0 + 3, y1, 0.41, 31, 11, ok ? RGB15(31, 26, 12) : RGB15(9, 27, 14));          /* rayita (verde; dorada al lograrlo) */
+    }
     glPolyFmt(POLY_OPACO);
 }
 
@@ -4964,7 +5002,7 @@ static void tryPlant(Item *it)
         f32 dx, dz;
         if (!pl->active || pl->stage != 0 || pl->plot < 0) continue;
         dx = it->x - I2F(plotCX[pl->plot]);
-        dz = it->z - (I2F(plotCZ[pl->plot]) - BTN_DZ);
+        dz = it->z - (I2F(plotCZ[pl->plot]) - plotFl(pl->plot) * BTN_DZ);
         if (dx > DEP_R || dx < -DEP_R || dz > DEP_R || dz < -DEP_R) continue;
 
         pl->food = it->kind - ITEM_FOOD0;
@@ -5175,15 +5213,16 @@ static void updateHadas(void)
 /* ---- v53: Alimentador y Recolector ---- */
 static f32 machX(int p, int m)
 {
-    return m ? I2F(plotCX[p] + PAD_HALF) - MACH_GAP - COL_HX : I2F(plotCX[p] - PAD_HALF) + MACH_GAP + FEED_HX;
+    const int fl = plotFl(p);                            /* v85: girada 180 si la parcela mira al sur */
+    return m ? I2F(plotCX[p]) + fl * (I2F(PAD_HALF) - MACH_GAP - COL_HX) : I2F(plotCX[p]) - fl * (I2F(PAD_HALF) - MACH_GAP - FEED_HX);
 }
-static f32 machZ(int p)        { return I2F(plotCZ[p] - PAD_HALF) - MACH_HZ - floattof32(0.1); }
+static f32 machZ(int p)        { return I2F(plotCZ[p]) - plotFl(p) * (I2F(PAD_HALF) + MACH_HZ + floattof32(0.1)); }
 static int hasMach(int p, int m)
 {
     return plotType[p] == PLOT_CORRAL && !PLOT_LOCKED(p) && (plotUp[p] & (m ? UP_COLLECTOR : UP_FEEDER));
 }
 /* x de la boquilla k del recolector (0 = la izquierda viendola de frente, 1 = la derecha) */
-static f32 nozX(int p, int k) { return machX(p, 1) + (k ? -NOZ_DX : NOZ_DX); }
+static f32 nozX(int p, int k) { return machX(p, 1) + plotFl(p) * (k ? -NOZ_DX : NOZ_DX); }
 static int inCorral(int p, f32 x, f32 z)
 {
     f32 h = I2F(PAD_HALF), cx = I2F(plotCX[p]), cz = I2F(plotCZ[p]);
@@ -5207,7 +5246,7 @@ static void machWarn(const char *msg)
 /* El alimentador suelta una comida dentro del corral */
 static int feedDrop(int p)
 {
-    f32 z = I2F(plotCZ[p]) - I2F(PAD_HALF) + floattof32(0.9);
+    f32 z = I2F(plotCZ[p]) - plotFl(p) * (I2F(PAD_HALF) - floattof32(0.9));
     if (feedAmt[p] <= 0) return 0;
     if (spawnItem(ITEM_FOOD0 + feedKind[p], machX(p, 0), floattof32(1.4), z,
                   floattof32(0.01) * ((rand() % 5) - 2), floattof32(0.04), floattof32(0.06) + floattof32(0.01) * (rand() % 4)) < 0) return 0;
@@ -5239,7 +5278,8 @@ static void machIntake(Item *it)
             int ok = 0;
             if (!hasMach(p, m)) continue;
             dx = it->x - machX(p, m);
-            dz = it->z - (machZ(p) - MACH_HZ);
+            dz = plotFl(p) * (it->z - (machZ(p) - plotFl(p) * MACH_HZ));   /* v85: medido hacia afuera del frente */
+            dx = plotFl(p) * dx;
             if (dx < -hx - floattof32(0.2) || dx > hx + floattof32(0.2) || dz < -floattof32(0.6) || dz > floattof32(0.3)) continue;
             if (it->y < floattof32(0.3) || it->y > floattof32(2.0)) continue;
             if (m == 0) {
@@ -5252,7 +5292,7 @@ static void machIntake(Item *it)
                 } else if (feedAmt[p] >= FEED_MAX) machWarn("El alimentador esta lleno");
                 else { feedKind[p] = k;  feedAmt[p]++;  ok = 1; }
             } else {
-                int t = it->kind - ITEM_PLORT0, k = (it->x > machX(p, 1)) ? 0 : 1;
+                int t = it->kind - ITEM_PLORT0, k = (plotFl(p) * (it->x - machX(p, 1)) > 0) ? 0 : 1;
                 if (!IS_PLORT(it->kind)) machWarn("El recolector es para plorts");
                 else if (colAmt[p][k] > 0 && colKind[p][k] != t) machWarn("Esa boquilla tiene otro plort");
                 else if (colAmt[p][k] >= COL_MAX) machWarn("Esa boquilla esta llena");
@@ -5262,8 +5302,8 @@ static void machIntake(Item *it)
                 it->active = 0;
                 hudDirty = 1;
             } else {                                         /* rebota hacia ti */
-                it->z = machZ(p) - MACH_HZ - floattof32(0.65);
-                it->vz = -floattof32(0.08);
+                it->z = machZ(p) - plotFl(p) * (MACH_HZ + floattof32(0.65));
+                it->vz = -plotFl(p) * floattof32(0.08);
                 it->vx = -(it->vx >> 1);
                 it->vy = floattof32(0.08);
                 it->thrown = 1;
@@ -5307,7 +5347,7 @@ static void updateCorralUpgrades(void)
         p = pullTo[i] - 1;
         if (!it->active || it->sucked || !hasMach(p, 1)) { pullTo[i] = 0; continue; }
         tx = machX(p, 1);                                    /* hasta la maquina, por dentro del muro */
-        tz = I2F(plotCZ[p]) - I2F(PAD_HALF) + floattof32(0.8);
+        tz = I2F(plotCZ[p]) - plotFl(p) * (I2F(PAD_HALF) - floattof32(0.8));
         dx = tx - it->x;  dz = tz - it->z;
         d = sqrtf32(mulf32(dx, dx) + mulf32(dz, dz));
         if (d < floattof32(0.5)) {
@@ -5384,8 +5424,8 @@ static int machNear(f32 px, f32 pz)
         for (m = 0; m < 2; m++) {
             f32 dx, dz, d2, fz;
             if (!hasMach(p, m)) continue;
-            fz = machZ(p) - MACH_HZ;
-            if (pz > fz) continue;                           /* solo desde el frente (fuera del corral) */
+            fz = machZ(p) - plotFl(p) * MACH_HZ;
+            if (plotFl(p) * (pz - fz) > 0) continue;         /* solo desde el frente (fuera del corral) */
             dx = px - machX(p, m);
             if (dx > (m ? COL_HX : FEED_HX)) dx -= (m ? COL_HX : FEED_HX);
             else if (dx < -(m ? COL_HX : FEED_HX)) dx += (m ? COL_HX : FEED_HX);
@@ -8319,7 +8359,8 @@ static const u8 gallo_TC[22][3] = {{13,7,4},{3,4,6},{3,4,6},{3,4,6},{3,4,6},{3,4
 #define CASA_TTX 20
 static const t16 casa_QUV[1][4][2] = {{{-451,-1311},{451,-1311},{451,-246},{-451,-246}}};
 static const t16 casa_TUV[4][3][2] = {{{319,-1597},{451,-1311},{0,-1311}},{{0,-1716},{319,-1597},{0,-1311}},{{-319,-1597},{0,-1716},{0,-1311}},{{-451,-1311},{-319,-1597},{0,-1311}}};
-static const v16 casa_V[200][3] = {{0,0,-21299},{9241,0,-19190},{16653,0,-13280},{20765,0,-4740},{20765,0,4740},{16653,0,13280},{9241,0,19190},{0,0,21299},{-9241,0,19190},{-16653,0,13280},{-20765,0,4740},{-20765,0,-4740},{-16653,0,-13280},{-9241,0,-19190},{0,1966,-21299},{9241,1966,-19190},{16653,1966,-13280},{20765,1966,-4740},{20765,1966,4740},{16653,1966,13280},{9241,1966,19190},{0,1966,21299},{-9241,1966,19190},{-16653,1966,13280},{-20765,1966,4740},{-20765,1966,-4740},{-16653,1966,-13280},{-9241,1966,-19190},{4593,1966,-19168},{12871,1966,-15371},{18600,1966,-8531},{20644,1966,0},{18600,1966,8531},{12871,1966,15371},{4593,1966,19168},{-4593,1966,19168},{-12871,1966,15371},{-18600,1966,8531},{-20644,1966,0},{-18600,1966,-8531},{-12871,1966,-15371},{-4593,1966,-19168},{2434,18639,-10157},{6821,18639,-8145},{9856,18639,-4521},{10939,18639,0},{9856,18639,4521},{6821,18639,8145},{2434,18639,10157},{-2434,18639,10157},{-6821,18639,8145},{-9856,18639,4521},{-10939,18639,0},{-9856,18639,-4521},{-6821,18639,-8145},{-2434,18639,-10157},{955,21197,-3985},{2676,21197,-3196},{3867,21197,-1773},{4292,21197,0},{3867,21197,1773},{2676,21197,3196},{955,21197,3985},{-955,21197,3985},{-2676,21197,3196},{-3867,21197,1773},{-4292,21197,0},{-3867,21197,-1773},{-2676,21197,-3196},{-955,21197,-3985},{0,21627,0},{-11783,9520,-13663},{-12862,10917,-11719},{-14864,10989,-9307},{-16616,9695,-7841},{-17092,7793,-8179},{-16013,6397,-10124},{-14011,6324,-12535},{-12259,7619,-14001},{16616,9695,-7841},{14864,10989,-9307},{12862,10917,-11719},{11783,9520,-13663},{12259,7619,-14001},{14011,6324,-12535},{16013,6397,-10124},{17092,7793,-8179},{11741,9550,13623},{12835,10917,11667},{14826,10942,9245},{16548,9610,7778},{16992,7702,8124},{15899,6335,10080},{13907,6309,12501},{12184,7641,13969},{-16548,9610,7778},{-14826,10942,9245},{-12835,10917,11667},{-11741,9550,13623},{-12184,7641,13969},{-13907,6309,12501},{-15899,6335,10080},{-16992,7702,8124},{-6881,1966,-15401},{6881,1966,-24576},{6881,1966,-15401},{-6881,12124,-9324},{-5959,14432,-24576},{-5959,14432,-9324},{-3441,16825,-24576},{-3441,16825,-9324},{0,17701,-24576},{0,17701,-9324},{3441,16825,-24576},{3441,16825,-9324},{5959,14432,-24576},{5959,14432,-9324},{6881,12124,-9324},{-6881,1966,-24576},{6881,12124,-24576},{-6881,12124,-24576},{0,12124,-24576},{-3604,1966,-24696},{3604,1966,-24696},{3604,10486,-24696},{0,10486,-24696},{2549,12780,-24696},{0,13730,-24696},{-2549,12780,-24696},{-3604,10486,-24696},{-1114,8192,-24772},{1114,8192,-24772},{1114,10158,-24772},{-1114,10158,-24772},{-7864,0,-28723},{-7864,0,-17032},{-7864,1966,-27388},{-7864,1966,-17032},{7864,0,-28723},{7864,0,-17032},{7864,1966,-27388},{7864,1966,-17032},{8520,11675,6554},{8520,11675,10486},{8520,23593,6554},{8520,23593,10486},{12452,11675,6554},{12452,11675,10486},{12452,23593,6554},{12452,23593,10486},{7864,23593,5898},{7864,23593,11141},{7864,24904,5898},{7864,24904,11141},{13107,23593,5898},{13107,23593,11141},{13107,24904,5898},{13107,24904,11141},{0,1966,-18737},{8130,1966,-16882},{14650,1966,-11682},{18268,1966,-4170},{18268,1966,4170},{14650,1966,11682},{8130,1966,16882},{0,1966,18737},{-8130,1966,16882},{-14650,1966,11682},{-18268,1966,4170},{-18268,1966,-4170},{-14650,1966,-11682},{-8130,1966,-16882},{4104,9526,-17124},{3838,12175,-16014},{10754,12174,-12843},{11499,9526,-13732},{15540,12174,-7127},{16616,9526,-7621},{17248,12174,0},{18443,9526,0},{15540,12174,7127},{16616,9526,7621},{10754,12174,12843},{11499,9526,13732},{3838,12175,16014},{4104,9526,17124},{-3838,12175,16014},{-4104,9526,17124},{-10754,12174,12843},{-11499,9526,13732},{-15540,12174,7127},{-16616,9526,7621},{-17248,12174,0},{-18443,9526,0},{-15540,12174,-7127},{-16616,9526,-7621},{-10754,12174,-12843},{-11499,9526,-13732},{-3838,12175,-16014},{-4104,9526,-17124}};
+/* v85: la puerta (z -24696 -> -24860) y su ventanita (-24772 -> -25060) mas separadas del frente (-24576): de lejos parpadeaban */
+static const v16 casa_V[200][3] = {{0,0,-21299},{9241,0,-19190},{16653,0,-13280},{20765,0,-4740},{20765,0,4740},{16653,0,13280},{9241,0,19190},{0,0,21299},{-9241,0,19190},{-16653,0,13280},{-20765,0,4740},{-20765,0,-4740},{-16653,0,-13280},{-9241,0,-19190},{0,1966,-21299},{9241,1966,-19190},{16653,1966,-13280},{20765,1966,-4740},{20765,1966,4740},{16653,1966,13280},{9241,1966,19190},{0,1966,21299},{-9241,1966,19190},{-16653,1966,13280},{-20765,1966,4740},{-20765,1966,-4740},{-16653,1966,-13280},{-9241,1966,-19190},{4593,1966,-19168},{12871,1966,-15371},{18600,1966,-8531},{20644,1966,0},{18600,1966,8531},{12871,1966,15371},{4593,1966,19168},{-4593,1966,19168},{-12871,1966,15371},{-18600,1966,8531},{-20644,1966,0},{-18600,1966,-8531},{-12871,1966,-15371},{-4593,1966,-19168},{2434,18639,-10157},{6821,18639,-8145},{9856,18639,-4521},{10939,18639,0},{9856,18639,4521},{6821,18639,8145},{2434,18639,10157},{-2434,18639,10157},{-6821,18639,8145},{-9856,18639,4521},{-10939,18639,0},{-9856,18639,-4521},{-6821,18639,-8145},{-2434,18639,-10157},{955,21197,-3985},{2676,21197,-3196},{3867,21197,-1773},{4292,21197,0},{3867,21197,1773},{2676,21197,3196},{955,21197,3985},{-955,21197,3985},{-2676,21197,3196},{-3867,21197,1773},{-4292,21197,0},{-3867,21197,-1773},{-2676,21197,-3196},{-955,21197,-3985},{0,21627,0},{-11783,9520,-13663},{-12862,10917,-11719},{-14864,10989,-9307},{-16616,9695,-7841},{-17092,7793,-8179},{-16013,6397,-10124},{-14011,6324,-12535},{-12259,7619,-14001},{16616,9695,-7841},{14864,10989,-9307},{12862,10917,-11719},{11783,9520,-13663},{12259,7619,-14001},{14011,6324,-12535},{16013,6397,-10124},{17092,7793,-8179},{11741,9550,13623},{12835,10917,11667},{14826,10942,9245},{16548,9610,7778},{16992,7702,8124},{15899,6335,10080},{13907,6309,12501},{12184,7641,13969},{-16548,9610,7778},{-14826,10942,9245},{-12835,10917,11667},{-11741,9550,13623},{-12184,7641,13969},{-13907,6309,12501},{-15899,6335,10080},{-16992,7702,8124},{-6881,1966,-15401},{6881,1966,-24576},{6881,1966,-15401},{-6881,12124,-9324},{-5959,14432,-24576},{-5959,14432,-9324},{-3441,16825,-24576},{-3441,16825,-9324},{0,17701,-24576},{0,17701,-9324},{3441,16825,-24576},{3441,16825,-9324},{5959,14432,-24576},{5959,14432,-9324},{6881,12124,-9324},{-6881,1966,-24576},{6881,12124,-24576},{-6881,12124,-24576},{0,12124,-24576},{-3604,1966,-24860},{3604,1966,-24860},{3604,10486,-24860},{0,10486,-24860},{2549,12780,-24860},{0,13730,-24860},{-2549,12780,-24860},{-3604,10486,-24860},{-1114,8192,-25060},{1114,8192,-25060},{1114,10158,-25060},{-1114,10158,-25060},{-7864,0,-28723},{-7864,0,-17032},{-7864,1966,-27388},{-7864,1966,-17032},{7864,0,-28723},{7864,0,-17032},{7864,1966,-27388},{7864,1966,-17032},{8520,11675,6554},{8520,11675,10486},{8520,23593,6554},{8520,23593,10486},{12452,11675,6554},{12452,11675,10486},{12452,23593,6554},{12452,23593,10486},{7864,23593,5898},{7864,23593,11141},{7864,24904,5898},{7864,24904,11141},{13107,23593,5898},{13107,23593,11141},{13107,24904,5898},{13107,24904,11141},{0,1966,-18737},{8130,1966,-16882},{14650,1966,-11682},{18268,1966,-4170},{18268,1966,4170},{14650,1966,11682},{8130,1966,16882},{0,1966,18737},{-8130,1966,16882},{-14650,1966,11682},{-18268,1966,4170},{-18268,1966,-4170},{-14650,1966,-11682},{-8130,1966,-16882},{4104,9526,-17124},{3838,12175,-16014},{10754,12174,-12843},{11499,9526,-13732},{15540,12174,-7127},{16616,9526,-7621},{17248,12174,0},{18443,9526,0},{15540,12174,7127},{16616,9526,7621},{10754,12174,12843},{11499,9526,13732},{3838,12175,16014},{4104,9526,17124},{-3838,12175,16014},{-4104,9526,17124},{-10754,12174,12843},{-11499,9526,13732},{-15540,12174,7127},{-16616,9526,7621},{-17248,12174,0},{-18443,9526,0},{-15540,12174,-7127},{-16616,9526,-7621},{-10754,12174,-12843},{-11499,9526,-13732},{-3838,12175,-16014},{-4104,9526,-17124}};
 static const u8 casa_Q[108][4] = {{14,15,1,0},{15,16,2,1},{16,17,3,2},{17,18,4,3},{18,19,5,4},{19,20,6,5},{20,21,7,6},{21,22,8,7},{22,23,9,8},{23,24,10,9},{24,25,11,10},{25,26,12,11},{26,27,13,12},{27,14,0,13},{135,137,136,134},{138,140,141,139},{137,141,140,136},{136,140,138,134},{143,145,144,142},{146,148,149,147},{144,148,146,142},{143,147,149,145},{19,18,162,163},{24,23,167,168},{17,16,160,161},{22,21,165,166},{27,26,170,171},{15,14,158,159},{20,19,163,164},{25,24,168,169},{18,17,161,162},{23,22,166,167},{14,27,171,158},{16,15,159,160},{21,20,164,165},{26,25,169,170},{43,44,176,174},{44,45,178,176},{45,46,180,178},{46,47,182,180},{47,48,184,182},{48,49,186,184},{49,50,188,186},{50,51,190,188},{51,52,192,190},{52,53,194,192},{53,54,196,194},{54,55,198,196},{175,177,30,29},{199,172,28,41},{177,179,31,30},{179,181,32,31},{181,183,33,32},{183,185,34,33},{185,187,35,34},{187,189,36,35},{189,191,37,36},{191,193,38,37},{193,195,39,38},{195,197,40,39},{197,199,41,40},{42,43,174,173},{56,57,43,42},{57,58,44,43},{58,59,45,44},{59,60,46,45},{60,61,47,46},{61,62,48,47},{62,63,49,48},{63,64,50,49},{64,65,51,50},{65,66,52,51},{66,67,53,52},{67,68,54,53},{68,69,55,54},{69,56,42,55},{103,106,120,118},{104,119,117,105},{106,108,107,120},{108,110,109,107},{110,112,111,109},{112,114,113,111},{114,116,115,113},{116,117,119,115},{120,119,104,118},{55,42,173,198},{172,175,29,28},{151,153,152,150},{154,156,157,155},{153,157,156,152},{152,156,154,150},{151,155,157,153},{173,174,175,172},{174,176,177,175},{176,178,179,177},{178,180,181,179},{180,182,183,181},{182,184,185,183},{184,186,187,185},{186,188,189,187},{188,190,191,189},{190,192,193,191},{192,194,195,193},{194,196,197,195},{196,198,199,197},{172,199,198,173},{129,124,123,122},{133,132,131,130}};
 static const u8 casa_QC[108][3] = {{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{5,4,3},{6,4,3},{6,5,4},{6,5,4},{6,5,4},{6,5,4},{5,4,3},{5,4,3},{5,4,3},{6,5,4},{5,4,3},{7,5,4},{5,4,3},{6,5,4},{5,4,3},{5,4,3},{6,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{7,5,4},{17,16,14},{17,16,14},{18,17,15},{20,19,17},{22,21,18},{23,22,20},{25,23,21},{25,24,21},{24,23,21},{23,22,19},{21,20,18},{19,18,16},{16,15,13},{16,15,13},{16,15,13},{16,15,13},{17,16,14},{19,18,16},{21,20,18},{23,21,19},{23,22,19},{22,21,19},{21,20,17},{18,17,15},{16,15,13},{17,16,14},{21,20,17},{20,19,17},{21,20,17},{21,20,18},{22,21,19},{23,22,20},{24,23,20},{25,23,21},{25,23,21},{25,23,21},{24,23,20},{23,22,19},{22,21,18},{21,20,18},{20,19,17},{16,15,13},{22,21,19},{24,23,20},{24,23,20},{22,21,18},{18,17,15},{16,15,13},{16,15,13},{18,17,15},{16,15,13},{6,12,20},{5,9,15},{7,14,23},{5,9,15},{6,12,19},{5,9,15},{5,9,15},{5,9,15},{5,9,15},{5,11,18},{6,12,20},{7,13,22},{7,14,23},{7,14,23},{7,14,23},{7,13,21},{6,12,19},{5,10,17},{5,9,15},{12,9,6},{4,6,8}};
 static const u8 casa_T[48][3] = {{121,120,107},{121,107,109},{121,109,111},{121,111,113},{121,113,115},{121,115,119},{70,57,56},{70,58,57},{70,59,58},{70,60,59},{70,61,60},{70,62,61},{70,63,62},{70,64,63},{70,65,64},{70,66,65},{70,67,66},{70,68,67},{70,69,68},{70,56,69},{126,124,125},{127,126,125},{128,127,125},{129,128,125},{78,77,76},{78,76,75},{78,75,74},{78,74,73},{78,73,72},{78,72,71},{86,85,84},{86,84,83},{86,83,82},{86,82,81},{86,81,80},{86,80,79},{94,93,92},{94,92,91},{94,91,90},{94,90,89},{94,89,88},{94,88,87},{102,101,100},{102,100,99},{102,99,98},{102,98,97},{102,97,96},{102,96,95}};
@@ -9471,7 +9512,8 @@ static void drawGardenPod(int i, int lod)
     const Plant *gp = &plants[i * SPOTS_PER];
     int amt = 0;
     glPushMatrix();
-    glTranslatef32(I2F(plotCX[i]), 0, I2F(plotCZ[i]) - BTN_DZ);
+    glTranslatef32(I2F(plotCX[i]), 0, I2F(plotCZ[i]) - plotFl(i) * BTN_DZ);
+    if (plotFl(i) < 0) glRotateYi(ANG(180));              /* v85: mirando al sur */
     drawPod(0, lod, 0);
     if (lod == 2) { glPopMatrix(1);  return; }
     if (gp->stage == 2) amt = gp->count;                  /* la barrita: lo que queda por cosechar */
@@ -9488,7 +9530,8 @@ static void drawPad(int i)
 
     glPushMatrix();
     glTranslatef32(cx, 0, cz);
-    glTranslatef32(0, 0, -BTN_DZ);                       /* poste del boton */
+    glTranslatef32(0, 0, -plotFl(i) * BTN_DZ);           /* poste del boton (v85: al sur si la parcela mira al sur) */
+    if (plotFl(i) < 0) glRotateYi(ANG(180));
     if (plotType[i] == PLOT_GARDEN) {                    /* v68: depositador como las otras boquillas azules (version de pocos poligonos) */
         if (!machState[MF_GARDEN0 + i]) drawPod(0, 2, 0);  /* v79: de cerca va despues de los slimes (drawGardenPod) */
         glTranslatef32(0, floattof32(1.4), 0);           /* el boton del menu arriba */
@@ -9622,7 +9665,7 @@ static int machPods(int id) { return (id < TALLER_MID && (id & 1)) ? 2 : 1; }
 static void machPos(int id, f32 *x, f32 *z)
 {
     if (id == TALLER_MID) { *x = TPOD_X;  *z = TPOD_Z; }
-    else if (id >= MF_GARDEN0) { *x = I2F(plotCX[id - MF_GARDEN0]);  *z = I2F(plotCZ[id - MF_GARDEN0]) - BTN_DZ; }
+    else if (id >= MF_GARDEN0) { *x = I2F(plotCX[id - MF_GARDEN0]);  *z = I2F(plotCZ[id - MF_GARDEN0]) - plotFl(id - MF_GARDEN0) * BTN_DZ; }
     else { *x = machX(id >> 1, id & 1);  *z = machZ(id >> 1); }
 }
 static void machPickFull(void)
@@ -9770,6 +9813,7 @@ static void drawMachine(int p, int m)
     lod = machDeferNow ? (machState[p * 2 + m] == 2 ? 0 : machState[p * 2 + m] == 1 ? 1 : 2) : ((mulf32(dx, dx) + mulf32(dz, dz)) > I2F(MACH_LOD * MACH_LOD) ? 2 : 1);
     glPushMatrix();
     glTranslatef32(mx, 0, mz);
+    if (plotFl(p) < 0) glRotateYi(ANG(180));              /* v85: la parcela mira al sur */
     if (lod == 2) {                                       /* v78: de lejos, una caja gris con los aros verdes */
         drawPodFar(m ? COL_HX - floattov16(0.08) : FEED_HX - floattov16(0.08));
         glBegin(GL_QUADS);
