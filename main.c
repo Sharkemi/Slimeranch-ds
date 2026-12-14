@@ -2115,6 +2115,7 @@ static int moveOffset(int u, int r)
 #define JET_ACC       floattof32(0.017)     /* un poco mas que la gravedad: subes despacio */
 #define JET_VMAX      floattof32(0.07)
 #define JET_CEIL      I2F(7)                /* hasta 7 unidades sobre el suelo */
+static void fxDust(f32 x, f32 y, f32 z, int n, int strong);   /* v86 */
 static int jetOn = 0;
 static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
                        int u, int r, int yaw, int jump)
@@ -2175,7 +2176,10 @@ static void movePlayer(f32 *px, f32 *pz, f32 *py, f32 *pvy, int *grounded,
         *pvy += PLAYER_GRAV;
         *py  += *pvy;
         if (*py < gy) *py = gy;
-        if (*py <= gy && *pvy <= 0) { *py = gy; *pvy = 0; *grounded = 1; }
+        if (*py <= gy && *pvy <= 0) {
+            if (*pvy < -floattof32(0.12) && gy >= WATER_Y) fxDust(*px, gy, *pz, 5, 1);   /* v86: polvito al aterrizar */
+            *py = gy; *pvy = 0; *grounded = 1;
+        }
     }
     if (caveRoof(*px, *pz)) {                             /* v57: en la cueva hay techo */
         f32 top = caveFloor + CAVE_CEIL_H - EYE_H - floattof32(0.45);
@@ -4629,10 +4633,12 @@ static u32 fpsT0 = 0, fpsWorst = 0, fpsDraw = 0;
  *  - modo 30: siempre 2 pasos y 2 pasadas de la pantalla por cuadro (30 fps parejos, velocidad normal).
  *    Regresa a 60 solo cuando, por 3 segundos seguidos, UN paso + el dibujo cabria con holgura en 1 pasada. */
 static int paceSlow = 0, paceWin = 0, paceFast = 0;
+static int paceSkip = 0;                    /* v86: cuadro con un pico conocido (armar el terreno al caminar) */
 #define PACE_SLOW_N    3                    /* cuadros lentos en 1 segundo para bajar a 30 */
 #define PACE_FAST_N    90                   /* cuadros (a 30 fps = 3 s) holgados para subir a 60 */
 static void pacingUpdate(u32 work, u32 draw, int nSteps)
 {
+    if (paceSkip) { paceSkip = 0;  return; }                            /* v86: el pico de armar trozos no cuenta */
     if (!pace30) {
         if (work > VBL_TICKS - VBL_TICKS / 16) paceSlow++;              /* no alcanzo (o casi) la pasada */
         if (++paceWin >= 60) { paceWin = 0;  paceSlow = 0; }
@@ -5585,7 +5591,13 @@ static void updateItems(void)
             if (hit & 1) it->vx = -it->vx / 2;             /* rebota contra la barrera */
             if (hit & 2) it->vz = -it->vz / 2;
         }
-        if (IS_PLORT(it->kind)) it->spin = (it->spin + 300) & 0x7FFF;
+        if (IS_PLORT(it->kind)) {                     /* v86: ya no gira solo: da maromas en el aire y se queda acostado */
+            if (it->y > 0 || it->vy != 0 || it->sucked) it->spin = (it->spin + 700) & 0x7FFF;
+            else {
+                int t = it->spin & 0x7FFF, tg = t < 16384 ? 8192 : 24576;
+                it->spin = (t + (tg - t) / 3) & 0x7FFF;
+            }
+        }
         else                    tryPlant(it);
     }
 }
@@ -6071,6 +6083,9 @@ static int amalFlee(const Slime *s, f32 *dx, f32 *dz)
 static u8 liveItems[MAX_ITEMS];             /* v80: lista de los objetos sueltos (para no revisar los 64 por slime) */
 static int nLiveItems = 0;
 static void fxBurst(f32 x, f32 y, f32 z, int n, int r, int g, int b, int big, f32 spd);   /* v82 */
+static int fxFree(void);
+enum { FXK_SPARK, FXK_DUST, FXK_HEART, FXK_DROP, FXK_FLY, FXK_LEAF, FXK_SPLASH, FXK_CONFETTI, FXK_TRAIL, FXK_GLINT };
+static struct Fx_ *fxOne(int kind, f32 x, f32 y, f32 z, f32 vx, f32 vy, f32 vz, int life, int r, int g, int b, int big);
 static void updateSlimes(void)
 {
     int i;
@@ -6116,6 +6131,9 @@ static void updateSlimes(void)
 
             if (s->y <= 0) {
                 s->y = 0;
+                if (s->vy < -floattof32(0.1) && abs(s->x - gpx) < I2F(11) && abs(s->z - gpz) < I2F(11) &&
+                    terrainY(s->x, s->z) >= WATER_Y && fxFree() > 14)                     /* v86: polvito al caer */
+                    fxDust(s->x, terrainY(s->x, s->z), s->z, s->thrown ? 4 : 2, s->thrown);
                 if (s->thrown && s->vy < -BOUNCE_MIN) {
                     /* rebote: conserva parte de la velocidad */
                     s->vy = mulf32(-s->vy, BOUNCE_DAMP);
@@ -6336,6 +6354,12 @@ static void updateEating(void)
                 s->owed = fav ? 4 : 2;
             } else {
                 s->owed = (slimeFav[s->type] == food) ? 2 : 1;
+            }
+            if (food >= 0 && s->owed >= (IS_LARGO(s->type) ? 4 : 2)) {   /* v86: su favorita: corazones */
+                int k;
+                for (k = 0; k < 3; k++)
+                    fxOne(FXK_HEART, s->x + (k - 1) * floattof32(0.35), terrainY(s->x, s->z) + s->y + floattof32(0.9) + k * floattof32(0.15), s->z,
+                          0, floattof32(0.018), 0, 50 + k * 6, 31, 10 + k * 3, 18, 0);
             }
             hudDirty = 1;
             break;
@@ -6828,29 +6852,49 @@ static int fireItem(f32 px, f32 py, f32 pz, int yaw, int pitch)
 /*  - monedas doradas al vender en el mercado                          */
 /*  - chispitas del color del plort cuando un slime suelta uno         */
 /* ================================================================== */
-#define FX_MAX   28
+#define FX_MAX   48                         /* v86: 48 (mas tipos de efectos) */
 static void fogFor(f32 x, f32 z);
 static void setColor(int r, int g, int b);
 #define FX_NEAR  I2F(26)                    /* mas lejos no se ven (ni se gastan) */
-typedef struct { f32 x, y, z, vx, vy, vz; short life, life0; u8 r, g, b, big; } Fx;
+/* v86: tipos de efecto (como se mueven y su forma) */
+typedef struct Fx_ { f32 x, y, z, vx, vy, vz; short life, life0; u8 r, g, b, big, kind; } Fx;
 static Fx fxs[FX_MAX];
 static int fxN = 0;                         /* cuantas vivas (para no recorrer de mas) */
+static int fxFree(void) { int n = 0, i; for (i = 0; i < FX_MAX; i++) if (fxs[i].life <= 0) n++; return n; }
+/* Una sola particula (v86). big: tamano (0 chico, 1 grande, 2 polvo) */
+static struct Fx_ *fxOne(int kind, f32 x, f32 y, f32 z, f32 vx, f32 vy, f32 vz, int life, int r, int g, int b, int big)
+{
+    int i;
+    if (abs(x - gpx) > FX_NEAR || abs(z - gpz) > FX_NEAR) return NULL;
+    for (i = 0; i < FX_MAX; i++) {
+        Fx *f = &fxs[i];
+        if (f->life > 0) continue;
+        f->x = x;  f->y = y;  f->z = z;  f->vx = vx;  f->vy = vy;  f->vz = vz;
+        f->life = f->life0 = (short)life;
+        f->r = (u8)r;  f->g = (u8)g;  f->b = (u8)b;  f->big = (u8)big;  f->kind = (u8)kind;
+        if (i >= fxN) fxN = i + 1;
+        return f;
+    }
+    return NULL;
+}
 static void fxBurst(f32 x, f32 y, f32 z, int n, int r, int g, int b, int big, f32 spd)
 {
-    int i, k = 0;
-    if (abs(x - gpx) > FX_NEAR || abs(z - gpz) > FX_NEAR) return;
-    for (i = 0; i < FX_MAX && k < n; i++) {
-        Fx *f = &fxs[i];
-        int a;
-        if (f->life > 0) continue;
-        a = (k * 32768 / n + (rand() & 2047)) & 0x7FFF;
-        f->x = x;  f->y = y;  f->z = z;
-        f->vx = mulf32(sinLerp(a), spd);  f->vz = mulf32(cosLerp(a), spd);
-        f->vy = spd + (rand() % 400);
-        f->life = f->life0 = 34 + (rand() & 7);
-        f->r = r;  f->g = g;  f->b = b;  f->big = big;
-        k++;
-        if (i >= fxN) fxN = i + 1;
+    int k;
+    for (k = 0; k < n; k++) {
+        int a = (k * 32768 / n + (rand() & 2047)) & 0x7FFF;
+        if (!fxOne(FXK_SPARK, x, y, z, mulf32(sinLerp(a), spd), spd + (rand() % 400), mulf32(cosLerp(a), spd),
+                   34 + (rand() & 7), r, g, b, big)) return;
+    }
+}
+/* v86: polvito al caer (n bolitas que salen a los lados, crecen y se desvanecen) */
+static void fxDust(f32 x, f32 y, f32 z, int n, int strong)
+{
+    int k, a0 = rand() & 0x7FFF;
+    f32 sp = strong ? floattof32(0.05) : floattof32(0.03);
+    for (k = 0; k < n; k++) {
+        int a = (a0 + k * 32768 / n) & 0x7FFF;
+        if (!fxOne(FXK_DUST, x + mulf32(sinLerp(a), floattof32(0.3)), y + floattof32(0.08), z + mulf32(cosLerp(a), floattof32(0.3)),
+                   mulf32(sinLerp(a), sp), floattof32(0.008), mulf32(cosLerp(a), sp), 26 + (rand() & 7), 25, 22, 17, 2)) return;
     }
 }
 static void fxUpdate(void)
@@ -6861,33 +6905,70 @@ static void fxUpdate(void)
         if (f->life <= 0) continue;
         f->life--;
         f->x += f->vx;  f->y += f->vy;  f->z += f->vz;
-        f->vy -= floattof32(0.006);                       /* caen despacito */
-        f->vx = f->vx * 15 / 16;  f->vz = f->vz * 15 / 16;
+        switch (f->kind) {
+        case FXK_DUST:     f->vx = f->vx * 13 / 16;  f->vz = f->vz * 13 / 16;  f->vy = f->vy * 14 / 16;  break;
+        case FXK_HEART:    f->vx = (sinLerp((f->life * 900 + i * 3000) & 0x7FFF) >> 9);  break;   /* sube meciendose */
+        case FXK_DROP:     f->vy -= floattof32(0.008);  break;
+        case FXK_SPLASH:   f->vy -= floattof32(0.012);  break;
+        case FXK_FLY:                                                                           /* luciernaga: vaga */
+            if ((f->life & 15) == 0) { f->vx = (rand() % 161) - 80;  f->vz = (rand() % 161) - 80;  f->vy = (rand() % 81) - 40; }
+            break;
+        case FXK_LEAF:     f->vy = -floattof32(0.012);  f->vx = sinLerp((f->life * 700 + i * 2000) & 0x7FFF) >> 7;  break;
+        case FXK_CONFETTI: f->vy -= floattof32(0.005);  f->vx = f->vx * 15 / 16;  f->vz = f->vz * 15 / 16;
+                           if (f->vy < -floattof32(0.04)) f->vy = -floattof32(0.04);  break;   /* cae como papelito */
+        case FXK_TRAIL: case FXK_GLINT: break;
+        default:           f->vy -= floattof32(0.006);  f->vx = f->vx * 15 / 16;  f->vz = f->vz * 15 / 16;  break;
+        }
+        if (f->kind != FXK_FLY && f->kind != FXK_LEAF && f->y < terrainY(f->x, f->z) - floattof32(0.3)) f->life = 0;   /* debajo del suelo: se acaba */
         if (f->life > 0) last = i + 1;
     }
     fxN = last;
 }
 static void fxDraw(void)
 {
-    int i, saved = lightK;
+    int i, saved = lightK, curA = -1;
     v16 rx = (v16)(-camFZ), rz = (v16)camFX;               /* a la derecha de la camara */
     if (fxN == 0) return;
-    lightK = 32;                                           /* brillan aunque sea de noche */
-    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(PID_NONE));
     for (i = 0; i < fxN; i++) {
         Fx *f = &fxs[i];
-        int s;
+        int s, a, age;
         v16 ex, ez, ey;
         if (f->life <= 0) continue;
-        s = (f->big ? 1300 : 650) * mini(f->life, 12) / 12;  /* al final se encoge */
+        age = f->life0 - f->life;
+        a = 31;  lightK = 32;                              /* brillan aunque sea de noche */
+        switch (f->kind) {
+        case FXK_DUST:   s = 700 + age * 40;  a = clampi(f->life * 2, 2, 18);  lightK = saved;  break;   /* crece y se desvanece */
+        case FXK_TRAIL:  s = 380 * f->life / f->life0 + 80;  a = clampi(f->life * 2, 2, 20);  break;
+        case FXK_HEART:  s = 1350 * mini(age + 4, 12) / 12;  break;
+        case FXK_FLY:    s = (((f->life + i * 5) & 31) < 18) ? 700 : 250;  a = 28;  break;              /* parpadea */
+        case FXK_GLINT:  s = 1400 * (f->life < 8 ? f->life : 16 - mini(f->life, 16) + 1) / 8;  break;  /* sale y se va */
+        case FXK_LEAF: case FXK_CONFETTI: s = 520;  lightK = saved;  break;
+        case FXK_DROP:   s = 650;  break;
+        case FXK_SPLASH: s = 800 * mini(f->life, 10) / 10;  a = 26;  break;
+        default:         s = (f->big ? 1300 : 650) * mini(f->life, 12) / 12;  break;               /* al final se encoge */
+        }
+        if (a != curA) { glPolyFmt(POLY_ALPHA(a) | POLY_CULL_NONE | POLY_ID(a < 31 ? 60 + (i & 1) : PID_NONE));  curA = a; }
         ex = (v16)((rx * s) >> 12);  ez = (v16)((rz * s) >> 12);  ey = (v16)s;
+        if (f->kind == FXK_LEAF || f->kind == FXK_CONFETTI) {   /* papelito u hoja: se voltea (se ve mas angosto) */
+            int w = sinLerp((f->life * 1500 + i * 4000) & 0x7FFF);
+            ex = (v16)((ex * (abs(w) + 600)) >> 12);  ez = (v16)((ez * (abs(w) + 600)) >> 12);  ey = (v16)(ey * 2 / 3);
+        }
         fogFor(f->x, f->z);
+        if (f->kind == FXK_FLY) fogK = 0;                  /* las luciernagas brillan sin niebla */
         glPushMatrix();
         glTranslatef32(f->x, f->y, f->z);
         glBegin(GL_QUADS);
         setColor(f->r, f->g, f->b);
-        glVertex3v16(0, -ey, 0);  glVertex3v16(ex, 0, ez);  glVertex3v16(0, ey, 0);  glVertex3v16(-ex, 0, -ez);
-        if (f->big) {                                      /* la estrella: un rombo blanco chico encima */
+        if (f->kind == FXK_HEART) {                        /* corazon: dos rombos arriba y uno grande abajo */
+            v16 hx = ex / 2, hz = ez / 2, hy = ey / 2;
+            glVertex3v16(-hx, -ey, -hz);  glVertex3v16(ex / 8, -hy / 2, ez / 8);  glVertex3v16(-hx, hy, -hz);  glVertex3v16(-ex, 0, -ez);
+            glVertex3v16(hx, -ey, hz);    glVertex3v16(ex, 0, ez);              glVertex3v16(hx, hy, hz);    glVertex3v16(-ex / 8, -hy / 2, -ez / 8);
+        } else if (f->kind == FXK_DROP) {                  /* gota: rombo alto */
+            glVertex3v16(0, -ey, 0);  glVertex3v16(ex * 2 / 3, -ey / 3, ez * 2 / 3);  glVertex3v16(0, ey * 3 / 2, 0);  glVertex3v16(-ex * 2 / 3, -ey / 3, -ez * 2 / 3);
+        } else {
+            glVertex3v16(0, -ey, 0);  glVertex3v16(ex, 0, ez);  glVertex3v16(0, ey, 0);  glVertex3v16(-ex, 0, -ez);
+        }
+        if (f->big == 1 || f->kind == FXK_GLINT) {         /* la estrella: un rombo blanco chico encima */
             setColor(31, 31, 28);
             glVertex3v16(0, -ey / 3, 0);  glVertex3v16(ex / 3, 0, ez / 3);  glVertex3v16(0, ey / 3, 0);  glVertex3v16(-ex / 3, 0, -ez / 3);
         }
@@ -6897,6 +6978,99 @@ static void fxDraw(void)
     lightK = saved;
     fogK = 0;
     glPolyFmt(POLY_OPACO);
+}
+/* v86: efectos de ambiente y de "juguete" (se llama una vez por paso del juego):
+ * estelas de lo disparado, salpicadas al caer al agua, brillito de los plorts, gotitas de sudor
+ * de los slimes con mucha hambre, luciernagas de noche, hojitas de los arboles y humito del jetpack. */
+static u8 fxAirI[MAX_ITEMS], fxAirS[MAX_SLIMES];
+static int shakeT = 0;                      /* v86: temblor de camara (el Gordo al reventar) */
+static void fxSplash(f32 x, f32 z)
+{
+    int k;
+    for (k = 0; k < 9; k++) {
+        int a = (k * 3641 + (rand() & 1023)) & 0x7FFF;
+        if (!fxOne(FXK_SPLASH, x, WATER_Y + floattof32(0.05), z, mulf32(sinLerp(a), floattof32(0.035)), floattof32(0.11) + (rand() & 255),
+                   mulf32(cosLerp(a), floattof32(0.035)), 22 + (rand() & 7), 22, 28, 31, 0)) return;
+    }
+}
+static void fxAmbient(f32 px, f32 py, f32 pz)
+{
+    int i;
+    const f32 NEAR = I2F(16);
+    for (i = 0; i < MAX_ITEMS; i++) {                     /* objetos: estela y salpicada */
+        Item *it = &items[i];
+        int air;
+        if (!it->active || it->sucked) { fxAirI[i] = 0;  continue; }
+        if (abs(it->x - px) > NEAR || abs(it->z - pz) > NEAR) { fxAirI[i] = 0;  continue; }
+        air = it->y > 0;
+        if (it->thrown && air && ((tick + i) & 1) == 0)
+            fxOne(FXK_TRAIL, it->x, terrainY(it->x, it->z) + it->y + floattof32(0.2), it->z, 0, 0, 0, 12, 30, 30, 31, 0);
+        if (fxAirI[i] && !air && terrainY(it->x, it->z) < WATER_Y && waterAt(it->x, it->z) != W_NONE) fxSplash(it->x, it->z);
+        fxAirI[i] = (u8)air;
+    }
+    for (i = 0; i < MAX_SLIMES; i++) {                    /* slimes: estela, salpicada y sudor */
+        Slime *s = &slimes[i];
+        int air;
+        if (!s->active || s->sucked) { fxAirS[i] = 0;  continue; }
+        if (abs(s->x - px) > NEAR || abs(s->z - pz) > NEAR) { fxAirS[i] = 0;  continue; }
+        air = s->y > 0;
+        if (s->thrown && air && ((tick + i) & 1) == 0)
+            fxOne(FXK_TRAIL, s->x, terrainY(s->x, s->z) + s->y + floattof32(0.3), s->z, 0, 0, 0, 12, 30, 30, 31, 0);
+        if (fxAirS[i] && !air && terrainY(s->x, s->z) < WATER_Y && waterAt(s->x, s->z) != W_NONE && s->type != T_AGUA) fxSplash(s->x, s->z);
+        fxAirS[i] = (u8)air;
+        if (s->hunger >= HUNGER_AGIT && ((tick + i * 37) % 70) == 0 && !IS_AMAL(s->type)) {   /* gotita de sudor: tengo hambre! */
+            int k = (rand() & 1) ? 1 : -1;
+            fxOne(FXK_DROP, s->x + k * floattof32(0.3), terrainY(s->x, s->z) + s->y + floattof32(0.85), s->z,
+                  k * floattof32(0.02), floattof32(0.05), 0, 24, 14, 24, 31, 0);
+        }
+    }
+    if ((tick % 23) == 0) {                                /* brillito en un plort cercano al azar */
+        int k = rand() % MAX_ITEMS;
+        for (i = 0; i < 8; i++, k = (k + 1) % MAX_ITEMS) {
+            Item *it = &items[k];
+            if (it->active && !it->sucked && IS_PLORT(it->kind) && it->y == 0 && abs(it->x - px) < I2F(12) && abs(it->z - pz) < I2F(12)) {
+                fxOne(FXK_GLINT, it->x, terrainY(it->x, it->z) + floattof32(0.4), it->z, 0, 0, 0, 16, 31, 31, 31, 0);
+                break;
+            }
+        }
+    }
+    if (!caveIn && skyT < 16 && (tick % 19) == 0 && fxFree() > 16) {   /* luciernagas de noche (pasto) */
+        int zn = zoneAt(F2I(px), F2I(pz));
+        if (zn == Z_REEF || zn == Z_MOSS || zn == Z_RANCH) {
+            int a = rand() & 0x7FFF;
+            f32 d = I2F(3) + (rand() & 0x7FFF), x = px + mulf32(sinLerp(a), d), z = pz + mulf32(cosLerp(a), d);
+            fxOne(FXK_FLY, x, terrainY(x, z) + floattof32(0.6) + (rand() & 0x1FFF), z, 0, 0, 0, 200 + (rand() & 63), 22, 31, 8, 0);
+        }
+    }
+    if (!caveIn && (tick % 31) == 0 && objOrdN != 0) {    /* una hojita de un arbol cercano */
+        int k = rand() % (numObjs > 0 ? numObjs : 1);
+        for (i = 0; i < 6 && numObjs > 0; i++, k = (k + 7) % numObjs) {
+            Obj *o = &objs[k];
+            if (o->kind == OBJ_TREE && abs(o->x - px) < I2F(14) && abs(o->z - pz) < I2F(14)) {
+                int a = rand() & 0x7FFF;
+                fxOne(FXK_LEAF, o->x + mulf32(sinLerp(a), I2F(1)), o->gy + I2F(3) + (rand() & 0x1FFF), o->z + mulf32(cosLerp(a), I2F(1)),
+                      0, 0, 0, 150, 8, 20 + (rand() & 7), 5, 0);
+                break;
+            }
+        }
+    }
+    {                                                      /* "pop" de chispitas en la boquilla al guardar algo */
+        static int lastAbs = 0;
+        if (nozAbsorb > lastAbs) {
+            f32 nx = px + mulf32(camFX, floattof32(1.1)) - mulf32(camFZ, floattof32(0.25));
+            f32 nz = pz + mulf32(camFZ, floattof32(1.1)) + mulf32(camFX, floattof32(0.25));
+            int k;
+            for (k = 0; k < 5; k++) {
+                int a = (k * 6553 + (rand() & 2047)) & 0x7FFF;
+                fxOne(FXK_SPARK, nx, py + EYE_H - floattof32(0.35), nz, mulf32(sinLerp(a), floattof32(0.03)), floattof32(0.025) + (rand() & 127),
+                      mulf32(cosLerp(a), floattof32(0.03)), 14 + (rand() & 3), 16, 31, 22, 0);
+            }
+        }
+        lastAbs = nozAbsorb;
+    }
+    if (jetOn && (tick & 3) == 0)                          /* humito del jetpack bajo los pies */
+        fxOne(FXK_DUST, px - mulf32(camFX, floattof32(0.3)), py - floattof32(0.1), pz - mulf32(camFZ, floattof32(0.3)),
+              (rand() % 120) - 60, -floattof32(0.03), (rand() % 120) - 60, 18, 26, 26, 27, 2);
 }
 /* "+$14" que sube en la pantalla de arriba al vender (renglones 16 a 11) */
 static char popTxt[12];
@@ -7953,6 +8127,17 @@ static void gordoBurst(int g)
     }
     if (!sndAtF(SN_PLORT, x, z, 127, 40, 8200)) sfxAt(x, z, DutyCycle_50, 300, 90, 20, 100);
     sndAtF(SN_CHILLIDO1, x, z, 120, 40, 10500);                 /* un "uiii" grave de gigante */
+    {                                                          /* v86: confeti y temblor */
+        static const u8 cc[6][3] = { { 31, 10, 14 }, { 31, 26, 6 }, { 8, 26, 31 }, { 12, 30, 10 }, { 26, 12, 31 }, { 31, 31, 31 } };
+        for (k = 0; k < 24; k++) {
+            int a = (k * 1365 + (rand() & 1023)) & 0x7FFF;
+            f32 sp = floattof32(0.06) + (rand() & 0x1FF);
+            fxOne(FXK_CONFETTI, x, terrainY(x, z) + floattof32(2.2), z, mulf32(sinLerp(a), sp), floattof32(0.14) + (rand() & 0x1FF),
+                  mulf32(cosLerp(a), sp), 90 + (rand() & 31), cc[k % 6][0], cc[k % 6][1], cc[k % 6][2], 0);
+        }
+        fxBurst(x, terrainY(x, z) + floattof32(1.5), z, 8, slimeCol[d->type][0], slimeCol[d->type][1], slimeCol[d->type][2], 1, floattof32(0.12));
+        if (abs(x - gpx) < I2F(24) && abs(z - gpz) < I2F(24)) shakeT = 18;
+    }
     snprintf(msg, sizeof msg, "El Gordo %s revento!", typeShort(d->type));
     noteText = msg;  noteTimer = 300;  hudDirty = 1;
 }
@@ -8065,6 +8250,15 @@ static void drawGordos(void)
         w = sinLerp((tick * 260 + g * 5000) & 0x7FFF);                      /* respira despacio */
         sy = mulf32(sc, 4096 + (w >> 5));  sx = mulf32(sc, 4096 - (w >> 6));
         if (gordoEatT[g] > 0) { int k = gordoEatT[g]; sy = mulf32(sy, 4096 - (k & 7) * 60); sx = mulf32(sx, 4096 + (k & 7) * 40); }   /* mastica */
+        {                                                                   /* v86: mas lleno, mas tiembla */
+            int fill = gordoFed[g] * 100 / d->need;
+            if (fill > 50 && gordoBurstT[g] <= 0) {
+                int j = (fill - 50) * 5;
+                x += ((tick >> 1) & 1) ? j : -j;
+                sx = mulf32(sx, 4096 + (((tick >> 2) & 1) ? j : -j) / 2);
+                if ((tick % 40) == 0 && fill > 75) fxBurst(x, terrainY(x, z) + floattof32(2.5), z, 2, slimeCol[d->type][0], slimeCol[d->type][1], slimeCol[d->type][2], 0, floattof32(0.06));
+            }
+        }
         if (gordoBurstT[g] > 0) {                                           /* tiembla y se hincha */
             int k = 75 - gordoBurstT[g];
             sx = mulf32(sx, 4096 + k * 20 + ((tick & 2) ? 150 : -150));  sy = mulf32(sy, 4096 + k * 14);
@@ -8481,7 +8675,10 @@ static void drawItem(const Item *it, int lod)
 
     if (IS_PLORT(it->kind)) {
         int t = it->kind - ITEM_PLORT0;
-        glRotateYi(it->spin & 0x7FFF);
+        glTranslatef32(0, floattof32(0.23), 0);           /* v86: gira sobre su centro: acostado o dando maromas */
+        glRotateYi(it->heading & 0x7FFF);
+        glRotateXi(it->spin & 0x7FFF);
+        glTranslatef32(0, -floattof32(0.26), 0);
         drawPlort(slimeCol[t][0], slimeCol[t][1], slimeCol[t][2]);
     } else if (IS_WATER(it->kind)) {                     /* v57: chorrito de agua */
         int savedLight = lightK;
@@ -13224,6 +13421,7 @@ static int runGame(f32 px, f32 pz, int yaw)
 
         tutUpdate(px, pz);                                       /* v81: tutorial */
         fxUpdate();  popUpdate();                                /* v82: chispitas y "+$" */
+        fxAmbient(px, py, pz);                                   /* v86: estelas, salpicadas, luciernagas... */
         if ((tick & 3) == 1) { if (tutStep <= TUT_FEED) corralFx(); else corralFxPrimed = 0; }   /* v84: estrellitas solo al meter el 1er slime (tutorial) */
 
         /* ---- cargar y descargar el mundo alrededor ---- */
@@ -13234,6 +13432,7 @@ static int runGame(f32 px, f32 pz, int yaw)
                 chunkCX = cx;
                 chunkCZ = cz;
                 rebuildChunks(cx, cz);
+                paceSkip = 1;                  /* v86: este cuadro pesa el doble a proposito: no cuenta para bajar a 30 */
             }
         }
 
@@ -13478,6 +13677,11 @@ static int runGame(f32 px, f32 pz, int yaw)
       }                                                          /* v80: fin de los pasos */
 
         drawT0 = cpuGetTiming();                                 /* v80: medidor */
+        if (shakeT > 0) {                                        /* v86: temblor de camara */
+            int j = shakeT * 18;
+            shakeT--;
+            renderScene(px, py, pz, (yaw + ((tick & 1) ? j : -j)) & 0x7FFF, (pitch + ((tick & 2) ? j : -j)) & 0x7FFF, vac);
+        } else
         renderScene(px, py, pz, yaw, pitch, vac);
         tutOverlay();                      /* v81 */
         drawT1 = cpuGetTiming();
